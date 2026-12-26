@@ -1,0 +1,956 @@
+#include "pipeline.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <ctype.h>
+#include <errno.h>
+#include <dirent.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <zlib.h>
+
+static volatile sig_atomic_t g_cancel_requested = 0;
+
+static void handle_cancel_signal(int sig) {
+    (void)sig;
+    g_cancel_requested = 1;
+}
+
+int fnv_is_cancelled(void) {
+    return g_cancel_requested ? 1 : 0;
+}
+
+static const DlcDescriptor kDlcTable[] = {
+    { "FalloutNV.esm",         "Fallout: New Vegas (Base)", 22380, FNVPSP_DLC_BASE,         1 },
+    { "DeadMoney.esm",         "Dead Money",                72730, FNVPSP_DLC_DEADMONEY,    1 },
+    { "HonestHearts.esm",      "Honest Hearts",             72740, FNVPSP_DLC_HONESTHEARTS, 1 },
+    { "OldWorldBlues.esm",     "Old World Blues",           72750, FNVPSP_DLC_OWB,          1 },
+    { "LonesomeRoad.esm",      "Lonesome Road",             72760, FNVPSP_DLC_LONESOMEROAD, 1 },
+    { "GunRunnersArsenal.esm", "Gun Runners' Arsenal",      72840, FNVPSP_DLC_GRA,          1 },
+    { "CaravanPack.esm",       "Caravan Pack",              72780, FNVPSP_DLC_PREORDER,     0 },
+    { "ClassicPack.esm",       "Classic Pack",              72770, FNVPSP_DLC_PREORDER,     0 },
+    { "MercenaryPack.esm",     "Mercenary Pack",            72790, FNVPSP_DLC_PREORDER,     0 },
+    { "TribalPack.esm",        "Tribal Pack",               72800, FNVPSP_DLC_PREORDER,     0 },
+};
+
+const DlcDescriptor *fnv_get_dlc_table(size_t *out_count) {
+    if (out_count) *out_count = sizeof(kDlcTable) / sizeof(kDlcTable[0]);
+    return kDlcTable;
+}
+
+void fnv_default_options(PipelineOptions *opts) {
+    memset(opts, 0, sizeof(*opts));
+    opts->psp_model = 3000;
+    opts->target_fps = 30;
+    opts->max_world_tex = 128;
+    opts->max_ui_tex = 256;
+    opts->tex_format = FNVPSP_PSM_4444;
+    opts->swizzle_textures = 1;
+    opts->decimation_pct = 45;
+    opts->audio_sample_rate = 22050;
+    opts->audio_bitrate_kbps = 64;
+    opts->audio_limit = 0;
+    opts->extract_bsa_limit = 0;
+    opts->include_dlc = 1;
+    opts->control_preset = FNVPSP_CTRL_PEACE_WALKER;
+    opts->hud_theme = FNVPSP_THEME_AMBER;
+    opts->aim_assist = 65;
+    opts->camera_sens = 1.0f;
+    opts->invert_y = 0;
+    opts->enable_audio_transcode = 1;
+}
+
+void fnv_emit_stage(const char *stage_id, const char *status, const char *detail) {
+    printf("[STAGE] %s|%s|%s\n", stage_id, status, detail ? detail : "");
+    fflush(stdout);
+}
+
+void fnv_emit_progress(int pct, const char *msg) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    printf("[PROGRESS] %d|%s\n", pct, msg ? msg : "");
+    fflush(stdout);
+}
+
+void fnv_emit_log(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    printf("[LOG] %s\n", buf);
+    fflush(stdout);
+}
+
+int fs_mkdir_p(const char *path) {
+    if (!path || !*path) return -1;
+    char tmp[2048];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    size_t len = strlen(tmp);
+    if (len > 1 && tmp[len - 1] == '/') tmp[len - 1] = '\0';
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+int fs_file_exists(const char *path) {
+    struct stat st;
+    return (path && stat(path, &st) == 0 && S_ISREG(st.st_mode));
+}
+
+uint64_t fs_file_size(const char *path) {
+    struct stat st;
+    if (!path || stat(path, &st) != 0) return 0;
+    return (uint64_t)st.st_size;
+}
+
+int fs_str_ends_with_ci(const char *s, const char *suffix) {
+    if (!s || !suffix) return 0;
+    size_t sl = strlen(s), xl = strlen(suffix);
+    if (xl > sl) return 0;
+    const char *p = s + (sl - xl);
+    for (size_t i = 0; i < xl; i++) {
+        if (tolower((unsigned char)p[i]) != tolower((unsigned char)suffix[i])) return 0;
+    }
+    return 1;
+}
+
+int fs_copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return -1;
+    char parent[2048];
+    snprintf(parent, sizeof(parent), "%s", dst);
+    char *slash = strrchr(parent, '/');
+    if (slash) { *slash = '\0'; fs_mkdir_p(parent); }
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return -1; }
+    uint8_t buf[65536];
+    size_t n;
+    int rc = 0;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { rc = -1; break; }
+    }
+    fclose(in);
+    fclose(out);
+    return rc;
+}
+
+static int find_file_ci(const char *dir, const char *target, char *out_path, size_t cap) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *ent;
+    int found = 0;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcasecmp(ent->d_name, target) == 0) {
+            snprintf(out_path, cap, "%s/%s", dir, ent->d_name);
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+int pipeline_scan_data_dir(const char *data_dir, int print_json) {
+    char effective[1280];
+    snprintf(effective, sizeof(effective), "%s", data_dir);
+    char sub[1280];
+    snprintf(sub, sizeof(sub), "%s/Data", data_dir);
+    struct stat st;
+    if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+        snprintf(effective, sizeof(effective), "%s", sub);
+    }
+
+    size_t dlc_count = 0;
+    const DlcDescriptor *tbl = fnv_get_dlc_table(&dlc_count);
+
+    int bsa_count = 0;
+    uint64_t bsa_bytes = 0;
+    DIR *d = opendir(effective);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (fs_str_ends_with_ci(ent->d_name, ".bsa")) {
+                char p[2048];
+                snprintf(p, sizeof(p), "%s/%s", effective, ent->d_name);
+                bsa_count++;
+                bsa_bytes += fs_file_size(p);
+            }
+        }
+        closedir(d);
+    }
+
+    if (print_json) {
+        printf("{\n  \"dataDir\": \"%s\",\n  \"bsaCount\": %d,\n  \"bsaBytes\": %llu,\n  \"plugins\": [\n",
+               effective, bsa_count, (unsigned long long)bsa_bytes);
+        for (size_t i = 0; i < dlc_count; i++) {
+            char p[2048];
+            int ok = find_file_ci(effective, tbl[i].esm_name, p, sizeof(p));
+            uint64_t sz = ok ? fs_file_size(p) : 0;
+            printf("    { \"esm\": \"%s\", \"name\": \"%s\", \"appId\": %u, \"major\": %s, \"present\": %s, \"sizeBytes\": %llu }%s\n",
+                   tbl[i].esm_name, tbl[i].display_name, tbl[i].steam_app_id,
+                   tbl[i].is_major ? "true" : "false", ok ? "true" : "false",
+                   (unsigned long long)sz, (i + 1 < dlc_count) ? "," : "");
+        }
+        printf("  ]\n}\n");
+    }
+    return 0;
+}
+
+static void convert_tex_tree(const char *src_dir, const char *dst_dir,
+                             const PipelineOptions *opts, PipelineStats *stats) {
+    if (fnv_is_cancelled()) return;
+    DIR *d = opendir(src_dir);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (fnv_is_cancelled()) break;
+        if (ent->d_name[0] == '.') continue;
+        char spath[2048], dpath[2048];
+        snprintf(spath, sizeof(spath), "%s/%s", src_dir, ent->d_name);
+        snprintf(dpath, sizeof(dpath), "%s/%s", dst_dir, ent->d_name);
+        struct stat st;
+        if (lstat(spath, &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) {
+            convert_tex_tree(spath, dpath, opts, stats);
+        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".dds")) {
+            char out_ptex[2048];
+            snprintf(out_ptex, sizeof(out_ptex), "%s", dpath);
+            char *dot = strrchr(out_ptex, '.');
+            if (dot) snprintf(dot, sizeof(out_ptex) - (size_t)(dot - out_ptex), ".ptex");
+
+            char parent[2048];
+            snprintf(parent, sizeof(parent), "%s", out_ptex);
+            char *sl = strrchr(parent, '/');
+            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+
+            int is_ui = (strstr(spath, "interface") != NULL || strstr(spath, "Interface") != NULL ||
+                         strstr(spath, "hud") != NULL || strstr(spath, "pipboy") != NULL);
+            int max_dim = is_ui ? opts->max_ui_tex : opts->max_world_tex;
+            stats->tex_src_bytes += (uint64_t)st.st_size;
+
+            TexConvertStats ts;
+            if (tex_convert_dds_to_ptex(spath, out_ptex, max_dim, opts->tex_format,
+                                        opts->swizzle_textures, is_ui, &ts) == 0) {
+                stats->tex_converted++;
+                stats->tex_dst_bytes += ts.dst_bytes;
+            } else {
+                stats->tex_skipped++;
+            }
+            uint32_t done = stats->tex_converted + stats->tex_skipped;
+            if (done % 50 == 0) {
+                char msg[128];
+                snprintf(msg, sizeof(msg), "%u converted, %u skipped", stats->tex_converted, stats->tex_skipped);
+                fnv_emit_stage("textures", "active", msg);
+                fnv_emit_progress(35 + (int)((done / 100) > 19 ? 19 : (done / 100)), msg);
+            }
+        }
+    }
+    closedir(d);
+}
+
+static void convert_nif_tree(const char *src_dir, const char *dst_dir,
+                             const PipelineOptions *opts, PipelineStats *stats) {
+    if (fnv_is_cancelled()) return;
+    DIR *d = opendir(src_dir);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (fnv_is_cancelled()) break;
+        if (ent->d_name[0] == '.') continue;
+        char spath[2048], dpath[2048];
+        snprintf(spath, sizeof(spath), "%s/%s", src_dir, ent->d_name);
+        snprintf(dpath, sizeof(dpath), "%s/%s", dst_dir, ent->d_name);
+        struct stat st;
+        if (lstat(spath, &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) {
+            convert_nif_tree(spath, dpath, opts, stats);
+        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".nif")) {
+            char out_pmdl[2048];
+            snprintf(out_pmdl, sizeof(out_pmdl), "%s", dpath);
+            char *dot = strrchr(out_pmdl, '.');
+            if (dot) snprintf(dot, sizeof(out_pmdl) - (size_t)(dot - out_pmdl), ".pmdl");
+
+            char parent[2048];
+            snprintf(parent, sizeof(parent), "%s", out_pmdl);
+            char *sl = strrchr(parent, '/');
+            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+
+            NifConvertStats ns;
+            memset(&ns, 0, sizeof(ns));
+            int r = nif_convert_to_pmdl(spath, out_pmdl, opts->decimation_pct, &ns);
+            if (r == 0) {
+                stats->nif_parsed++;
+                stats->nif_converted++;
+                stats->nif_src_tris += ns.src_triangles;
+                stats->nif_dst_tris += ns.dst_triangles;
+            } else if (r == 1) {
+                stats->nif_parsed++;
+                stats->nif_skipped++;
+            } else {
+                stats->nif_skipped++;
+            }
+            if (ns.has_anim_seq) {
+                char out_panm[2048];
+                snprintf(out_panm, sizeof(out_panm), "%s", dpath);
+                char *adot = strrchr(out_panm, '.');
+                if (adot) snprintf(adot, sizeof(out_panm) - (size_t)(adot - out_panm), ".panm");
+                if (nif_bake_panm(spath, out_panm, &ns) == 0) stats->anim_baked++;
+            }
+            uint32_t done = stats->nif_converted + stats->nif_skipped;
+            if (done % 50 == 0) {
+                char msg[128];
+                snprintf(msg, sizeof(msg), "%u models, %u skipped", stats->nif_converted, stats->nif_skipped);
+                fnv_emit_stage("meshes", "active", msg);
+                fnv_emit_progress(55 + (int)((done / 100) > 16 ? 16 : (done / 100)), msg);
+            }
+        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".kf")) {
+            char out_panm[2048];
+            snprintf(out_panm, sizeof(out_panm), "%s", dpath);
+            char *dot = strrchr(out_panm, '.');
+            if (dot) snprintf(dot, sizeof(out_panm) - (size_t)(dot - out_panm), ".panm");
+            char parent[2048];
+            snprintf(parent, sizeof(parent), "%s", out_panm);
+            char *sl = strrchr(parent, '/');
+            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+            NifConvertStats ns;
+            memset(&ns, 0, sizeof(ns));
+            if (nif_bake_panm(spath, out_panm, &ns) == 0) stats->anim_baked++;
+        }
+    }
+    closedir(d);
+}
+
+int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
+    memset(stats, 0, sizeof(*stats));
+
+    char data_dir[1280];
+    snprintf(data_dir, sizeof(data_dir), "%s", opts->data_dir);
+    char maybe_sub[1280];
+    snprintf(maybe_sub, sizeof(maybe_sub), "%s/Data", opts->data_dir);
+    struct stat st;
+    if (stat(maybe_sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+        snprintf(data_dir, sizeof(data_dir), "%s", maybe_sub);
+    }
+
+    char game_dir[2048], data_out[2048], stage_dir[2048];
+    snprintf(game_dir, sizeof(game_dir), "%s/PSP/GAME/FNVPSP", opts->output_dir);
+    snprintf(data_out, sizeof(data_out), "%s/data", game_dir);
+    snprintf(stage_dir, sizeof(stage_dir), "%s/.staging_extract", opts->output_dir);
+    fs_mkdir_p(data_out);
+    fs_mkdir_p(stage_dir);
+
+    fnv_emit_progress(5, "Scanning Fallout: New Vegas Data directory...");
+    fnv_emit_stage("scan", "active", "Locating ESMs and BSA archives");
+
+    size_t dlc_count = 0;
+    const DlcDescriptor *tbl = fnv_get_dlc_table(&dlc_count);
+    const char *esm_list[32];
+    char esm_paths[32][2048];
+    size_t esm_found = 0;
+
+    for (size_t i = 0; i < dlc_count && esm_found < 32; i++) {
+        if (!opts->include_dlc && tbl[i].dlc_bit != FNVPSP_DLC_BASE) continue;
+        if (find_file_ci(data_dir, tbl[i].esm_name, esm_paths[esm_found], sizeof(esm_paths[0]))) {
+            esm_list[esm_found] = esm_paths[esm_found];
+            fnv_emit_log("Found plugin: %s (AppID %u)", tbl[i].display_name, tbl[i].steam_app_id);
+            esm_found++;
+        }
+    }
+    fnv_emit_stage("scan", "done", esm_found ? "Plugins located" : "No ESMs found");
+
+    /* Stage 1: BSA Extraction */
+    fnv_emit_progress(15, "Extracting BSA v104 archives...");
+    fnv_emit_stage("bsa", "active", "Reading Bethesda BSA v104 headers");
+    DIR *d = opendir(data_dir);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (!fs_str_ends_with_ci(ent->d_name, ".bsa")) continue;
+            char bp[2048];
+            snprintf(bp, sizeof(bp), "%s/%s", data_dir, ent->d_name);
+            BsaSummary sum;
+            memset(&sum, 0, sizeof(sum));
+            if (bsa_extract_archive(bp, stage_dir, ".dds,.nif,.kf,.wav,.mp3,.ogg",
+                                    (uint32_t)(opts->extract_bsa_limit > 0 ? opts->extract_bsa_limit : 0),
+                                    &sum) == 0) {
+                stats->bsa_count++;
+                stats->bsa_entries_total += sum.file_count;
+                stats->bsa_entries_extracted += sum.extracted_count;
+                fnv_emit_log("BSA %s: %u/%u files extracted (%llu bytes)",
+                             ent->d_name, sum.extracted_count, sum.file_count,
+                             (unsigned long long)sum.extracted_bytes);
+            }
+        }
+        closedir(d);
+    }
+    char bsa_msg[128];
+    snprintf(bsa_msg, sizeof(bsa_msg), "%u archive(s), %u files", stats->bsa_count, stats->bsa_entries_extracted);
+    fnv_emit_stage("bsa", "done", bsa_msg);
+
+    /* Stage 2: DDS -> Downscaled Swizzled PSP .ptex */
+    fnv_emit_progress(35, "Downscaling & swizzling DDS textures for PSP VRAM...");
+    fnv_emit_stage("textures", "active", "Converting DDS to .ptex");
+    char tex_out[2048], src_tex_a[2048], src_tex_b[2048];
+    snprintf(tex_out, sizeof(tex_out), "%s/textures", data_out);
+    snprintf(src_tex_a, sizeof(src_tex_a), "%s/textures", data_dir);
+    snprintf(src_tex_b, sizeof(src_tex_b), "%s/textures", stage_dir);
+    convert_tex_tree(src_tex_a, tex_out, opts, stats);
+    convert_tex_tree(src_tex_b, tex_out, opts, stats);
+    char tex_msg[128];
+    snprintf(tex_msg, sizeof(tex_msg), "%u converted, %u skipped", stats->tex_converted, stats->tex_skipped);
+    fnv_emit_stage("textures", "done", tex_msg);
+
+    /* Stage 3: NIF -> Decimated PSP .pmdl */
+    fnv_emit_progress(55, "Simplifying Gamebryo NIF meshes for 30 FPS PSP budget...");
+    fnv_emit_stage("meshes", "active", "Decimating NIF geometry to .pmdl");
+    char mdl_out[2048], src_mdl_a[2048], src_mdl_b[2048];
+    snprintf(mdl_out, sizeof(mdl_out), "%s/meshes", data_out);
+    snprintf(src_mdl_a, sizeof(src_mdl_a), "%s/meshes", data_dir);
+    snprintf(src_mdl_b, sizeof(src_mdl_b), "%s/meshes", stage_dir);
+    convert_nif_tree(src_mdl_a, mdl_out, opts, stats);
+    convert_nif_tree(src_mdl_b, mdl_out, opts, stats);
+    char mdl_msg[128];
+    snprintf(mdl_msg, sizeof(mdl_msg), "%u models (%llu->%llu tris), %u anims",
+             stats->nif_converted,
+             (unsigned long long)stats->nif_src_tris,
+             (unsigned long long)stats->nif_dst_tris,
+             stats->anim_baked);
+    fnv_emit_stage("meshes", "done", mdl_msg);
+
+    /* Stage 4: ESM -> world_index.pidx & strings.ptxt */
+    fnv_emit_progress(72, "Indexing world cells, NPCs, weapons, quests & dialogue...");
+    fnv_emit_stage("world", "active", "Parsing TES4 ESM records");
+    if (esm_found > 0) {
+        esm_build_index(esm_list, esm_found, data_out, stats);
+    }
+    char esm_msg[128];
+    snprintf(esm_msg, sizeof(esm_msg), "%u ESMs, %u cells, %u quests, %u NPCs",
+             stats->esm_parsed, stats->cells, stats->quests, stats->npcs);
+    fnv_emit_stage("world", "done", esm_msg);
+
+    /* Stage 5: Audio Optimization (parallel, -nostdin, 15s watchdog timeout, skip-existing) */
+    if (fnv_is_cancelled()) {
+        fnv_emit_log("Build cancelled by user.");
+        return 130;
+    }
+    fnv_emit_progress(84, "Cataloging & optimizing audio assets...");
+    fnv_emit_stage("audio", "active", "Scanning sound/ and music/...");
+    char src_snd_a[2048], src_mus_a[2048], src_snd_b[2048], src_mus_b[2048];
+    char dst_snd[2048], dst_mus[2048];
+    snprintf(src_snd_a, sizeof(src_snd_a), "%s/sound", data_dir);
+    snprintf(src_mus_a, sizeof(src_mus_a), "%s/music", data_dir);
+    snprintf(src_snd_b, sizeof(src_snd_b), "%s/sound", stage_dir);
+    snprintf(src_mus_b, sizeof(src_mus_b), "%s/music", stage_dir);
+    snprintf(dst_snd, sizeof(dst_snd), "%s/sound", data_out);
+    snprintf(dst_mus, sizeof(dst_mus), "%s/music", data_out);
+    const char *aud_srcs[4] = { src_snd_a, src_mus_a, src_snd_b, src_mus_b };
+    const char *aud_dsts[4] = { dst_snd, dst_mus, dst_snd, dst_mus };
+    audio_optimize_roots(aud_srcs, aud_dsts, 4,
+                         opts->audio_sample_rate,
+                         opts->audio_bitrate_kbps,
+                         opts->enable_audio_transcode,
+                         opts->audio_limit,
+                         stats);
+    if (fnv_is_cancelled()) {
+        fnv_emit_stage("audio", "error", "Cancelled");
+        fnv_emit_log("Build cancelled by user.");
+        return 130;
+    }
+    char aud_msg[160];
+    snprintf(aud_msg, sizeof(aud_msg), "%u ok, %u skip, %u fail",
+             stats->audio_converted, stats->audio_skipped, stats->audio_failed);
+    fnv_emit_stage("audio", "done", aud_msg);
+
+    /* Compute PSP-2000/3000 runtime memory estimate */
+    uint64_t bpp_factor = (opts->tex_format == FNVPSP_PSM_8888) ? 4 : 2;
+    uint64_t vram_fb = 512ull * 272 * 2 * 3; /* double buffer + 16-bit depth (~835 KB) */
+    uint64_t active_tex_vram = (uint64_t)opts->max_world_tex * (uint64_t)opts->max_world_tex * bpp_factor * 16ull;
+    if (active_tex_vram > 1100ull * 1024) active_tex_vram = 1100ull * 1024;
+    stats->est_peak_vram_bytes = vram_fb + active_tex_vram;
+    stats->est_peak_ram_bytes = (6ull * 1024 * 1024) /* engine + GU lists + heap overhead */
+                              + (8ull * 1024 * 1024) /* active cell geometry pool */
+                              + (uint64_t)opts->max_world_tex * (uint64_t)opts->max_world_tex * bpp_factor * 48ull
+                              + (4ull * 1024 * 1024) /* streaming world index + strings */
+                              + (2ull * 1024 * 1024); /* audio ring buffer */
+
+    /* Stage 6: Controls, 480x272 UI Layout & PSP EBOOT.PBP Packaging */
+    fnv_emit_progress(94, "Generating 480x272 UI layout, third-person controls & EBOOT.PBP...");
+    fnv_emit_stage("package", "active", "Writing PSP/GAME/FNVPSP package");
+    if (profile_write_outputs(opts, stats) != 0) {
+        fnv_emit_stage("package", "error", "Failed writing output package");
+        return -1;
+    }
+    fnv_emit_stage("package", "done", "PSP/GAME/FNVPSP ready");
+    fnv_emit_progress(100, "Build complete.");
+    return 0;
+}
+
+/* ---------------- Synthetic valid binary fixture generator for self-tests ---------------- */
+
+static void wr_u16(FILE *f, uint16_t v) { uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) }; fwrite(b, 1, 2, f); }
+static void wr_u32(FILE *f, uint32_t v) {
+    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    fwrite(b, 1, 4, f);
+}
+static void wr_u64(FILE *f, uint64_t v) { wr_u32(f, (uint32_t)v); wr_u32(f, (uint32_t)(v >> 32)); }
+static void wr_f32(FILE *f, float v) { uint32_t u; memcpy(&u, &v, 4); wr_u32(f, u); }
+
+static void write_sub(uint8_t **buf, size_t *len, const char type[4], const void *data, uint16_t dlen) {
+    *buf = (uint8_t *)realloc(*buf, *len + 6 + dlen);
+    memcpy(*buf + *len, type, 4);
+    (*buf)[*len + 4] = (uint8_t)(dlen & 0xFF);
+    (*buf)[*len + 5] = (uint8_t)(dlen >> 8);
+    if (dlen > 0) memcpy(*buf + *len + 6, data, dlen);
+    *len += 6 + dlen;
+}
+
+static void write_rec(FILE *f, const char type[4], uint32_t form_id, const uint8_t *payload, uint32_t plen, int compress) {
+    fwrite(type, 1, 4, f);
+    if (compress) {
+        uLongf clen = compressBound(plen);
+        uint8_t *cbuf = (uint8_t *)malloc(clen);
+        compress2(cbuf, &clen, payload, plen, 6);
+        wr_u32(f, (uint32_t)(4 + clen));
+        wr_u32(f, 0x00040000u); /* compressed flag */
+        wr_u32(f, form_id);
+        wr_u32(f, 0);
+        wr_u16(f, 15);
+        wr_u16(f, 0);
+        wr_u32(f, plen);
+        fwrite(cbuf, 1, clen, f);
+        free(cbuf);
+    } else {
+        wr_u32(f, plen);
+        wr_u32(f, 0);
+        wr_u32(f, form_id);
+        wr_u32(f, 0);
+        wr_u16(f, 15);
+        wr_u16(f, 0);
+        if (plen > 0) fwrite(payload, 1, plen, f);
+    }
+}
+
+static void make_synthetic_dds_dxt1(uint8_t **out_buf, size_t *out_len, uint32_t w, uint32_t h) {
+    uint32_t bw = w / 4, bh = h / 4;
+    size_t sz = 128 + (size_t)bw * bh * 8;
+    uint8_t *b = (uint8_t *)calloc(sz, 1);
+    memcpy(b, "DDS ", 4);
+    b[4] = 124;
+    /* flags = CAPS|HEIGHT|WIDTH|PIXELFORMAT */
+    b[8] = 0x07; b[9] = 0x10;
+    b[12] = (uint8_t)(h & 0xFF); b[13] = (uint8_t)((h >> 8) & 0xFF);
+    b[16] = (uint8_t)(w & 0xFF); b[17] = (uint8_t)((w >> 8) & 0xFF);
+    b[76] = 32;
+    b[80] = 4; /* DDPF_FOURCC */
+    memcpy(b + 84, "DXT1", 4);
+    uint8_t *p = b + 128;
+    for (uint32_t y = 0; y < bh; y++) {
+        for (uint32_t x = 0; x < bw; x++) {
+            uint16_t c0 = (uint16_t)(((x * 31 / bw) << 11) | ((y * 63 / bh) << 5) | 10);
+            uint16_t c1 = 0x4208;
+            p[0] = (uint8_t)(c0 & 0xFF); p[1] = (uint8_t)(c0 >> 8);
+            p[2] = (uint8_t)(c1 & 0xFF); p[3] = (uint8_t)(c1 >> 8);
+            p[4] = 0xE4; p[5] = 0xE4; p[6] = 0xE4; p[7] = 0xE4;
+            p += 8;
+        }
+    }
+    *out_buf = b;
+    *out_len = sz;
+}
+
+static void make_synthetic_nif(const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+
+    /* Build a NiTriShapeData grid mesh (6x6 = 36 verts, 50 tris) */
+    FILE *blk = tmpfile();
+    const uint16_t n = 6;
+    const uint16_t nverts = (uint16_t)(n * n);
+    const uint16_t ntris = (uint16_t)((n - 1) * (n - 1) * 2);
+    wr_u32(blk, 0);        /* group_id */
+    wr_u16(blk, nverts);
+    fputc(0, blk); fputc(0, blk); /* keep/compress flags */
+    fputc(1, blk);         /* has_vertices */
+    for (uint16_t y = 0; y < n; y++) {
+        for (uint16_t x = 0; x < n; x++) {
+            wr_f32(blk, (float)x * 16.0f);
+            wr_f32(blk, (float)y * 16.0f);
+            wr_f32(blk, (float)((x + y) & 1) * 4.0f);
+        }
+    }
+    wr_u16(blk, 1); /* bs_vector_flags: 1 UV set */
+    wr_u32(blk, 0); /* material_crc */
+    fputc(1, blk);  /* has_normals */
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, 0); wr_f32(blk, 0); wr_f32(blk, 1); }
+    wr_f32(blk, 40); wr_f32(blk, 40); wr_f32(blk, 2); wr_f32(blk, 60); /* bounding sphere */
+    fputc(0, blk);  /* has_vcolors */
+    for (uint16_t y = 0; y < n; y++) {
+        for (uint16_t x = 0; x < n; x++) {
+            wr_f32(blk, (float)x / (n - 1));
+            wr_f32(blk, (float)y / (n - 1));
+        }
+    }
+    wr_u16(blk, 0); wr_u32(blk, 0); /* consistency, additional_data */
+    wr_u16(blk, ntris);
+    wr_u32(blk, (uint32_t)ntris * 3);
+    fputc(1, blk); /* has_tris */
+    for (uint16_t y = 0; y < n - 1; y++) {
+        for (uint16_t x = 0; x < n - 1; x++) {
+            uint16_t a = (uint16_t)(y * n + x);
+            uint16_t b = (uint16_t)(a + 1);
+            uint16_t c = (uint16_t)(a + n);
+            uint16_t d = (uint16_t)(c + 1);
+            wr_u16(blk, a); wr_u16(blk, b); wr_u16(blk, d);
+            wr_u16(blk, a); wr_u16(blk, d); wr_u16(blk, c);
+        }
+    }
+    long bsz = ftell(blk);
+    fseek(blk, 0, SEEK_SET);
+    uint8_t *bdata = (uint8_t *)malloc((size_t)bsz);
+    fread(bdata, 1, (size_t)bsz, blk);
+    fclose(blk);
+
+    const char *hdr = "Gamebryo File Format, Version 20.2.0.7\n";
+    fwrite(hdr, 1, strlen(hdr), f);
+    wr_u32(f, 0x14020007u);
+    fputc(1, f);          /* little-endian */
+    wr_u32(f, 11);        /* FNV user_version */
+    wr_u32(f, 1);         /* num_blocks */
+    wr_u32(f, 34);        /* FNV user_version_2 */
+    fputc(0, f); fputc(0, f); fputc(0, f); /* 3 export short strings */
+    wr_u16(f, 1);         /* num_types */
+    const char *tname = "NiTriShapeData";
+    wr_u32(f, (uint32_t)strlen(tname));
+    fwrite(tname, 1, strlen(tname), f);
+    wr_u16(f, 0);         /* block 0 type index */
+    wr_u32(f, (uint32_t)bsz);
+    /* Embed a BSShaderTextureSet-like diffuse path string in NIF string table */
+    const char *emb_tex = "textures\\landscape\\mojave_sand.dds";
+    wr_u32(f, 1); wr_u32(f, (uint32_t)strlen(emb_tex));
+    wr_u32(f, (uint32_t)strlen(emb_tex));
+    fwrite(emb_tex, 1, strlen(emb_tex), f);
+    wr_u32(f, 0);         /* num_groups */
+    fwrite(bdata, 1, (size_t)bsz, f);
+    free(bdata);
+    fclose(f);
+}
+
+static void make_synthetic_esm(const char *path, const char *world_name, const char *cell_name,
+                               const char *quest_name, uint32_t base_id) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+
+    uint8_t *buf = NULL; size_t len = 0;
+    float hedr[3] = { 1.34f, 6.0f, base_id + 100 };
+    uint8_t hbytes[12];
+    memcpy(hbytes, &hedr[0], 4);
+    uint32_t rc = 6; memcpy(hbytes + 4, &rc, 4);
+    uint32_t next_id = base_id + 100; memcpy(hbytes + 8, &next_id, 4);
+    write_sub(&buf, &len, "HEDR", hbytes, 12);
+    write_rec(f, "TES4", 0, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    write_sub(&buf, &len, "EDID", world_name, (uint16_t)(strlen(world_name) + 1));
+    write_sub(&buf, &len, "FULL", world_name, (uint16_t)(strlen(world_name) + 1));
+    write_rec(f, "WRLD", base_id + 1, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    int32_t xclc[2] = { -17, 1 };
+    write_sub(&buf, &len, "EDID", cell_name, (uint16_t)(strlen(cell_name) + 1));
+    write_sub(&buf, &len, "FULL", cell_name, (uint16_t)(strlen(cell_name) + 1));
+    write_sub(&buf, &len, "XCLC", xclc, 8);
+    write_rec(f, "CELL", base_id + 2, buf, (uint32_t)len, 1); /* test zlib-compressed record! */
+    free(buf); buf = NULL; len = 0;
+
+    const char *npc = "DocMitchell";
+    write_sub(&buf, &len, "EDID", npc, (uint16_t)(strlen(npc) + 1));
+    write_sub(&buf, &len, "FULL", "Doc Mitchell", 13);
+    write_rec(f, "NPC_", base_id + 3, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    const char *weap = "Weap9mmPistol";
+    uint8_t wdata[16]; memset(wdata, 0, sizeof(wdata));
+    uint32_t val = 100; memcpy(wdata, &val, 4);
+    uint16_t dmg = 16; memcpy(wdata + 12, &dmg, 2);
+    write_sub(&buf, &len, "EDID", weap, (uint16_t)(strlen(weap) + 1));
+    write_sub(&buf, &len, "FULL", "9mm Pistol", 11);
+    write_sub(&buf, &len, "DATA", wdata, sizeof(wdata));
+    write_rec(f, "WEAP", base_id + 4, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    write_sub(&buf, &len, "EDID", quest_name, (uint16_t)(strlen(quest_name) + 1));
+    write_sub(&buf, &len, "FULL", quest_name, (uint16_t)(strlen(quest_name) + 1));
+    uint16_t stage1 = 10, stage2 = 20;
+    const char *log1 = "Met Doc Mitchell in Goodsprings. The Powder Gangers are closing in.";
+    const char *obj1 = "Speak with Victor or defend Goodsprings (0/3)";
+    write_sub(&buf, &len, "INDX", &stage1, 2);
+    write_sub(&buf, &len, "CNAM", log1, (uint16_t)(strlen(log1) + 1));
+    write_sub(&buf, &len, "NNAM", obj1, (uint16_t)(strlen(obj1) + 1));
+    write_sub(&buf, &len, "INDX", &stage2, 2);
+    write_rec(f, "QUST", base_id + 5, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* STAT record linking FormID -> real MODL mesh path */
+    const char *saloon_edid = "GoodspringsSaloon01";
+    const char *saloon_modl = "meshes\\architecture\\goodsprings_saloon.nif";
+    write_sub(&buf, &len, "EDID", saloon_edid, (uint16_t)(strlen(saloon_edid) + 1));
+    write_sub(&buf, &len, "FULL", "Prospector Saloon", 18);
+    write_sub(&buf, &len, "MODL", saloon_modl, (uint16_t)(strlen(saloon_modl) + 1));
+    write_rec(f, "STAT", base_id + 10, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* DIAL topic + INFO line with CTDA Speech 25 skill check */
+    uint32_t qsti = base_id + 5;
+    write_sub(&buf, &len, "FULL", "Who pulled me out of that grave?", 33);
+    write_sub(&buf, &len, "QSTI", &qsti, 4);
+    write_rec(f, "DIAL", base_id + 30, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    const char *info_txt = "That was Victor, the local Securitron. Powder Gangers are stirring up trouble outside.";
+    const char *info_prm = "Tell me about the town.";
+    uint8_t ctda[24];
+    memset(ctda, 0, sizeof(ctda));
+    float sreq = 25.0f; memcpy(ctda + 4, &sreq, 4);
+    uint16_t func_gav = 14; memcpy(ctda + 8, &func_gav, 2);
+    int32_t av_speech = 45; memcpy(ctda + 12, &av_speech, 4);
+    write_sub(&buf, &len, "NAM1", info_txt, (uint16_t)(strlen(info_txt) + 1));
+    write_sub(&buf, &len, "RNAM", info_prm, (uint16_t)(strlen(info_prm) + 1));
+    write_sub(&buf, &len, "CTDA", ctda, sizeof(ctda));
+    write_rec(f, "INFO", base_id + 31, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Emit sample REFR (placed static) and ACHR (placed NPC) inside the cell */
+    uint32_t stat_base = base_id + 10;
+    float rdata[6] = { -9.5f, 0.0f, -9.0f, 0.0f, 0.08f, 0.0f };
+    float scale = 1.0f;
+    write_sub(&buf, &len, "NAME", &stat_base, 4);
+    write_sub(&buf, &len, "XSCL", &scale, 4);
+    write_sub(&buf, &len, "DATA", rdata, sizeof(rdata));
+    write_rec(f, "REFR", base_id + 20, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    uint32_t npc_base = base_id + 3;
+    float adata[6] = { -4.0f, 0.0f, -6.5f, 0.0f, 0.0f, 0.0f };
+    write_sub(&buf, &len, "NAME", &npc_base, 4);
+    write_sub(&buf, &len, "DATA", adata, sizeof(adata));
+    write_rec(f, "ACHR", base_id + 21, buf, (uint32_t)len, 0);
+    free(buf);
+    fclose(f);
+}
+
+static void make_synthetic_bsa(const char *path, const uint8_t *dds, size_t dds_len) {
+    /* Valid BSA v104 archive with 1 zlib-compressed DXT1 DDS texture inside textures/landscape/ */
+    const char *dir = "textures/landscape";
+    const char *fname = "mojave_sand.dds";
+    uint8_t dlen = (uint8_t)(strlen(dir) + 1);
+    uint32_t flen = (uint32_t)(strlen(fname) + 1);
+
+    uLongf clen = compressBound((uLong)dds_len);
+    uint8_t *cbuf = (uint8_t *)malloc(clen);
+    compress2(cbuf, &clen, dds, (uLong)dds_len, 6);
+    uint32_t payload_sz = (uint32_t)(4 + clen);
+    uint32_t data_offset = 36 + 16 + (1 + dlen) + 16 + flen;
+
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(cbuf); return; }
+    fwrite("BSA\0", 1, 4, f);
+    wr_u32(f, 104);
+    wr_u32(f, 36);
+    wr_u32(f, 0x0007u); /* dir names | file names | default compressed */
+    wr_u32(f, 1);       /* folder count */
+    wr_u32(f, 1);       /* file count */
+    wr_u32(f, dlen);    /* total folder name len */
+    wr_u32(f, flen);    /* total file name len */
+    wr_u32(f, 0x0002u); /* textures flag */
+
+    /* Folder record (16 bytes) */
+    wr_u64(f, 0x1122334455667788ull);
+    wr_u32(f, 1);
+    wr_u32(f, 36 + 16 + flen);
+
+    /* Folder name block + file record */
+    fputc(dlen, f);
+    fwrite(dir, 1, dlen, f);
+    wr_u64(f, 0x8877665544332211ull);
+    wr_u32(f, payload_sz);
+    wr_u32(f, data_offset);
+
+    /* File name block */
+    fwrite(fname, 1, flen, f);
+
+    /* Compressed file payload (orig_size + zlib bytes) */
+    wr_u32(f, (uint32_t)dds_len);
+    fwrite(cbuf, 1, clen, f);
+    free(cbuf);
+    fclose(f);
+}
+
+int pipeline_generate_selftest_fixture(const char *out_data_dir) {
+    fs_mkdir_p(out_data_dir);
+    char meshes_dir[1280], bsa_path[1280], nif_path[1280];
+    snprintf(meshes_dir, sizeof(meshes_dir), "%s/meshes/architecture", out_data_dir);
+    fs_mkdir_p(meshes_dir);
+
+    uint8_t *dds = NULL; size_t dds_len = 0;
+    make_synthetic_dds_dxt1(&dds, &dds_len, 256, 256);
+    snprintf(bsa_path, sizeof(bsa_path), "%s/Fallout - Textures.bsa", out_data_dir);
+    make_synthetic_bsa(bsa_path, dds, dds_len);
+    free(dds);
+
+    snprintf(nif_path, sizeof(nif_path), "%s/goodsprings_saloon.nif", meshes_dir);
+    make_synthetic_nif(nif_path);
+
+    char chars_dir[1280], kf_path[1280];
+    snprintf(chars_dir, sizeof(chars_dir), "%s/meshes/characters", out_data_dir);
+    fs_mkdir_p(chars_dir);
+    snprintf(kf_path, sizeof(kf_path), "%s/forward_walk.kf", chars_dir);
+    FILE *kfp = fopen(kf_path, "wb");
+    if (kfp) {
+        const char *kf = "Gamebryo File Format, Version 20.2.0.7\nNiControllerSequence Forward\n";
+        fwrite(kf, 1, strlen(kf), kfp);
+        fclose(kfp);
+    }
+
+    char p[1280];
+    snprintf(p, sizeof(p), "%s/FalloutNV.esm", out_data_dir);
+    make_synthetic_esm(p, "Mojave Wasteland", "Goodsprings", "Ain't That a Kick in the Head", 0x00001000u);
+    snprintf(p, sizeof(p), "%s/DeadMoney.esm", out_data_dir);
+    make_synthetic_esm(p, "Sierra Madre", "Villa Piazza", "Find the Sierra Madre", 0x01001000u);
+    snprintf(p, sizeof(p), "%s/HonestHearts.esm", out_data_dir);
+    make_synthetic_esm(p, "Zion Canyon", "Sorrows Camp", "Happy Trails Expedition", 0x02001000u);
+    snprintf(p, sizeof(p), "%s/OldWorldBlues.esm", out_data_dir);
+    make_synthetic_esm(p, "Big MT", "The Think Tank", "Midnight Science Fiction Feature!", 0x03001000u);
+    snprintf(p, sizeof(p), "%s/LonesomeRoad.esm", out_data_dir);
+    make_synthetic_esm(p, "The Divide", "Hopeville Silo", "The Reunion", 0x04001000u);
+    snprintf(p, sizeof(p), "%s/GunRunnersArsenal.esm", out_data_dir);
+    make_synthetic_esm(p, "Mojave Arsenal", "Gun Runners Kiosk", "GRA Challenges", 0x05001000u);
+
+    fnv_emit_log("Generated synthetic FNV + 5 DLC fixture in %s", out_data_dir);
+    return 0;
+}
+
+static void print_usage(void) {
+    printf("fnv-pipeline v%d.%d.%d — Fallout: New Vegas PSP Asset Pipeline\n",
+           FNVPSP_VERSION_MAJOR, FNVPSP_VERSION_MINOR, FNVPSP_VERSION_PATCH);
+    printf("Commands:\n");
+    printf("  scan --data <dir>\n");
+    printf("  bsa-list <archive.bsa>\n");
+    printf("  convert-dds <in.dds> <out.ptex> [--max-dim 128] [--fmt 0|1|2|3] [--no-swizzle]\n");
+    printf("  convert-nif <in.nif> <out.pmdl> [--keep-pct 45]\n");
+    printf("  parse-esm <out_dir> <plugin1.esm> [plugin2.esm ...]\n");
+    printf("  selftest-fixture --out <dir>\n");
+    printf("  build --data <dir> --out <dir> [options]\n");
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) { print_usage(); return 1; }
+    const char *cmd = argv[1];
+
+    if (strcmp(cmd, "scan") == 0) {
+        const char *data = ".";
+        for (int i = 2; i + 1 < argc; i++) {
+            if (strcmp(argv[i], "--data") == 0) data = argv[++i];
+        }
+        return pipeline_scan_data_dir(data, 1);
+    }
+
+    if (strcmp(cmd, "bsa-list") == 0 && argc >= 3) {
+        BsaSummary s;
+        memset(&s, 0, sizeof(s));
+        int rc = bsa_list_archive(argv[2], &s, 1);
+        fprintf(stderr, "BSA v%u: %u folders, %u files\n", s.version, s.folder_count, s.file_count);
+        return rc;
+    }
+
+    if (strcmp(cmd, "convert-dds") == 0 && argc >= 4) {
+        int max_dim = 128, fmt = FNVPSP_PSM_4444, swiz = 1;
+        for (int i = 4; i < argc; i++) {
+            if (strcmp(argv[i], "--max-dim") == 0 && i + 1 < argc) max_dim = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--fmt") == 0 && i + 1 < argc) fmt = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--no-swizzle") == 0) swiz = 0;
+        }
+        TexConvertStats ts;
+        if (tex_convert_dds_to_ptex(argv[2], argv[3], max_dim, fmt, swiz, 0, &ts) != 0) return 1;
+        printf("PTEX %ux%u -> %ux%u (%u bytes, swizzle=%d)\n",
+               ts.src_w, ts.src_h, ts.dst_w, ts.dst_h, ts.dst_bytes, swiz);
+        return 0;
+    }
+
+    if (strcmp(cmd, "convert-nif") == 0 && argc >= 4) {
+        int keep = 45;
+        for (int i = 4; i < argc; i++) {
+            if (strcmp(argv[i], "--keep-pct") == 0 && i + 1 < argc) keep = atoi(argv[++i]);
+        }
+        NifConvertStats ns;
+        int rc = nif_convert_to_pmdl(argv[2], argv[3], keep, &ns);
+        printf("NIF v0x%08x: %u shapes, %u->%u tris, %u->%u verts (skin=%u havok=%u)\n",
+               ns.version, ns.shapes_found, ns.src_triangles, ns.dst_triangles,
+               ns.src_vertices, ns.dst_vertices, ns.has_skinning, ns.has_havok);
+        return (rc == 0) ? 0 : 1;
+    }
+
+    if (strcmp(cmd, "parse-esm") == 0 && argc >= 4) {
+        PipelineStats st;
+        memset(&st, 0, sizeof(st));
+        return esm_build_index((const char * const *)&argv[3], (size_t)(argc - 3), argv[2], &st);
+    }
+
+    if (strcmp(cmd, "selftest-fixture") == 0) {
+        const char *out = "./selftest_data";
+        for (int i = 2; i + 1 < argc; i++) {
+            if (strcmp(argv[i], "--out") == 0) out = argv[++i];
+        }
+        return pipeline_generate_selftest_fixture(out);
+    }
+
+    if (strcmp(cmd, "build") == 0) {
+        signal(SIGTERM, handle_cancel_signal);
+        signal(SIGINT, handle_cancel_signal);
+        PipelineOptions opts;
+        fnv_default_options(&opts);
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--data") == 0 && i + 1 < argc) snprintf(opts.data_dir, sizeof(opts.data_dir), "%s", argv[++i]);
+            else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) snprintf(opts.output_dir, sizeof(opts.output_dir), "%s", argv[++i]);
+            else if (strcmp(argv[i], "--eboot") == 0 && i + 1 < argc) snprintf(opts.eboot_path, sizeof(opts.eboot_path), "%s", argv[++i]);
+            else if (strcmp(argv[i], "--psp-model") == 0 && i + 1 < argc) opts.psp_model = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--max-world-tex") == 0 && i + 1 < argc) opts.max_world_tex = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--max-ui-tex") == 0 && i + 1 < argc) opts.max_ui_tex = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--tex-fmt") == 0 && i + 1 < argc) opts.tex_format = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--no-swizzle") == 0) opts.swizzle_textures = 0;
+            else if (strcmp(argv[i], "--decimation-pct") == 0 && i + 1 < argc) opts.decimation_pct = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--bsa-limit") == 0 && i + 1 < argc) opts.extract_bsa_limit = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--no-dlc") == 0) opts.include_dlc = 0;
+            else if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc) opts.control_preset = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) opts.hud_theme = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--aim-assist") == 0 && i + 1 < argc) opts.aim_assist = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--sens") == 0 && i + 1 < argc) opts.camera_sens = (float)atof(argv[++i]);
+            else if (strcmp(argv[i], "--invert-y") == 0) opts.invert_y = 1;
+            else if (strcmp(argv[i], "--no-audio") == 0) opts.enable_audio_transcode = 0;
+            else if (strcmp(argv[i], "--audio-rate") == 0 && i + 1 < argc) opts.audio_sample_rate = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--audio-bitrate") == 0 && i + 1 < argc) opts.audio_bitrate_kbps = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--audio-limit") == 0 && i + 1 < argc) opts.audio_limit = atoi(argv[++i]);
+        }
+        if (!opts.data_dir[0] || !opts.output_dir[0]) {
+            fprintf(stderr, "build requires --data and --out\n");
+            return 1;
+        }
+        PipelineStats st;
+        int rc = pipeline_run_build(&opts, &st);
+        printf("[SUMMARY] tex=%u nif=%u esm=%u cells=%u quests=%u npcs=%u vram=%llu ram=%llu\n",
+               st.tex_converted, st.nif_converted, st.esm_parsed, st.cells, st.quests, st.npcs,
+               (unsigned long long)st.est_peak_vram_bytes,
+               (unsigned long long)st.est_peak_ram_bytes);
+        return rc;
+    }
+
+    print_usage();
+    return 1;
+}

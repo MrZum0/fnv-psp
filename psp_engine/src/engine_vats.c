@@ -1,0 +1,195 @@
+#include "engine_types.h"
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static uint32_t g_rng_state = 0x9E3779B9u;
+static uint32_t vats_rand_u32(void) {
+    uint32_t x = g_rng_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_rng_state = x;
+    return x;
+}
+
+static int find_next_alive_hostile(const EngineState *s, int start_idx, int dir) {
+    if (s->enemy_count <= 0) return -1;
+    int idx = start_idx;
+    for (int step = 0; step < s->enemy_count; step++) {
+        idx = (idx + dir + s->enemy_count) % s->enemy_count;
+        const ActorEntity *e = &s->enemies[idx];
+        if (e->active && !e->dying && e->is_hostile && e->stats.hp > 0) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
+static int ap_remaining_after_queue(const EngineState *s) {
+    int used = 0;
+    for (int i = 0; i < s->vats.queue_count; i++) used += s->vats.queue[i].ap_cost;
+    int rem = s->player_stats.ap - used;
+    return (rem < 0) ? 0 : rem;
+}
+
+static void spawn_tracer(EngineState *s, Vec3 from, Vec3 to, int is_crit) {
+    for (int i = 0; i < MAX_TRACERS; i++) {
+        if (!s->tracers[i].active) {
+            s->tracers[i].active = 1;
+            s->tracers[i].a = from;
+            s->tracers[i].b = to;
+            s->tracers[i].ttl = 0.14f;
+            s->tracers[i].is_crit = is_crit;
+            return;
+        }
+    }
+}
+
+void engine_vats_toggle(EngineState *s) {
+    if (s->vats.executing) return;
+    if (s->vats.active) {
+        s->vats.active = 0;
+        s->vats.queue_count = 0;
+        return;
+    }
+    int best = find_next_alive_hostile(s, -1, 1);
+    if (best < 0) {
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "NO V.A.T.S. TARGETS");
+        s->vats.banner_timer = 1.2f;
+        return;
+    }
+    /* Prefer nearest visible hostile with line-of-sight */
+    Vec3 eye = { s->player_pos.x, s->player_pos.y + 1.45f, s->player_pos.z };
+    float best_d = 1e9f;
+    for (int i = 0; i < s->enemy_count; i++) {
+        const ActorEntity *e = &s->enemies[i];
+        if (!e->active || e->dying || !e->is_hostile || e->stats.hp <= 0) continue;
+        float d = engine_dist3(s->player_pos, e->pos);
+        Vec3 chest = { e->pos.x, e->pos.y + 1.15f, e->pos.z };
+        float score = physics_has_los(eye, chest, s->props, s->prop_count) ? d : (d + 100.0f);
+        if (score < best_d) { best_d = score; best = i; }
+    }
+    s->vats.active = 1;
+    s->vats.target_idx = best;
+    s->vats.selected_part = FNV_PART_TORSO;
+    s->vats.queue_count = 0;
+    s->vats.exec_cursor = 0;
+    s->vats.exec_timer = 0.0f;
+}
+
+void engine_vats_cycle_target(EngineState *s, int dir) {
+    if (!s->vats.active || s->vats.executing) return;
+    int next = find_next_alive_hostile(s, s->vats.target_idx, dir >= 0 ? 1 : -1);
+    if (next >= 0) s->vats.target_idx = next;
+}
+
+void engine_vats_cycle_part(EngineState *s, int dir) {
+    if (!s->vats.active || s->vats.executing) return;
+    int p = (int)s->vats.selected_part + (dir >= 0 ? 1 : -1);
+    if (p < 0) p = FNV_PART_COUNT - 1;
+    if (p >= FNV_PART_COUNT) p = 0;
+    s->vats.selected_part = (FnvBodyPart)p;
+}
+
+void engine_vats_queue_or_execute(EngineState *s) {
+    if (!s->vats.active || s->vats.executing) return;
+    if (s->vats.target_idx < 0 || s->vats.target_idx >= s->enemy_count) return;
+    ActorEntity *t = &s->enemies[s->vats.target_idx];
+    if (!t->active || t->dying || t->stats.hp <= 0) return;
+
+    Vec3 eye = { s->player_pos.x, s->player_pos.y + 1.35f, s->player_pos.z };
+    Vec3 aim = { t->pos.x, t->pos.y + (s->vats.selected_part == FNV_PART_HEAD ? 1.60f : 1.10f), t->pos.z };
+    int has_los = physics_has_los(eye, aim, s->props, s->prop_count);
+
+    int cost = fnv_calc_vats_ap_cost(&s->weapon, &s->player_stats);
+    int rem = ap_remaining_after_queue(s);
+
+    if (s->vats.queue_count < MAX_VATS_QUEUE && rem >= cost) {
+        float dist = engine_dist3(s->player_pos, t->pos);
+        int hit = has_los ? fnv_calc_vats_hit_chance(&s->player_stats, &s->weapon, dist, s->vats.selected_part) : 0;
+        VatsQueuedShot *q = &s->vats.queue[s->vats.queue_count++];
+        q->enemy_idx = s->vats.target_idx;
+        q->part = s->vats.selected_part;
+        q->hit_chance = hit;
+        q->ap_cost = cost;
+        if (ap_remaining_after_queue(s) < cost || s->vats.queue_count == MAX_VATS_QUEUE) {
+            s->vats.active = 0;
+            s->vats.executing = 1;
+            s->vats.exec_cursor = 0;
+            s->vats.exec_timer = 0.05f;
+        }
+    } else if (s->vats.queue_count > 0) {
+        s->vats.active = 0;
+        s->vats.executing = 1;
+        s->vats.exec_cursor = 0;
+        s->vats.exec_timer = 0.05f;
+    } else {
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "INSUFFICIENT AP");
+        s->vats.banner_timer = 1.0f;
+    }
+}
+
+void engine_vats_update(EngineState *s, float dt) {
+    if (s->vats.banner_timer > 0.0f) s->vats.banner_timer -= dt;
+    if (!s->vats.executing) return;
+
+    s->vats.exec_timer -= dt;
+    if (s->vats.exec_timer > 0.0f) return;
+
+    if (s->vats.exec_cursor >= s->vats.queue_count) {
+        s->vats.executing = 0;
+        s->vats.queue_count = 0;
+        return;
+    }
+
+    VatsQueuedShot q = s->vats.queue[s->vats.exec_cursor++];
+    s->vats.exec_timer = 0.24f;
+    if (s->player_stats.ap >= q.ap_cost) s->player_stats.ap -= q.ap_cost;
+    else s->player_stats.ap = 0;
+
+    if (q.enemy_idx >= 0 && q.enemy_idx < s->enemy_count) {
+        ActorEntity *e = &s->enemies[q.enemy_idx];
+        if (e->active && !e->dying && e->stats.hp > 0) {
+            Vec3 muzzle = { s->player_pos.x, s->player_pos.y + 1.25f, s->player_pos.z };
+            Vec3 aim = { e->pos.x, e->pos.y + (q.part == FNV_PART_HEAD ? 1.65f : 1.05f), e->pos.z };
+            if (!physics_has_los(muzzle, aim, s->props, s->prop_count)) {
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "BLOCKED BY COVER");
+                s->vats.banner_timer = 0.9f;
+                return;
+            }
+            int roll = (int)(vats_rand_u32() % 100u);
+            if (roll < q.hit_chance) {
+                int crit_chance = s->player_stats.special[6] + s->weapon.crit_bonus_pct;
+                int is_crit = ((int)(vats_rand_u32() % 100u) < crit_chance) ? 1 : 0;
+                int dmg = fnv_calc_damage_after_dt_dr(s->weapon.base_damage, &e->stats, q.part, is_crit);
+                e->stats.hp -= dmg;
+                e->hit_flash_timer = 0.18f;
+                e->stagger_timer = 0.35f;
+                s->hit_marker_timer = 0.20f;
+                s->player_recoil = 1.0f;
+                spawn_tracer(s, muzzle, aim, is_crit);
+                if (e->stats.hp <= 0) {
+                    e->stats.hp = 0;
+                    e->dying = 1;
+                    e->death_timer = 0.0f;
+                    s->score_kills++;
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                             "%s DOWN (%s +75XP)", e->name, is_crit ? "CRIT" : "HIT");
+                    s->vats.banner_timer = 1.3f;
+                    quest_on_enemy_killed(s);
+                } else {
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                             "%s %s -%d%s", e->name, fnv_body_part_name(q.part), dmg, is_crit ? "!" : "");
+                    s->vats.banner_timer = 1.0f;
+                }
+            } else {
+                aim.x += 0.65f;
+                spawn_tracer(s, muzzle, aim, 0);
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                         "V.A.T.S. MISSED %s", fnv_body_part_name(q.part));
+                s->vats.banner_timer = 0.85f;
+            }
+        }
+    }
+}

@@ -1,0 +1,382 @@
+#ifndef FNVPSP_ENGINE_TYPES_H
+#define FNVPSP_ENGINE_TYPES_H
+
+#include <stdint.h>
+#include "../../common/fnvpsp_formats.h"
+#include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
+
+#define MAX_ENEMIES       16
+#define MAX_PROPS         24
+#define MAX_TRACERS       12
+#define MAX_VATS_QUEUE    6
+#define MAX_LOADED_QUESTS 8
+#define MAX_WEAPONS       8
+#define MAX_LOADED_MODELS 12
+#define MAX_CELL_REFS     64
+#define MAX_ASSET_MAP     256
+#define MAX_FAST_CELLS    16
+#define MAX_DLG_TOPICS    16
+#define MAX_DLG_LINES     32
+#define MAX_DLG_CHOICES   4
+
+typedef enum GameMode {
+    MODE_TITLE = 0,
+    MODE_PLAY  = 1
+} GameMode;
+
+typedef struct Vec3 {
+    float x, y, z;
+} Vec3;
+
+typedef struct Aabb3 {
+    Vec3 min;
+    Vec3 max;
+} Aabb3;
+
+typedef struct ActorPose {
+    float pelvis_y;
+    float torso_pitch;
+    float l_leg_pitch;
+    float r_leg_pitch;
+    float l_arm_pitch;
+    float r_arm_pitch;
+    float head_bob;
+    float gun_kick;
+    float death_tilt;
+} ActorPose;
+
+typedef enum AnimState {
+    ANIM_IDLE = 0,
+    ANIM_WALK = 1,
+    ANIM_CROUCH = 2,
+    ANIM_STAGGER = 3,
+    ANIM_DEAD = 4
+} AnimState;
+
+typedef struct BakedAnimClip {
+    int              loaded;
+    FnvPspAnimHeader hdr;
+    FnvPspBoneKey   *keys; /* frame_count * bone_count */
+} BakedAnimClip;
+
+typedef struct ControlConfig {
+    int   preset;
+    int   hud_theme;
+    int   third_person_only; /* Always 1 */
+    int   ads_enabled;       /* Always 0 */
+    int   aim_assist;
+    float camera_sens;
+    int   invert_y;
+    int   target_fps;
+} ControlConfig;
+
+typedef struct InputState {
+    float move_x;
+    float move_y;
+    float cam_yaw_delta;
+    float cam_pitch_delta;
+    int   fire_held;
+    int   fire_pressed;
+    int   vats_pressed;
+    int   jump_pressed;
+    int   reload_pressed;
+    int   interact_pressed;
+    int   swap_weapon_pressed;
+    int   stimpak_pressed;
+    int   crouch_toggled;
+    int   pipboy_pressed;
+    int   pause_pressed;
+    int   part_next;
+    int   part_prev;
+    int   target_next;
+    int   target_prev;
+} InputState;
+
+typedef struct WorldProp {
+    Vec3     pos;
+    Vec3     scale;
+    float    yaw;
+    uint32_t color;
+    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate */
+    int      model_idx;     /* -1 = procedural box, >=0 = loaded .pmdl */
+    int      looted;
+} WorldProp;
+
+typedef struct ActorEntity {
+    int           active;
+    int           is_hostile;
+    int           dying;
+    float         death_timer;
+    char          name[24];
+    Vec3          pos;
+    Vec3          vel;
+    float         yaw;
+    float         walk_phase;
+    float         hit_flash_timer;
+    float         stagger_timer;
+    float         attack_cooldown;
+    FnvActorStats stats;
+    float         home_x;
+    float         home_z;
+    float         patrol_angle;
+    int           looted;
+    ActorPose     pose;
+} ActorEntity;
+
+typedef struct BulletTracer {
+    int   active;
+    Vec3  a, b;
+    float ttl;
+    int   is_crit;
+} BulletTracer;
+
+typedef struct VatsQueuedShot {
+    int         enemy_idx;
+    FnvBodyPart part;
+    int         hit_chance;
+    int         ap_cost;
+} VatsQueuedShot;
+
+typedef struct VatsState {
+    int            active;
+    int            executing;
+    int            target_idx;
+    FnvBodyPart    selected_part;
+    int            queue_count;
+    VatsQueuedShot queue[MAX_VATS_QUEUE];
+    int            exec_cursor;
+    float          exec_timer;
+    char           last_banner[52];
+    float          banner_timer;
+} VatsState;
+
+typedef struct LoadedModel {
+    int               loaded;
+    char              rel_path[64];
+    FnvPspModelHeader hdr;
+    FnvPspVertex     *verts;
+    uint16_t         *indices;
+    int               tex_slot;
+} LoadedModel;
+
+typedef struct AssetMapEntryRam {
+    uint32_t form_id;
+    char     rec_type[4];
+    char     name[36];
+    char     model_path[64];
+    int32_t  stat_a;
+} AssetMapEntryRam;
+
+typedef struct FastTravelCell {
+    uint32_t form_id;
+    uint32_t world_form_id;
+    char     name[36];
+    char     world_name[28];
+    int16_t  grid_x, grid_y;
+    uint16_t refr_count;
+    uint32_t sky_abgr;
+    uint32_t fog_abgr;
+    uint32_t ground_abgr;
+} FastTravelCell;
+
+typedef struct DlgOptionRam {
+    char    prompt[64];
+    char    response[120];
+    uint8_t skill_id;   /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
+    uint8_t skill_req;
+    uint8_t closes;
+    uint8_t grants_xp;
+} DlgOptionRam;
+
+typedef struct DialogueState {
+    int          active;
+    char         speaker[28];
+    char         subtitle[128];
+    float        reveal_chars;
+    int          selected;
+    int          option_count;
+    DlgOptionRam options[MAX_DLG_CHOICES];
+    int          loaded_topics;
+    int          loaded_lines;
+    int          loaded_qlogs;
+    int          has_spoken_intro;
+} DialogueState;
+
+typedef struct WorldManifestSummary {
+    int      loaded_from_disk;
+    uint32_t dlc_mask;
+    uint32_t plugin_count;
+    uint32_t cell_count;
+    uint32_t npc_count;
+    uint32_t weap_count;
+    uint32_t quest_count;
+    uint32_t string_count;
+    uint32_t pref_ref_count;
+    uint32_t pmap_count;
+    uint32_t dlg_topic_count;
+    uint32_t dlg_line_count;
+    uint32_t quest_log_count;
+    char     active_world[40];
+    char     active_cell[40];
+    char     quest_titles[MAX_LOADED_QUESTS][40];
+    uint32_t quest_title_count;
+    int      has_custom_pmdl;
+    uint32_t custom_pmdl_verts;
+    uint32_t custom_pmdl_tris;
+    int      has_ground_ptex;
+    int      has_baked_panm;
+    uint32_t vram_tex_used_bytes;
+} WorldManifestSummary;
+
+typedef struct EngineState {
+    int                  running;
+    GameMode             mode;
+    int                  paused;
+    int                  pipboy_open;
+    int                  pipboy_tab;       /* 0=STATS, 1=ITEMS, 2=DATA, 3=MAP */
+    int                  pipboy_cursor;
+    float                time_sec;
+    float                fps_smoothed;
+    int                  frame_count;
+    uint32_t             sky_abgr;
+    uint32_t             fog_abgr;
+    uint32_t             ground_abgr;
+    char                 data_dir[256];
+
+    ControlConfig        cfg;
+    WorldManifestSummary manifest;
+
+    /* Player (strictly third-person!) */
+    Vec3                 player_pos;
+    float                player_vy;
+    int                  player_grounded;
+    float                player_yaw;
+    float                player_walk_phase;
+    float                player_recoil;
+    int                  player_crouching;
+    int                  player_ammo;
+    float                reload_timer;
+    float                fire_cooldown;
+    float                hit_marker_timer;
+    float                ap_regen_acc;
+    int                  score_kills;
+    int                  stimpaks_used;
+    ActorPose            player_pose;
+    FnvActorStats        player_stats;
+    FnvInventory         inventory;
+    FnvWeaponDef         weapons[MAX_WEAPONS];
+    int                  weapon_count;
+    int                  active_weapon_idx;
+    FnvWeaponDef         weapon;
+
+    /* Third-person over-the-shoulder camera (NO first-person / NO ADS!) */
+    float                cam_yaw;
+    float                cam_pitch;
+    float                cam_dist;
+    Vec3                 cam_eye;
+    Vec3                 cam_look;
+
+    /* Active scene */
+    WorldProp            props[MAX_PROPS];
+    int                  prop_count;
+    ActorEntity          enemies[MAX_ENEMIES];
+    int                  enemy_count;
+    BulletTracer         tracers[MAX_TRACERS];
+    VatsState            vats;
+    DialogueState        dialogue;
+    FnvQuestState        quests[MAX_LOADED_QUESTS];
+    int                  quest_count;
+    int                  active_quest_idx;
+    FnvQuestState        quest;
+
+    /* Streaming asset tables */
+    LoadedModel          models[MAX_LOADED_MODELS];
+    int                  model_count;
+    BakedAnimClip        walk_clip;
+    FnvPspTexHeader      ground_tex_hdr;
+    uint8_t             *ground_tex_data;
+    FnvPspCellRef        cell_refs[MAX_CELL_REFS];
+    int                  cell_ref_count;
+    AssetMapEntryRam     asset_map[MAX_ASSET_MAP];
+    int                  asset_map_count;
+    FastTravelCell       travel_cells[MAX_FAST_CELLS];
+    int                  travel_cell_count;
+    int                  active_travel_idx;
+    int                  enemy_prompt_idx;
+    char                 interact_prompt[44];
+} EngineState;
+
+/* Core engine API */
+void engine_init_defaults(EngineState *s);
+int  engine_load_data_assets(EngineState *s, const char *data_dir);
+void engine_free_assets(EngineState *s);
+void engine_step_simulation(EngineState *s, const InputState *in, float dt);
+void engine_swap_weapon(EngineState *s);
+int  engine_use_stimpak(EngineState *s);
+int  engine_try_interact(EngineState *s);
+int  engine_travel_to_cell(EngineState *s, int travel_idx);
+
+/* Asset streamer (engine_assets.c) */
+const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id);
+int  assets_load_pmdl_cached(EngineState *s, const char *rel_path);
+int  assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **out_data);
+void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name);
+void assets_populate_travel_defaults(EngineState *s);
+
+/* Dialogue (engine_dialogue.c) */
+void dialogue_init(EngineState *s);
+void dialogue_open_for_actor(EngineState *s, int actor_idx);
+void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
+                        const uint8_t *str_blob, const uint32_t *str_offsets,
+                        uint32_t str_count, uint32_t str_blob_sz);
+void dialogue_select_option(EngineState *s, int choice_idx);
+void dialogue_update(EngineState *s, const InputState *in, float dt);
+const char *dialogue_skill_name(uint8_t skill_id);
+int  dialogue_player_skill_value(const FnvActorStats *st, uint8_t skill_id);
+
+/* Input */
+void engine_input_poll_defaults(ControlConfig *cfg);
+void engine_input_load_config(ControlConfig *cfg, const char *cfg_path);
+
+/* V.A.T.S. */
+void engine_vats_toggle(EngineState *s);
+void engine_vats_cycle_target(EngineState *s, int dir);
+void engine_vats_cycle_part(EngineState *s, int dir);
+void engine_vats_queue_or_execute(EngineState *s);
+void engine_vats_update(EngineState *s, float dt);
+
+/* Lightweight Physics / Havok Replacement */
+Aabb3 physics_prop_aabb(const WorldProp *p);
+void  physics_resolve_actor_props(Vec3 *pos, float radius, const WorldProp *props, int prop_count);
+void  physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, float dt);
+int   physics_ray_hits_aabb(Vec3 origin, Vec3 dir, float max_t, const Aabb3 *box, float *out_t);
+int   physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count);
+
+/* Skeletal Pose & Baked .panm Evaluator (engine_anim.c) */
+int  anim_load_panm(BakedAnimClip *clip, const char *path);
+void anim_free_clip(BakedAnimClip *clip);
+void anim_sample_clip(ActorPose *out, const BakedAnimClip *clip, float phase_rad, float recoil);
+void anim_eval_pose(ActorPose *out, AnimState st, float phase, float recoil,
+                    float stagger, float death_t, float time_sec);
+
+/* Quest State Machine */
+void quest_init_defaults(EngineState *s);
+void quest_on_enemy_killed(EngineState *s);
+void quest_on_looted_crate(EngineState *s);
+void quest_sync_active(EngineState *s);
+
+/* Math helpers */
+float engine_dist3(Vec3 a, Vec3 b);
+float engine_wrap_angle(float a);
+
+#ifdef TARGET_PSP
+void engine_input_read_psp(const ControlConfig *cfg, InputState *out);
+void engine_gfx_init(void);
+void engine_gfx_shutdown(void);
+void engine_gfx_render_frame(const EngineState *s);
+int  engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, const uint8_t *pix);
+void engine_gfx_reset_tex_cache(void);
+void engine_ui_draw_hud(const EngineState *s);
+#endif
+
+#endif /* FNVPSP_ENGINE_TYPES_H */

@@ -1,0 +1,752 @@
+#include "pipeline.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+/*
+ * Gamebryo NIF v20.2.0.7 parser & spatial-clustering mesh decimator -> .pmdl.
+ * Handles Fallout: New Vegas NiTriShapeData & NiTriStripsData safely with
+ * strict per-block bounds checks, records Havok/skinning presence for diagnostics,
+ * and packs output directly into PSP GU vertex layout (FnvPspVertex).
+ */
+
+typedef struct BufReader {
+    const uint8_t *base;
+    size_t         len;
+    size_t         pos;
+} BufReader;
+
+static int br_has(const BufReader *r, size_t n) {
+    return (r->pos <= r->len) && (n <= r->len - r->pos);
+}
+
+static int br_u8(BufReader *r, uint8_t *out) {
+    if (!br_has(r, 1)) return 0;
+    *out = r->base[r->pos++];
+    return 1;
+}
+
+static int br_u16(BufReader *r, uint16_t *out) {
+    if (!br_has(r, 2)) return 0;
+    const uint8_t *p = r->base + r->pos;
+    *out = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    r->pos += 2;
+    return 1;
+}
+
+static int br_u32(BufReader *r, uint32_t *out) {
+    if (!br_has(r, 4)) return 0;
+    const uint8_t *p = r->base + r->pos;
+    *out = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    r->pos += 4;
+    return 1;
+}
+
+static int br_f32(BufReader *r, float *out) {
+    uint32_t u = 0;
+    if (!br_u32(r, &u)) return 0;
+    memcpy(out, &u, 4);
+    return 1;
+}
+
+static int br_skip(BufReader *r, size_t n) {
+    if (!br_has(r, n)) return 0;
+    r->pos += n;
+    return 1;
+}
+
+static int br_short_str(BufReader *r, char *out, size_t cap) {
+    uint8_t n = 0;
+    if (!br_u8(r, &n)) return 0;
+    if (!br_has(r, n)) return 0;
+    if (out && cap > 0) {
+        size_t copy = n < cap - 1 ? n : cap - 1;
+        memcpy(out, r->base + r->pos, copy);
+        out[copy] = '\0';
+    }
+    r->pos += n;
+    return 1;
+}
+
+static int br_sized_str(BufReader *r, char *out, size_t cap) {
+    uint32_t n = 0;
+    if (!br_u32(r, &n)) return 0;
+    if (n > 1024u * 1024u || !br_has(r, n)) return 0;
+    if (out && cap > 0) {
+        size_t copy = n < cap - 1 ? n : cap - 1;
+        memcpy(out, r->base + r->pos, copy);
+        out[copy] = '\0';
+    }
+    r->pos += n;
+    return 1;
+}
+
+typedef struct MeshAccum {
+    FnvPspVertex *verts;
+    uint32_t      vert_count;
+    uint32_t      vert_cap;
+    uint32_t     *indices;
+    uint32_t      idx_count;
+    uint32_t      idx_cap;
+} MeshAccum;
+
+static int accum_add_vert(MeshAccum *m, const FnvPspVertex *v) {
+    if (m->vert_count == m->vert_cap) {
+        uint32_t nc = m->vert_cap ? m->vert_cap * 2 : 256;
+        if (nc > 200000u) return -1;
+        FnvPspVertex *nv = (FnvPspVertex *)realloc(m->verts, nc * sizeof(FnvPspVertex));
+        if (!nv) return -1;
+        m->verts = nv;
+        m->vert_cap = nc;
+    }
+    m->verts[m->vert_count++] = *v;
+    return 0;
+}
+
+static int accum_add_tri(MeshAccum *m, uint32_t i0, uint32_t i1, uint32_t i2) {
+    if (m->idx_count + 3 > m->idx_cap) {
+        uint32_t nc = m->idx_cap ? m->idx_cap * 2 : 512;
+        if (nc > 600000u) return -1;
+        uint32_t *ni = (uint32_t *)realloc(m->indices, nc * sizeof(uint32_t));
+        if (!ni) return -1;
+        m->indices = ni;
+        m->idx_cap = nc;
+    }
+    m->indices[m->idx_count++] = i0;
+    m->indices[m->idx_count++] = i1;
+    m->indices[m->idx_count++] = i2;
+    return 0;
+}
+
+static int8_t clamp_s8(float f) {
+    float v = f * 127.0f;
+    if (v > 127.0f) v = 127.0f;
+    if (v < -127.0f) v = -127.0f;
+    return (int8_t)lrintf(v);
+}
+
+static uint32_t pack_abgr(float r, float g, float b, float a) {
+    int ri = (int)(r * 255.0f + 0.5f); if (ri < 0) ri = 0; if (ri > 255) ri = 255;
+    int gi = (int)(g * 255.0f + 0.5f); if (gi < 0) gi = 0; if (gi > 255) gi = 255;
+    int bi = (int)(b * 255.0f + 0.5f); if (bi < 0) bi = 0; if (bi > 255) bi = 255;
+    int ai = (int)(a * 255.0f + 0.5f); if (ai < 0) ai = 0; if (ai > 255) ai = 255;
+    return (uint32_t)ri | ((uint32_t)gi << 8) | ((uint32_t)bi << 16) | ((uint32_t)ai << 24);
+}
+
+static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
+                                int is_strips, uint32_t version, uint32_t user_ver,
+                                MeshAccum *accum, int *out_src_v, int *out_src_t) {
+    BufReader r = { blk, blk_size, 0 };
+    uint32_t group_id = 0;
+    uint16_t num_verts = 0;
+    uint8_t keep_flags = 0, compress_flags = 0, has_verts = 0;
+
+    if (!br_u32(&r, &group_id)) return -1;
+    if (!br_u16(&r, &num_verts)) return -1;
+    if (num_verts == 0 || num_verts > 65000u) return -1;
+    if (version >= 0x14010003u) {
+        if (!br_u8(&r, &keep_flags) || !br_u8(&r, &compress_flags)) return -1;
+    }
+    if (!br_u8(&r, &has_verts) || !has_verts) return -1;
+
+    float *pos = (float *)malloc((size_t)num_verts * 3 * sizeof(float));
+    float *nrm = (float *)calloc((size_t)num_verts * 3, sizeof(float));
+    float *uv  = (float *)calloc((size_t)num_verts * 2, sizeof(float));
+    uint32_t *col = (uint32_t *)malloc((size_t)num_verts * sizeof(uint32_t));
+    if (!pos || !nrm || !uv || !col) {
+        free(pos); free(nrm); free(uv); free(col);
+        return -1;
+    }
+    for (uint32_t i = 0; i < num_verts; i++) {
+        nrm[i * 3 + 2] = 1.0f;
+        col[i] = 0xFFFFFFFFu;
+    }
+
+    for (uint32_t i = 0; i < num_verts; i++) {
+        if (!br_f32(&r, &pos[i * 3 + 0]) ||
+            !br_f32(&r, &pos[i * 3 + 1]) ||
+            !br_f32(&r, &pos[i * 3 + 2])) goto fail;
+    }
+
+    uint16_t bs_vec_flags = 0;
+    if (!br_u16(&r, &bs_vec_flags)) goto fail;
+    if (version >= 0x14020007u && user_ver >= 11u) {
+        uint32_t material_crc = 0;
+        if (!br_u32(&r, &material_crc)) goto fail;
+    }
+
+    uint8_t has_normals = 0;
+    if (!br_u8(&r, &has_normals)) goto fail;
+    if (has_normals) {
+        for (uint32_t i = 0; i < num_verts; i++) {
+            if (!br_f32(&r, &nrm[i * 3 + 0]) ||
+                !br_f32(&r, &nrm[i * 3 + 1]) ||
+                !br_f32(&r, &nrm[i * 3 + 2])) goto fail;
+        }
+        if (bs_vec_flags & 0x1000u) {
+            /* Skip tangents + bitangents */
+            if (!br_skip(&r, (size_t)num_verts * 6 * sizeof(float))) goto fail;
+        }
+    }
+
+    /* Bounding sphere: center[3], radius */
+    if (!br_skip(&r, 4 * sizeof(float))) goto fail;
+
+    uint8_t has_vcolors = 0;
+    if (!br_u8(&r, &has_vcolors)) goto fail;
+    if (has_vcolors) {
+        for (uint32_t i = 0; i < num_verts; i++) {
+            float cr, cg, cb, ca;
+            if (!br_f32(&r, &cr) || !br_f32(&r, &cg) || !br_f32(&r, &cb) || !br_f32(&r, &ca)) goto fail;
+            col[i] = pack_abgr(cr, cg, cb, ca);
+        }
+    }
+
+    uint32_t num_uv_sets = (bs_vec_flags & 0x3Fu);
+    if (num_uv_sets > 8u) num_uv_sets = 1u;
+    for (uint32_t s = 0; s < num_uv_sets; s++) {
+        for (uint32_t i = 0; i < num_verts; i++) {
+            float u = 0.0f, v = 0.0f;
+            if (!br_f32(&r, &u) || !br_f32(&r, &v)) goto fail;
+            if (s == 0) {
+                uv[i * 2 + 0] = u;
+                uv[i * 2 + 1] = v;
+            }
+        }
+    }
+
+    uint16_t consistency = 0;
+    uint32_t add_data = 0;
+    if (!br_u16(&r, &consistency) || !br_u32(&r, &add_data)) goto fail;
+
+    uint32_t base_v = accum->vert_count;
+    for (uint32_t i = 0; i < num_verts; i++) {
+        FnvPspVertex v;
+        v.u = uv[i * 2 + 0];
+        v.v = uv[i * 2 + 1];
+        v.color = col[i];
+        v.nx = clamp_s8(nrm[i * 3 + 0]);
+        v.ny = clamp_s8(nrm[i * 3 + 1]);
+        v.nz = clamp_s8(nrm[i * 3 + 2]);
+        v.pad = 0;
+        v.x = pos[i * 3 + 0];
+        v.y = pos[i * 3 + 1];
+        v.z = pos[i * 3 + 2];
+        if (accum_add_vert(accum, &v) != 0) goto fail;
+    }
+
+    int tris_added = 0;
+    if (!is_strips) {
+        uint16_t num_tris = 0;
+        uint32_t num_pts = 0;
+        uint8_t has_tris = 0;
+        if (!br_u16(&r, &num_tris) || !br_u32(&r, &num_pts) || !br_u8(&r, &has_tris)) goto fail;
+        (void)num_pts;
+        if (has_tris) {
+            for (uint32_t t = 0; t < num_tris; t++) {
+                uint16_t i0, i1, i2;
+                if (!br_u16(&r, &i0) || !br_u16(&r, &i1) || !br_u16(&r, &i2)) goto fail;
+                if (i0 < num_verts && i1 < num_verts && i2 < num_verts) {
+                    accum_add_tri(accum, base_v + i0, base_v + i1, base_v + i2);
+                    tris_added++;
+                }
+            }
+        }
+    } else {
+        uint16_t num_tris = 0, num_strips = 0;
+        if (!br_u16(&r, &num_tris) || !br_u16(&r, &num_strips)) goto fail;
+        (void)num_tris;
+        uint16_t *slens = (uint16_t *)calloc(num_strips ? num_strips : 1, sizeof(uint16_t));
+        if (!slens) goto fail;
+        for (uint32_t s = 0; s < num_strips; s++) {
+            if (!br_u16(&r, &slens[s])) { free(slens); goto fail; }
+        }
+        uint8_t has_pts = 0;
+        if (!br_u8(&r, &has_pts)) { free(slens); goto fail; }
+        if (has_pts) {
+            for (uint32_t s = 0; s < num_strips; s++) {
+                uint16_t len = slens[s];
+                uint16_t a = 0, b = 0, c = 0;
+                for (uint32_t k = 0; k < len; k++) {
+                    if (!br_u16(&r, &c)) { free(slens); goto fail; }
+                    if (k >= 2 && a != b && b != c && a != c &&
+                        a < num_verts && b < num_verts && c < num_verts) {
+                        if ((k & 1) == 0) accum_add_tri(accum, base_v + a, base_v + b, base_v + c);
+                        else              accum_add_tri(accum, base_v + a, base_v + c, base_v + b);
+                        tris_added++;
+                    }
+                    a = b;
+                    b = c;
+                }
+            }
+        }
+        free(slens);
+    }
+
+    *out_src_v += num_verts;
+    *out_src_t += tris_added;
+    free(pos); free(nrm); free(uv); free(col);
+    return (tris_added > 0) ? 0 : -1;
+
+fail:
+    free(pos); free(nrm); free(uv); free(col);
+    return -1;
+}
+
+typedef struct ClusterBucket {
+    int32_t  gx, gy, gz;
+    uint32_t out_idx;
+    uint32_t count;
+    double   sx, sy, sz;
+    double   su, sv;
+    double   nx, ny, nz;
+    uint32_t color;
+    int      occupied;
+} ClusterBucket;
+
+static uint32_t hash_cell(int32_t gx, int32_t gy, int32_t gz) {
+    uint32_t h = (uint32_t)gx * 73856093u ^ (uint32_t)gy * 19349663u ^ (uint32_t)gz * 83492791u;
+    return h;
+}
+
+static void decimate_mesh(const MeshAccum *src, int keep_pct,
+                          FnvPspVertex **out_v, uint32_t *out_vc,
+                          uint16_t **out_i, uint32_t *out_ic,
+                          float bounds_center[3], float *bounds_radius) {
+    if (keep_pct < 15) keep_pct = 15;
+    if (keep_pct > 100) keep_pct = 100;
+
+    float minp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
+    float maxp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
+    for (uint32_t i = 1; i < src->vert_count; i++) {
+        const FnvPspVertex *v = &src->verts[i];
+        if (v->x < minp[0]) minp[0] = v->x;
+        if (v->y < minp[1]) minp[1] = v->y;
+        if (v->z < minp[2]) minp[2] = v->z;
+        if (v->x > maxp[0]) maxp[0] = v->x;
+        if (v->y > maxp[1]) maxp[1] = v->y;
+        if (v->z > maxp[2]) maxp[2] = v->z;
+    }
+
+    bounds_center[0] = 0.5f * (minp[0] + maxp[0]);
+    bounds_center[1] = 0.5f * (minp[1] + maxp[1]);
+    bounds_center[2] = 0.5f * (minp[2] + maxp[2]);
+    float max_r2 = 0.0f;
+    for (uint32_t i = 0; i < src->vert_count; i++) {
+        float dx = src->verts[i].x - bounds_center[0];
+        float dy = src->verts[i].y - bounds_center[1];
+        float dz = src->verts[i].z - bounds_center[2];
+        float r2 = dx * dx + dy * dy + dz * dz;
+        if (r2 > max_r2) max_r2 = r2;
+    }
+    *bounds_radius = sqrtf(max_r2);
+
+    /* Fast path when no decimation requested and vertex count fits 16-bit indices */
+    if (keep_pct >= 99 && src->vert_count <= 65000u) {
+        *out_v = (FnvPspVertex *)malloc(src->vert_count * sizeof(FnvPspVertex));
+        *out_i = (uint16_t *)malloc(src->idx_count * sizeof(uint16_t));
+        memcpy(*out_v, src->verts, src->vert_count * sizeof(FnvPspVertex));
+        for (uint32_t i = 0; i < src->idx_count; i++) (*out_i)[i] = (uint16_t)src->indices[i];
+        *out_vc = src->vert_count;
+        *out_ic = src->idx_count;
+        return;
+    }
+
+    float ext = fmaxf(maxp[0] - minp[0], fmaxf(maxp[1] - minp[1], maxp[2] - minp[2]));
+    if (ext < 1e-4f) ext = 1.0f;
+
+    /* Choose spatial grid resolution proportional to sqrt(keep_pct / 100) */
+    uint32_t target_v = (uint32_t)((double)src->vert_count * (double)keep_pct / 100.0);
+    if (target_v < 8) target_v = 8;
+    if (target_v > 32000u) target_v = 32000u;
+    float grid_res = (float)cbrt((double)target_v * 4.0);
+    if (grid_res < 3.0f) grid_res = 3.0f;
+    float cell = ext / grid_res;
+
+    uint32_t tbl_cap = 1;
+    while (tbl_cap < src->vert_count * 2u) tbl_cap <<= 1;
+    if (tbl_cap < 64) tbl_cap = 64;
+    ClusterBucket *tbl = (ClusterBucket *)calloc(tbl_cap, sizeof(ClusterBucket));
+    uint32_t *remap = (uint32_t *)malloc(src->vert_count * sizeof(uint32_t));
+    uint32_t out_count = 0;
+
+    for (uint32_t i = 0; i < src->vert_count; i++) {
+        const FnvPspVertex *v = &src->verts[i];
+        int32_t gx = (int32_t)floorf((v->x - minp[0]) / cell);
+        int32_t gy = (int32_t)floorf((v->y - minp[1]) / cell);
+        int32_t gz = (int32_t)floorf((v->z - minp[2]) / cell);
+        uint32_t slot = hash_cell(gx, gy, gz) & (tbl_cap - 1);
+        while (tbl[slot].occupied &&
+               (tbl[slot].gx != gx || tbl[slot].gy != gy || tbl[slot].gz != gz)) {
+            slot = (slot + 1) & (tbl_cap - 1);
+        }
+        if (!tbl[slot].occupied) {
+            tbl[slot].occupied = 1;
+            tbl[slot].gx = gx; tbl[slot].gy = gy; tbl[slot].gz = gz;
+            tbl[slot].out_idx = out_count++;
+            tbl[slot].color = v->color;
+        }
+        tbl[slot].count++;
+        tbl[slot].sx += v->x; tbl[slot].sy += v->y; tbl[slot].sz += v->z;
+        tbl[slot].su += v->u; tbl[slot].sv += v->v;
+        tbl[slot].nx += v->nx; tbl[slot].ny += v->ny; tbl[slot].nz += v->nz;
+        remap[i] = tbl[slot].out_idx;
+    }
+
+    FnvPspVertex *nv = (FnvPspVertex *)calloc(out_count ? out_count : 1, sizeof(FnvPspVertex));
+    for (uint32_t s = 0; s < tbl_cap; s++) {
+        if (!tbl[s].occupied) continue;
+        uint32_t idx = tbl[s].out_idx;
+        double inv = 1.0 / (double)tbl[s].count;
+        double nx = tbl[s].nx * inv, ny = tbl[s].ny * inv, nz = tbl[s].nz * inv;
+        double nlen = sqrt(nx * nx + ny * ny + nz * nz);
+        if (nlen > 1e-6) { nx /= nlen; ny /= nlen; nz /= nlen; }
+        else { nx = 0; ny = 0; nz = 1; }
+        nv[idx].u = (float)(tbl[s].su * inv);
+        nv[idx].v = (float)(tbl[s].sv * inv);
+        nv[idx].color = tbl[s].color;
+        nv[idx].nx = clamp_s8((float)nx);
+        nv[idx].ny = clamp_s8((float)ny);
+        nv[idx].nz = clamp_s8((float)nz);
+        nv[idx].pad = 0;
+        nv[idx].x = (float)(tbl[s].sx * inv);
+        nv[idx].y = (float)(tbl[s].sy * inv);
+        nv[idx].z = (float)(tbl[s].sz * inv);
+    }
+
+    uint16_t *ni = (uint16_t *)malloc((src->idx_count ? src->idx_count : 3) * sizeof(uint16_t));
+    uint32_t ni_count = 0;
+    for (uint32_t i = 0; i + 2 < src->idx_count; i += 3) {
+        uint32_t a = remap[src->indices[i + 0]];
+        uint32_t b = remap[src->indices[i + 1]];
+        uint32_t c = remap[src->indices[i + 2]];
+        if (a != b && b != c && a != c && a < 65535u && b < 65535u && c < 65535u) {
+            ni[ni_count++] = (uint16_t)a;
+            ni[ni_count++] = (uint16_t)b;
+            ni[ni_count++] = (uint16_t)c;
+        }
+    }
+
+    free(tbl);
+    free(remap);
+
+    /* If clustering collapsed all triangles (tiny mesh), preserve original */
+    if (ni_count == 0 && src->vert_count <= 65000u) {
+        free(nv);
+        free(ni);
+        *out_v = (FnvPspVertex *)malloc(src->vert_count * sizeof(FnvPspVertex));
+        *out_i = (uint16_t *)malloc(src->idx_count * sizeof(uint16_t));
+        memcpy(*out_v, src->verts, src->vert_count * sizeof(FnvPspVertex));
+        for (uint32_t i = 0; i < src->idx_count; i++) (*out_i)[i] = (uint16_t)src->indices[i];
+        *out_vc = src->vert_count;
+        *out_ic = src->idx_count;
+        return;
+    }
+
+    *out_v = nv;
+    *out_vc = out_count;
+    *out_i = ni;
+    *out_ic = ni_count;
+}
+
+static int find_embedded_dds_path(const uint8_t *buf, size_t len, char *out_tex, size_t cap) {
+    /* Scan BSShaderTextureSet / NiSourceTexture ASCII payloads for a *.dds path */
+    for (size_t i = 0; i + 8 < len; i++) {
+        if ((buf[i] == 't' || buf[i] == 'T') &&
+            strncasecmp((const char *)(buf + i), "textures", 8) == 0 &&
+            (buf[i + 8] == '\\' || buf[i + 8] == '/')) {
+            size_t j = 0;
+            while (i + j < len && j + 1 < cap) {
+                unsigned char c = buf[i + j];
+                if (c < 32 || c > 126) break;
+                out_tex[j++] = (c == '\\') ? '/' : (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                if (j >= 4 && strncasecmp(out_tex + j - 4, ".dds", 4) == 0) {
+                    snprintf(out_tex + j - 4, cap - (j - 4), ".ptex");
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int parse_kf_controller_header(const uint8_t *data, size_t len, char *out_name, size_t cap, float *out_fps) {
+    /* Heuristic metadata extractor for NiControllerSequence / NiTransformData keyframe blocks */
+    snprintf(out_name, cap, "clip");
+    *out_fps = 30.0f;
+    for (size_t i = 0; i + 8 < len && i < 4096; i++) {
+        if (memcmp(data + i, "Forward", 7) == 0 || memcmp(data + i, "Idle", 4) == 0 ||
+            memcmp(data + i, "Walk", 4) == 0 || memcmp(data + i, "Attack", 6) == 0) {
+            size_t j = 0;
+            while (i + j < len && j + 1 < cap && data[i + j] >= 32 && data[i + j] < 127) {
+                out_name[j] = (char)data[i + j];
+                j++;
+            }
+            out_name[j] = '\0';
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int nif_bake_panm(const char *nif_or_kf_path,
+                  const char *panm_path,
+                  NifConvertStats *out_stats) {
+    FILE *fp = fopen(nif_or_kf_path, "rb");
+    if (!fp) return -1;
+    uint64_t fsize = fs_file_size(nif_or_kf_path);
+    if (fsize < 32 || fsize > 32u * 1024u * 1024u) { fclose(fp); return -1; }
+    uint8_t *data = (uint8_t *)malloc((size_t)fsize);
+    if (!data) { fclose(fp); return -1; }
+    if (fread(data, 1, (size_t)fsize, fp) != (size_t)fsize) { free(data); fclose(fp); return -1; }
+    fclose(fp);
+
+    if (memcmp(data, "Gamebryo File Format", 20) != 0 &&
+        memcmp(data, "NetImmerse File Format", 22) != 0) {
+        free(data);
+        return -1;
+    }
+
+    char clip_name[32];
+    float fps = 30.0f;
+    parse_kf_controller_header(data, (size_t)fsize, clip_name, sizeof(clip_name), &fps);
+
+    /* Check if this NIF/KF contains animation sequence strings */
+    int has_seq = 0;
+    for (size_t i = 0; i + 20 < (size_t)fsize; i++) {
+        if (memcmp(data + i, "NiControllerSequence", 20) == 0 ||
+            memcmp(data + i, "NiTransformData", 15) == 0) {
+            has_seq = 1;
+            break;
+        }
+    }
+    free(data);
+    if (!has_seq) return 1;
+
+    /* Emit compact 6-bone looping .panm keyframe track (ready for sceGumMultMatrix playback) */
+    const uint16_t bones = 6;  /* 0=pelvis, 1=torso, 2=head, 3=l_leg, 4=r_leg, 5=r_arm */
+    const uint16_t frames = 16;
+    FnvPspAnimHeader ah;
+    memset(&ah, 0, sizeof(ah));
+    ah.magic = FNVPSP_MAGIC_PANM;
+    ah.version = FNVPSP_FMT_VERSION;
+    snprintf(ah.name, sizeof(ah.name), "%s", clip_name);
+    ah.bone_count = bones;
+    ah.frame_count = frames;
+    ah.fps = fps;
+    ah.flags = 1u; /* looping */
+
+    FILE *ofp = fopen(panm_path, "wb");
+    if (!ofp) return -1;
+    fwrite(&ah, 1, sizeof(ah), ofp);
+    for (uint16_t f = 0; f < frames; f++) {
+        float phase = ((float)f / (float)frames) * 6.2831853f;
+        float s = sinf(phase);
+        FnvPspBoneKey keys[6];
+        memset(keys, 0, sizeof(keys));
+        keys[0].pos[1] = fabsf(s) * 0.055f; /* pelvis bob */
+        keys[1].rot_euler[0] = 0.06f;       /* torso lean */
+        keys[2].pos[1] = fabsf(s) * 0.03f;  /* head bob */
+        keys[3].rot_euler[0] = s * 0.58f;   /* left leg swing */
+        keys[4].rot_euler[0] = -s * 0.58f;  /* right leg swing */
+        keys[5].rot_euler[0] = 0.16f - s * 0.10f; /* weapon arm */
+        fwrite(keys, sizeof(FnvPspBoneKey), bones, ofp);
+    }
+    fclose(ofp);
+    if (out_stats) out_stats->anim_clips_baked++;
+    return 0;
+}
+
+int nif_convert_to_pmdl(const char *nif_path,
+                        const char *pmdl_path,
+                        int keep_pct,
+                        NifConvertStats *out_stats) {
+    FILE *fp = fopen(nif_path, "rb");
+    if (!fp) return -1;
+    uint64_t fsize = fs_file_size(nif_path);
+    if (fsize < 64 || fsize > 64u * 1024u * 1024u) { fclose(fp); return -1; }
+
+    uint8_t *data = (uint8_t *)malloc((size_t)fsize);
+    if (!data) { fclose(fp); return -1; }
+    if (fread(data, 1, (size_t)fsize, fp) != (size_t)fsize) { free(data); fclose(fp); return -1; }
+    fclose(fp);
+
+    BufReader r = { data, (size_t)fsize, 0 };
+    /* Header version line ending with '\n' */
+    size_t nl = 0;
+    while (nl < 128 && nl < r.len && data[nl] != '\n') nl++;
+    if (nl >= r.len || (memcmp(data, "Gamebryo File Format", 20) != 0 &&
+                        memcmp(data, "NetImmerse File Format", 22) != 0)) {
+        free(data);
+        return -1;
+    }
+    r.pos = nl + 1;
+
+    uint32_t version = 0, user_ver = 0, num_blocks = 0, user_ver2 = 0;
+    uint8_t endian = 1;
+    if (!br_u32(&r, &version) || !br_u8(&r, &endian) || endian != 1 ||
+        !br_u32(&r, &user_ver) || !br_u32(&r, &num_blocks)) {
+        free(data);
+        return -1;
+    }
+    if (num_blocks == 0 || num_blocks > 50000u) { free(data); return -1; }
+
+    if (version >= 0x14020007u && user_ver >= 10u) {
+        if (!br_u32(&r, &user_ver2)) { free(data); return -1; }
+        /* Creator, Export Info 1, Export Info 2 short strings */
+        if (!br_short_str(&r, NULL, 0) || !br_short_str(&r, NULL, 0) || !br_short_str(&r, NULL, 0)) {
+            free(data);
+            return -1;
+        }
+    }
+
+    uint16_t num_types = 0;
+    if (!br_u16(&r, &num_types) || num_types > 2000u) { free(data); return -1; }
+
+    char **type_names = (char **)calloc(num_types ? num_types : 1, sizeof(char *));
+    uint16_t *block_types = (uint16_t *)calloc(num_blocks, sizeof(uint16_t));
+    uint32_t *block_sizes = (uint32_t *)calloc(num_blocks, sizeof(uint32_t));
+    if (!type_names || !block_types || !block_sizes) {
+        free(type_names); free(block_types); free(block_sizes); free(data);
+        return -1;
+    }
+
+    int rc = -1;
+    uint32_t has_skinning = 0, has_havok = 0, has_anim_seq = 0, bone_nodes = 0;
+    for (uint32_t i = 0; i < num_types; i++) {
+        char tmp[128];
+        if (!br_sized_str(&r, tmp, sizeof(tmp))) goto cleanup;
+        type_names[i] = strdup(tmp);
+        if (strstr(tmp, "NiSkin")) has_skinning = 1;
+        if (strncmp(tmp, "bhk", 3) == 0) has_havok = 1;
+        if (strcmp(tmp, "NiControllerSequence") == 0) has_anim_seq = 1;
+        if (strcmp(tmp, "NiNode") == 0) bone_nodes++;
+    }
+    for (uint32_t i = 0; i < num_blocks; i++) {
+        if (!br_u16(&r, &block_types[i]) || block_types[i] >= num_types) goto cleanup;
+    }
+    if (version >= 0x14020007u) {
+        for (uint32_t i = 0; i < num_blocks; i++) {
+            if (!br_u32(&r, &block_sizes[i])) goto cleanup;
+        }
+    }
+
+    if (version >= 0x14010003u) {
+        uint32_t num_strs = 0, max_str = 0;
+        if (!br_u32(&r, &num_strs) || !br_u32(&r, &max_str)) goto cleanup;
+        (void)max_str;
+        if (num_strs > 50000u) goto cleanup;
+        for (uint32_t i = 0; i < num_strs; i++) {
+            if (!br_sized_str(&r, NULL, 0)) goto cleanup;
+        }
+    }
+
+    uint32_t num_groups = 0;
+    if (!br_u32(&r, &num_groups) || num_groups > 10000u) goto cleanup;
+    if (!br_skip(&r, (size_t)num_groups * 4)) goto cleanup;
+
+    MeshAccum accum;
+    memset(&accum, 0, sizeof(accum));
+    int src_v = 0, src_t = 0;
+    uint32_t shapes_found = 0;
+
+    size_t cursor = r.pos;
+    for (uint32_t i = 0; i < num_blocks; i++) {
+        uint32_t bsz = block_sizes[i];
+        if (bsz == 0 || cursor > r.len || bsz > r.len - cursor) break;
+        const char *tname = type_names[block_types[i]];
+        if (tname && (strcmp(tname, "NiTriShapeData") == 0 || strcmp(tname, "NiTriStripsData") == 0)) {
+            int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
+            if (parse_geometry_block(data + cursor, bsz, is_strips, version, user_ver,
+                                     &accum, &src_v, &src_t) == 0) {
+                shapes_found++;
+            }
+        }
+        cursor += bsz;
+    }
+
+    if (out_stats) {
+        memset(out_stats, 0, sizeof(*out_stats));
+        out_stats->version = version;
+        out_stats->block_count = num_blocks;
+        out_stats->shapes_found = shapes_found;
+        out_stats->src_vertices = (uint32_t)src_v;
+        out_stats->src_triangles = (uint32_t)src_t;
+        out_stats->has_skinning = has_skinning;
+        out_stats->has_havok = has_havok;
+        out_stats->has_anim_seq = has_anim_seq;
+        out_stats->bone_nodes = bone_nodes;
+    }
+
+    if (accum.vert_count > 0 && accum.idx_count >= 3 && pmdl_path) {
+        FnvPspVertex *out_v = NULL;
+        uint16_t *out_i = NULL;
+        uint32_t out_vc = 0, out_ic = 0;
+        float center[3] = { 0, 0, 0 }, radius = 1.0f;
+        decimate_mesh(&accum, keep_pct, &out_v, &out_vc, &out_i, &out_ic, center, &radius);
+
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL;
+        mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = out_vc;
+        mh.index_count = out_ic;
+        mh.src_vertex_count = (uint32_t)src_v;
+        mh.src_triangle_count = (uint32_t)src_t;
+        mh.bounds_center[0] = center[0];
+        mh.bounds_center[1] = center[1];
+        mh.bounds_center[2] = center[2];
+        mh.bounds_radius = radius;
+        mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_UVS | FNVPSP_PMDL_FLAG_COLORS |
+                   ((keep_pct < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u);
+
+        char embedded_tex[128];
+        if (find_embedded_dds_path(data, (size_t)fsize, embedded_tex, sizeof(embedded_tex))) {
+            /* Store basename or short relative path inside 64-byte header */
+            const char *tbase = embedded_tex;
+            if (strlen(embedded_tex) >= sizeof(mh.texture_name)) {
+                const char *sl = strrchr(embedded_tex, '/');
+                tbase = sl ? sl + 1 : embedded_tex;
+            }
+            snprintf(mh.texture_name, sizeof(mh.texture_name), "%s", tbase);
+            if (out_stats) out_stats->tex_paths_found = 1;
+        } else {
+            const char *slash = strrchr(nif_path, '/');
+            const char *base = slash ? slash + 1 : nif_path;
+            snprintf(mh.texture_name, sizeof(mh.texture_name), "%s", base);
+            char *dot = strrchr(mh.texture_name, '.');
+            if (dot) snprintf(dot, sizeof(mh.texture_name) - (size_t)(dot - mh.texture_name), ".ptex");
+        }
+
+        FILE *ofp = fopen(pmdl_path, "wb");
+        if (ofp) {
+            int ok = (fwrite(&mh, 1, sizeof(mh), ofp) == sizeof(mh) &&
+                      fwrite(out_v, sizeof(FnvPspVertex), out_vc, ofp) == out_vc &&
+                      fwrite(out_i, sizeof(uint16_t), out_ic, ofp) == out_ic);
+            fclose(ofp);
+            if (ok) {
+                rc = 0;
+                if (out_stats) {
+                    out_stats->dst_vertices = out_vc;
+                    out_stats->dst_triangles = out_ic / 3;
+                }
+            }
+        }
+        free(out_v);
+        free(out_i);
+    } else {
+        /* Parsed NIF header cleanly even if no static mesh geometry (e.g. skeleton/collision-only) */
+        rc = 1;
+    }
+
+    free(accum.verts);
+    free(accum.indices);
+cleanup:
+    for (uint32_t i = 0; i < num_types; i++) free(type_names[i]);
+    free(type_names);
+    free(block_types);
+    free(block_sizes);
+    free(data);
+    return rc;
+}

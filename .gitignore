@@ -1,0 +1,26 @@
+# macOS metadata
+.DS_Store
+._*
+
+# Build outputs & packaged artifacts (distributed via GitHub Releases)
+dist/
+*.o
+*.elf
+*.PBP
+PARAM.SFO
+pipeline_core/fnv-pipeline
+macos_app/Resources/AppIcon.iconset/
+
+# Local third-party checkouts & game files (never commit copyrighted assets)
+external/
+*.esm
+*.esp
+*.bsa
+*.dds
+*.nif
+*.kf
+*.wav
+*.mp3
+*.ogg
+*.xwm
+*.lip

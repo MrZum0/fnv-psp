@@ -1,0 +1,300 @@
+#ifndef FNVPSP_FORMATS_H
+#define FNVPSP_FORMATS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Shared little-endian binary asset formats for Fallout: New Vegas PSP.
+ * Consumed directly by both the native Apple Silicon macOS asset pipeline
+ * (pipeline_core/) and the MIPS Allegrex PSP engine (psp_engine/).
+ */
+
+#define FNVPSP_VERSION_MAJOR 0
+#define FNVPSP_VERSION_MINOR 3
+#define FNVPSP_VERSION_PATCH 0
+
+#define FNVPSP_SCREEN_W 480
+#define FNVPSP_SCREEN_H 272
+
+#define FNVPSP_MAGIC_PTEX 0x58455450u /* "PTEX" */
+#define FNVPSP_MAGIC_PMDL 0x4C444D50u /* "PMDL" */
+#define FNVPSP_MAGIC_PIDX 0x58444950u /* "PIDX" */
+#define FNVPSP_MAGIC_PTXT 0x54585450u /* "PTXT" */
+#define FNVPSP_MAGIC_PREF 0x46455250u /* "PREF" - cell object/NPC placement records */
+#define FNVPSP_MAGIC_PANM 0x4D4E4150u /* "PANM" - baked PSP bone-palette animation */
+#define FNVPSP_MAGIC_PMAP 0x50414D50u /* "PMAP" - FormID -> .pmdl/.ptex/name lookup table */
+#define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
+
+#define FNVPSP_FMT_VERSION 1u
+
+/* DLC bitmask flags (Base + 5 major DLCs + pre-order packs) */
+#define FNVPSP_DLC_BASE        (1u << 0) /* FalloutNV.esm */
+#define FNVPSP_DLC_DEADMONEY   (1u << 1) /* DeadMoney.esm (72730) */
+#define FNVPSP_DLC_HONESTHEARTS (1u << 2) /* HonestHearts.esm (72740) */
+#define FNVPSP_DLC_OWB         (1u << 3) /* OldWorldBlues.esm (72750) */
+#define FNVPSP_DLC_LONESOMEROAD (1u << 4) /* LonesomeRoad.esm (72760) */
+#define FNVPSP_DLC_GRA         (1u << 5) /* GunRunnersArsenal.esm (72840) */
+#define FNVPSP_DLC_PREORDER    (1u << 6) /* Caravan/Classic/Mercenary/Tribal */
+
+/* PSP GU pixel storage formats matching <pspgu.h> */
+typedef enum FnvPspTexFormat {
+    FNVPSP_PSM_5650 = 0, /* RGB565 (16 bpp, opaque) */
+    FNVPSP_PSM_5551 = 1, /* RGBA5551 (16 bpp, 1-bit alpha cutout) */
+    FNVPSP_PSM_4444 = 2, /* RGBA4444 (16 bpp, 4-bit alpha) */
+    FNVPSP_PSM_8888 = 3  /* RGBA8888 (32 bpp, high quality UI) */
+} FnvPspTexFormat;
+
+#define FNVPSP_PTEX_FLAG_ALPHA_CUTOUT (1u << 0)
+#define FNVPSP_PTEX_FLAG_UI_SPRITE    (1u << 1)
+#define FNVPSP_PTEX_FLAG_SWIZZLED     (1u << 2)
+
+typedef struct FnvPspTexHeader {
+    uint32_t magic;       /* FNVPSP_MAGIC_PTEX */
+    uint32_t version;     /* FNVPSP_FMT_VERSION */
+    uint16_t width;       /* Power-of-two <= 512 */
+    uint16_t height;      /* Power-of-two <= 512 */
+    uint16_t src_width;   /* Original DDS width */
+    uint16_t src_height;  /* Original DDS height */
+    uint8_t  format;      /* FnvPspTexFormat */
+    uint8_t  swizzled;    /* 1 if 16-byte x 8-row PSP GE swizzled */
+    uint8_t  mip_levels;  /* Currently 1 (base mip stored) */
+    uint8_t  reserved;
+    uint32_t flags;       /* FNVPSP_PTEX_FLAG_* */
+    uint32_t data_size;   /* Payload bytes immediately following header */
+    uint32_t src_fourcc;  /* Original DDS fourCC or 0 if uncompressed */
+} FnvPspTexHeader;
+
+/*
+ * Interleaved PSP GU vertex matching:
+ * GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT | GU_VERTEX_32BITF
+ * Byte offsets match Allegrex GE hardware alignment (32-bit aligned after normal).
+ */
+typedef struct FnvPspVertex {
+    float    u;
+    float    v;
+    uint32_t color; /* ABGR packed for PSP GU_COLOR_8888 */
+    int8_t   nx;
+    int8_t   ny;
+    int8_t   nz;
+    uint8_t  pad;
+    float    x;
+    float    y;
+    float    z;
+} FnvPspVertex;
+
+#define FNVPSP_PMDL_FLAG_NORMALS  (1u << 0)
+#define FNVPSP_PMDL_FLAG_UVS      (1u << 1)
+#define FNVPSP_PMDL_FLAG_COLORS   (1u << 2)
+#define FNVPSP_PMDL_FLAG_DECIMATED (1u << 3)
+
+typedef struct FnvPspModelHeader {
+    uint32_t magic;              /* FNVPSP_MAGIC_PMDL */
+    uint32_t version;            /* FNVPSP_FMT_VERSION */
+    uint32_t vertex_count;
+    uint32_t index_count;        /* Multiple of 3 (uint16_t indices) */
+    uint32_t src_vertex_count;
+    uint32_t src_triangle_count;
+    float    bounds_center[3];
+    float    bounds_radius;
+    uint32_t flags;
+    char     texture_name[64];   /* Primary diffuse .ptex basename */
+} FnvPspModelHeader;
+
+/*
+ * World streaming index (.pidx): built from FalloutNV.esm + DLC ESMs.
+ */
+typedef struct FnvPspPidxHeader {
+    uint32_t magic;            /* FNVPSP_MAGIC_PIDX */
+    uint32_t version;          /* FNVPSP_FMT_VERSION */
+    uint32_t dlc_mask;         /* FNVPSP_DLC_* */
+    uint32_t plugin_count;
+    uint32_t worldspace_count;
+    uint32_t cell_count;
+    uint32_t entity_count;     /* Summary table entries (NPC_/CREA/WEAP/ARMO/QUST/STAT/CONT) */
+    uint32_t npc_count;
+    uint32_t crea_count;
+    uint32_t weap_count;
+    uint32_t armo_count;
+    uint32_t stat_count;
+    uint32_t cont_count;
+    uint32_t quest_count;
+    uint32_t dial_count;
+    uint32_t info_count;
+    uint32_t refr_count;
+    uint32_t reserved;
+} FnvPspPidxHeader;
+
+typedef struct FnvPspPidxPlugin {
+    char     name[48];
+    uint32_t record_count;
+    uint32_t group_count;
+    uint32_t file_size_bytes;
+    uint8_t  is_master;
+    uint8_t  dlc_bit;
+    uint16_t reserved;
+} FnvPspPidxPlugin;
+
+#define FNVPSP_CELL_FLAG_INTERIOR (1u << 0)
+
+typedef struct FnvPspPidxCell {
+    uint32_t form_id;
+    uint32_t world_form_id;
+    int16_t  grid_x;
+    int16_t  grid_y;
+    uint16_t refr_count;
+    uint16_t flags;
+    uint32_t name_str_id; /* UINT32_MAX if unnamed */
+    uint32_t edid_str_id; /* UINT32_MAX if missing */
+} FnvPspPidxCell;
+
+typedef struct FnvPspPidxEntity {
+    uint32_t form_id;
+    char     rec_type[4]; /* e.g. "NPC_", "WEAP", "QUST", "WRLD" */
+    uint32_t edid_str_id; /* UINT32_MAX if missing */
+    uint32_t name_str_id; /* UINT32_MAX if missing */
+    uint32_t flags;
+    int32_t  metric_a;    /* Type-specific compact metadata (e.g. dmg/stages/level) */
+    int32_t  metric_b;
+} FnvPspPidxEntity;
+
+/*
+ * Compact string table (.ptxt) referenced by .pidx string IDs.
+ */
+typedef struct FnvPspPtxtHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PTXT */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t string_count;
+    uint32_t blob_size;
+} FnvPspPtxtHeader;
+
+/*
+ * Cell placement sidecar (cell_refs.pref): extracted from REFR / ACHR / ACRE
+ * records (NAME + DATA + XSCL subrecords) for streaming real cell geometry & actors.
+ */
+#define FNVPSP_REF_KIND_STATIC 0u /* REFR */
+#define FNVPSP_REF_KIND_NPC    1u /* ACHR */
+#define FNVPSP_REF_KIND_CREA   2u /* ACRE */
+
+typedef struct FnvPspPrefHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PREF */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t ref_count;
+    uint32_t reserved;
+} FnvPspPrefHeader;
+
+typedef struct FnvPspCellRef {
+    uint32_t cell_form_id;
+    uint32_t ref_form_id;
+    uint32_t base_form_id; /* NAME subrecord: STAT/NPC_/CREA/CONT/WEAP */
+    float    pos[3];       /* X, Y, Z in game units */
+    float    rot[3];       /* Euler RX, RY, RZ in radians */
+    float    scale;        /* XSCL (default 1.0) */
+    uint8_t  kind;         /* FNVPSP_REF_KIND_* */
+    uint8_t  flags;
+    uint16_t reserved;
+} FnvPspCellRef;
+
+/*
+ * Compact baked bone-palette keyframe animation (.panm) for PSP-2000/3000.
+ * Fits hierarchical humanoid/creature rigs (max 24 bones) for sceGumMultMatrix.
+ */
+#define FNVPSP_MAX_BONES 24u
+
+typedef struct FnvPspBoneKey {
+    float pos[3];
+    float rot_euler[3]; /* XYZ radians (quantized quaternion path planned for v0.3) */
+} FnvPspBoneKey;
+
+typedef struct FnvPspAnimHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PANM */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    char     name[32];
+    uint16_t bone_count;   /* <= FNVPSP_MAX_BONES */
+    uint16_t frame_count;
+    float    fps;
+    uint32_t flags;        /* bit 0 = looping */
+} FnvPspAnimHeader;
+
+/*
+ * FormID -> asset path lookup map (world_assets.pmap):
+ * Bridges ESM records (STAT, NPC_, CREA, CONT, WEAP, ARMO) directly to
+ * converted .pmdl/.ptex assets so cell_refs.pref streams real FNV geometry.
+ */
+typedef struct FnvPspPmapHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PMAP */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t entry_count;
+    uint32_t reserved;
+} FnvPspPmapHeader;
+
+typedef struct FnvPspAssetMapEntry {
+    uint32_t form_id;
+    char     rec_type[4];  /* "STAT", "NPC_", "CREA", "CONT", "WEAP", "ARMO" */
+    uint32_t name_str_id;  /* Display name in strings.ptxt (UINT32_MAX if none) */
+    uint32_t model_str_id; /* Normalized .pmdl relative path in strings.ptxt */
+    int32_t  stat_a;       /* Type-specific (e.g. NPC level, WEAP damage) */
+    int32_t  stat_b;       /* Type-specific (e.g. WEAP value, faction flags) */
+} FnvPspAssetMapEntry;
+
+/*
+ * Story dialogue & quest objective archive (dialogue.pdlg):
+ * Extracted from TES4/FNV DIAL, INFO (NAM1/RNAM/CTDA), and QUST (NNAM/CNAM) records.
+ */
+typedef struct FnvPspPdlgHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PDLG */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t topic_count;
+    uint32_t line_count;
+    uint32_t quest_log_count;
+    uint32_t reserved;
+} FnvPspPdlgHeader;
+
+typedef struct FnvPspDlgTopic {
+    uint32_t form_id;
+    uint32_t prompt_str_id; /* DIAL FULL / topic label in strings.ptxt */
+    uint32_t first_line;    /* Start index into lines[] */
+    uint32_t line_count;
+    uint32_t quest_form_id; /* QSTI link if present */
+    uint32_t flags;
+} FnvPspDlgTopic;
+
+typedef struct FnvPspDlgLine {
+    uint32_t form_id;
+    uint32_t topic_form_id;
+    uint32_t speaker_form_id; /* Associated NPC/CREA if known */
+    uint32_t text_str_id;     /* INFO NAM1 response text in strings.ptxt */
+    uint32_t prompt_str_id;   /* INFO RNAM player prompt if present */
+    uint8_t  skill_id;        /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
+    uint8_t  skill_req;       /* Required skill threshold (0..100) */
+    uint16_t quest_stage;     /* Optional stage trigger */
+} FnvPspDlgLine;
+
+typedef struct FnvPspQuestLogEntry {
+    uint32_t quest_form_id;
+    uint16_t stage;
+    uint16_t is_objective;    /* 1=NNAM objective, 0=CNAM journal log */
+    uint32_t text_str_id;     /* Text in strings.ptxt */
+} FnvPspQuestLogEntry;
+
+/* Controls & camera invariants for PSP-2000/3000 */
+typedef enum FnvPspControlPreset {
+    FNVPSP_CTRL_PEACE_WALKER = 0, /* Face buttons aim/camera, Nub moves, R=Fire, L=VATS */
+    FNVPSP_CTRL_RESISTANCE   = 1, /* Soft lock-on camera, Nub moves, R=Fire, L=VATS */
+    FNVPSP_CTRL_CLASSIC_TPS  = 2  /* D-Pad camera + auto-center, Nub moves, R=Fire, L=VATS */
+} FnvPspControlPreset;
+
+typedef enum FnvPspHudTheme {
+    FNVPSP_THEME_AMBER = 0, /* Mojave Amber */
+    FNVPSP_THEME_GREEN = 1, /* Vault Green */
+    FNVPSP_THEME_WHITE = 2  /* High-Contrast White */
+} FnvPspHudTheme;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FNVPSP_FORMATS_H */
