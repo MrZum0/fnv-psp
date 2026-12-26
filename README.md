@@ -1,7 +1,7 @@
 # Fallout: New Vegas PSP (`fnv-psp`)
 
-> **⚠️ Work In Progress (`v0.7.0` Alpha)**
-> This project is an **active work in progress** — **not** yet a complete retail port of *Fallout: New Vegas* + DLCs. `v0.7.0` fixes **4 critical retail FNV model-extraction/loading bugs** so original retail `.nif` character/creature/architecture/rock models actually render on PSP, replaces the old `±22m` Goodsprings arena with a **seamless walkable open-world Mojave Wasteland** (rolling desert terrain, paved I-15/US-95 highways, skyline landmarks & live continuous region streaming from Goodsprings to New Vegas), delivers a **10×–25× faster batched audio optimizer** (pure-C MP3 pass-through + 16-file parallel `ffmpeg` batches), and adds **Windows x64 & Linux x64 desktop builders** alongside Apple Silicon macOS!
+> **⚠️ Work In Progress (`v0.8.0` Alpha)**
+> This project is an **active work in progress** — **not** yet a complete retail port of *Fallout: New Vegas* + DLCs. `v0.8.0` delivers a major visual, character, interior, UI, and story overhaul guided directly by real PPSSPP testing feedback: **mounted heads + live de-T-pose & walk-cycle animation** for retail `.pmdl` characters, **5 fully enclosed & furnished interiors** (ceilings, timber rafters, hanging lamps, sunlit windows, flush doors, and detailed furniture including **Lucky 38 Penthouse**), **western Mojave buildings + sky dome + warm desert sand**, an **authentic *Fallout: New Vegas* Mojave Amber open-bracket HUD & RobCo Pip-Boy 3000 bezel**, and **8 Act I → Act II quests** culminating with **Mr. House vs. Yes Man**!
 >
 > **🤖 AI-Powered Development Disclaimer**
 > This project's code, architecture scaffold, build scripts, icon assets, PDF manual, and documentation are **powered by AI** (developed with AI assistance and human direction). Please review, test, and audit code carefully — especially before running on hardware or integrating upstream sources.
@@ -22,31 +22,25 @@ A cross-platform **macOS (Apple Silicon) / Windows (x64) / Linux (x64) builder G
 - **Release Scope:** Base game (`22380`) + all 5 major DLCs (`DeadMoney` `72730`, `HonestHearts` `72740`, `OldWorldBlues` `72750`, `LonesomeRoad` `72760`, `GunRunnersArsenal` `72840`) + optional pre-order packs
 - **Controls:** Strictly **Third-Person Only** (no first-person mode, no ADS zoom), **R-Trigger = Fire**, **L-Trigger = V.A.T.S.**, Analog Nub = Move — full illustrated guide in [`docs/FNV_PSP_Controls_Guide.pdf`](docs/FNV_PSP_Controls_Guide.pdf)
 
-## What's New & Working (`v0.7.0`)
-- **Fixed Real Retail *Fallout: New Vegas* Model Extraction & Streaming (`nif_tool.c`, `esm_tool.c`, `bsa_tool.c`, `engine_assets.c`, `engine_gfx.c`):**
-  - **Fixed Gamebryo `user_ver == 11` NIF Parser Bug:** Removed the Skyrim-only (`user_ver >= 12`) 4-byte `material_crc` over-read that previously misaligned and rejected retail FNV `.nif` meshes; added Gamebryo Z-up → PSP Y-up coordinate/normal conversion and exact floor grounding (`bounds_center[1] = minp[1]`)
-  - **Fixed Retail ESM `MODL` Paths & Case-Sensitivity:** Automatically prepends `"meshes/"` to retail ESM `MODL` strings and lowercases all extracted BSA & output `.pmdl`/`.ptex`/`.panm` filenames so case-sensitive PSP `disc0:/` ISO-9660 and Linux filesystems match 100%
-  - **Eliminated the 512-Entry Cap:** `world_assets.pmap` and `cell_refs.pref` are now sorted and binary-searched directly on disk in `O(log N)` across ALL 15,000+ retail assets and 200,000+ cell placements, backed by `data/model_catalog.txt` and `data/tex_catalog.txt` (per-category budgets for `CHAR`, `CREA`, `ARCH`, `ROCK`, `PROP`, `GROUND`) and a 48-slot `.pmdl` cache
-- **Seamless Walkable Open-World Mojave Wasteland (`engine_world.c`, `engine_gfx.c`, `engine_ui.c`):**
-  - **No More `±22m` Invisible Wall!** Walk freely across a continuous `350m × 350m` Mojave Wasteland with smooth rolling desert terrain (`world_terrain_height`, flattening automatically on town pads & roads), paved **I-15 / US-95 highways**, and distant iconic **Mojave Skyline Landmarks** (Lucky 38 Needle, Dinky the T-Rex, Bison Steve Coaster, Helios One Solar Tower, Goodsprings Water Tower) visible from across the desert
-  - Walk seamlessly out of **Goodsprings** → **Jean Sky Diving** → **Primm (I-15)** → **Nipton Hwy 95** → **Novac (Dinky)** → **Helios One Ridge** → **Boulder City** → **Gun Runners Kiosk** → **New Vegas Strip** — or take the daring **Sloan / Quarry Road** direct northern shortcut straight toward Vegas!
-  - Live continuous player coordinate tracking on the 2D Pip-Boy Mojave Map + automatic first-visit Discovery XP banners + Fast Travel to all Mojave & 5 DLC zones
-- **10×–25× Faster Audio Stream Optimization (`profile_tool.c`):**
-  - **Pure-C MPEG Layer III Header Inspector:** Already PSP-compatible `.mp3` voice/radio files are fast-copied directly in C with **zero `ffmpeg` process spawns**
-  - **16-File Batched Parallel `ffmpeg` Encoding:** Remaining `.wav`/`.ogg`/high-bitrate audio files encode 16 per `ffmpeg` process with LAME `-compression_level 7` (identical PSP runtime decode cost!) across up to 16 CPU cores, with automatic per-file fallback so corrupt source files can never fail or wedge a batch
-- **Windows, Linux & macOS Desktop Builders (`macos_app/`, `desktop_builder/`, `scripts/`):**
-  - **macOS (Apple Silicon):** Native SwiftUI `FNV PSP Builder.app` (`.dmg` & `.zip`)
-  - **Windows (x64) & Linux (x64):** Cross-platform `FNV-PSP-Builder` dark Mojave-Amber desktop GUI (`desktop_builder/fnv_psp_builder.py` + native `fnv-pipeline` + pure-Python LZ4 `.zso` fallback for `.ISO`/`.CSO`/`.ZSO` export), built automatically by GitHub Actions CI
-- **Smart PSP Hardware Graphics, Act I Storyline & Core FNV RPG (`v0.4`–`v0.6`):**
-  - **8-bit CLUT8 (`GU_PSM_T8`)** Median-Cut 256-color palettes (50% VRAM savings), **3-level swizzled hardware mipmaps (`GU_LINEAR_MIPMAP_LINEAR`)**, Mitchell-Netravali + unsharp sharpening, 4×4 Bayer dithering, non-diffuse skip (`_n/_g/_m/_e/_sk`), and `GU_LIGHT0` Mojave sun lighting
-  - 5 Act I quests (*Ain't That a Kick in the Head* → *They Went That-a-Way* → Benny / Platinum Chip + *Ghost Town Gunfight*, *My Kind of Town*, *Boulder City Showdown*), 4 enterable interiors, 18+ NPCs, 7 factions, 8 perks, Level-Up, Barter, 6-limb CND/RAD, `pspaudio` stereo SFX, UMD-safe Memory Stick saves (`ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav`), and the illustrated 4-page PDF Controls Guide
-  - **Testing note:** Verified with Apple Silicon macOS + Linux/Windows CI builds, host C unit tests (retail FNV `user_ver==11` tangent NIF parsing, ESM `"meshes/"` prefixing, on-disk `pmap`/`pref` streaming, continuous Goodsprings → Strip open-world walking, CLUT8/mipmaps, ISO/CSO/ZSO pure-Python LZ4 round-trip), audio batch throughput benchmark, and `pspdev` cross-compilation (`psp-gcc 15.2.0`, zero warnings). **Not yet tested on physical PSP hardware or PPSSPP** — hardware/emulator testers are very welcome!
+## What's New & Working (`v0.8.0`)
+- **Fixed Character Models — Real Heads, Live De-T-Pose & Walk Animation (`engine_gfx.c`, `engine_assets.c`, `pipeline_main.c`):**
+  - **No More Headless or T-Posed Characters!** Retail FNV armor/outfit `.nif` meshes omit heads and ship in bind T-pose; `v0.8.0` separately catalogs & loads `headhuman.pmdl` (with detailed sculpted head/face + character-specific hair/hats like Boone's red 1st Recon beret, Doc Mitchell's silver hair, cowboy hats, and NCR helmets), automatically folds outstretched T-pose arms down into a natural stance, and animates legs, arms, breathing, recoil, and weapons every frame!
+  - **Sliver & Fragment Rejection:** Strictly filters out `_go` ground-folded clothes, gloves, boots, hats, `1stperson` arms, and ultra-thin sliver meshes (`is_sliver` AABB check) so Doc Mitchell and Mojave NPCs always render as solid full-body characters — plus custom monowheel **Securitron rigs** for Victor, Yes Man, Primm Slimm, and Strip Securitrons!
+- **5 Fully Enclosed, Furnished Interiors & Western Mojave Visuals (`engine_gfx.c`, `engine_world.c`):**
+  - **Real Rooms (No More Fog Void or Floating Doors!):** **Doc Mitchell's House**, **Prospector Saloon**, **Vikki & Vance Casino**, **The Tops Casino**, and the new **Lucky 38 Penthouse** all feature 4 enclosed walls with wainscoting, ceilings with exposed timber rafters, hanging pendant lamps, glowing Mojave sunlight windows, flush framed South exit doors, and recognizable multi-part furniture (realistic retro **Vit-o-matic Vigor Tester**, exam bed with pillow & blanket, Doc's desk & lamp, saloon bar + barstools + poker tables + jukebox, Vikki & Vance vintage 1930s sedan, slot machine banks, Aces Theater stage, and **Mr. House's towering emerald CRT monitor**!).
+  - **Mojave Exterior Upgrade:** Added a 3-band **Mojave sky dome + sun disc + distant red-rock canyon mesas**, fixed dark/black ground textures so desert sand renders warm golden-tan with crisp narrow I-15 / US-95 highways, and upgraded town buildings with western false-front parapets, corrugated roofs, wooden porch awnings & posts, warm windows, flush doorways, 4-legged steel water towers, and multi-arm saguaro cacti.
+- **Authentic *Fallout: New Vegas* 480×272 HUD & RobCo Pip-Boy 3000 (`engine_ui.c`):**
+  - Replaced clunky opaque boxes with authentic **unified Mojave Amber open hairline corner brackets**, **22-tick HP & AP bars** (with blinking V.A.T.S. AP cost preview), **integrated bottom-left Compass** with quest waypoint & actor markers, borderless top-left location/objective text, **top-center Target Actor Health Bar**, **`[ HIDDEN ] / [ CAUTION ] / [ DANGER ]`** sneak indicator, dynamic recoil crosshair, and a **RobCo Pip-Boy 3000 bezel** with bottom hardware tab LEDs & **Vault-Boy limb health silhouette**!
+- **Expanded Act I → Act II Storyline (8 Quests + 26+ Iconic NPCs):**
+  - *Ain't That a Kick in the Head* (Doc Mitchell + **Vit-o-matic Vigor Tester** `+6 Guns / +6 Speech` check) → *They Went That-a-Way* → *Ghost Town Gunfight* (+ Chet `Barter 28` militia leather armor `+3 DT`) → *My Kind of Town* → *One for My Baby* (**Craig Boone** `1st Recon Beret`) → *That Lucky Old Sun* (**Fantastic** at Helios One Ridge) → *Boulder City Showdown* → **Act II: *The House Always Wins* / *Wild Card: Ace in the Hole*** inside the **Lucky 38 Penthouse** (**Mr. House** vs. **Yes Man** + **Lucky 38 Laser** + **Ambassador Crocker** & **Chomps Lewis**)!
+- **Walkable Mojave Open World, 15× Faster Batched Audio & Cross-Platform Builders (`v0.7.0+`):**
+  - Seamless `350m × 350m` walkable Mojave Wasteland from Goodsprings to New Vegas + 5 DLC zones; pure-C MP3 fast-copy + 16-file batched parallel `ffmpeg` (`363.9 files/sec`); CLUT8 + 3-level mipmaps; Folder/`.ISO`/`.CSO`/`.ZSO` exporter; macOS, Windows x64, and Linux x64 builders + illustrated 4-page PDF guide.
+  - **Testing note:** Verified with Apple Silicon macOS compilation (`clang -Werror`, `psp-gcc 15.2.0` zero warnings, `swiftc`), native Windows x64 & Linux x64 GitHub Actions CI builds + self-tests, host C unit tests (all 8 quests, Lucky 38 / Mr. House Act II, retail `headhuman.pmdl` loading, non-sliver checks, continuous Goodsprings → Strip walk), audio throughput benchmark, and 4-page PDF inspection. **Real PPSSPP testing feedback directly shaped `v0.8.0` — continued PPSSPP / PSP hardware testing is very welcome!**
 
 ## Roadmap
-- [ ] Real PSP-2000/3000 & PPSSPP hardware testing and 30 FPS open-world cell profiling
-- [ ] Skeletal mesh skinning (`NiSkinInstance` bone weights) for animated multi-bone character `.pmdl` meshes
-- [ ] Act II factions & Hoover Dam / Lucky 38 (Mr. House, NCR, Caesar's Legion, Yes Man)
+- [ ] Hardware `NiSkinInstance` bone-weight skeletal skinning for `.pmdl` characters
 - [ ] Streamed MP3/AT3 Radio New Vegas & voice line playback via `pspaudio` ring buffer
+- [ ] Hoover Dam / Caesars's Legion / NCR Camp McCarran Act III finale
 - [ ] Full retail GECK quest/dialogue scripting bytecode VM (clean-room MIPS interpreter)
 
 ## Building from Source
@@ -67,7 +61,7 @@ python3 desktop_builder/fnv_psp_builder.py
 ```
 
 ### Windows (x64)
-Requirements: MinGW-w64 (`gcc` + `zlib`) or CMake + MSVC + zlib, Python 3.10+, optional `pyinstaller`, `lz4`, `ffmpeg`, `steamcmd`.
+Requirements: MSYS2 UCRT64 (`gcc` + `zlib`) or CMake + MSVC + zlib, Python 3.10+, optional `pyinstaller`, `lz4`, `ffmpeg`, `steamcmd`.
 ```powershell
 .\scripts\build_windows.ps1 # Compiles fnv-pipeline.exe, builds FNV-PSP-Builder.exe & packages Windows-x64.zip
 ```

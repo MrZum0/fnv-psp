@@ -118,17 +118,66 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     snprintf(d->speaker, sizeof(d->speaker), "%.27s", a->name);
     audio_play_sfx(SFX_UI_TICK);
 
-    /* 1. DOC MITCHELL (True FNV opening + Medical Care) */
+    /* 1. DOC MITCHELL (Authentic FNV Opening + Vigor Tester S.P.E.C.I.A.L. + Medical Care) */
     if (a->is_doctor || strstr(a->name, "DOC MITCHELL")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Whoa, easy there! You're awake! Took two rounds near Goodsprings Cemetery. Here's your Pip-Boy 3000.");
-        add_opt(d, "Who shot me? I'm ready to step outside.",
-                "Victor pulled you out. Head out the front door into Goodsprings and ask around!", 0, 0, 0, 4, 0);
+                 "Whoa, easy there! You've been out cold a couple days. Pulled two slugs from your skull. Here's your Pip-Boy.");
+        add_opt(d, "Who shot me? Let's get my gear and step outside.",
+                "Victor dug you up! Step out the south door into Goodsprings and ask him & Sunny Smiles!", 0, 0, 0, 4, 0);
         add_opt(d, "Doc, can you patch my HP, limbs, and rads?",
                 "All patched up! Health, limbs, and radiation cleared.", 0, 0, 0, 2, 0);
-        add_opt(d, "I know field medicine - spare extra Stimpaks?",
-                "Sharp eye! Take a Stimpak and stay safe on the I-15.", 3, 30, 0, 3, 0);
-        add_opt(d, "Thanks Doc. I'm heading out.", "Take care out there, Courier.", 0, 0, 1, 0, 0);
+        add_opt(d, "Run Vigor Tester check (Boost Courier Guns & Speech +6)",
+                "Vigor Tester reads sharp as a tack! +6 Guns & +6 Speech locked in!", 0, 0, 0, 4, 10);
+        add_opt(d, "Thanks Doc. I'm ready for the Mojave.", "Take care out there, Courier.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 1b. MR. HOUSE (Lucky 38 Penthouse — Act II Climax!) */
+    if (strstr(a->name, "MR. HOUSE")) {
+        if (s->has_platinum_chip) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Welcome to the Lucky 38, Courier. You have my Platinum Chip. Hand it over and witness New Vegas reborn.");
+            add_opt(d, "Deliver the Platinum Chip to Mr. House (+600 Caps & Mk II)",
+                    "Magnificent! Securitron Mk II OS uploaded! The Presidential Suite & Lucky 38 Laser are yours!", 0, 0, 0, 4, 14);
+            add_opt(d, "I'm keeping the Chip for an Independent Vegas (Yes Man).",
+                    "A grave miscalculation... Still, the Strip is yours to test, Courier.", 0, 0, 0, 4, 15);
+            add_opt(d, "Let me think it over first.", "Do not keep history waiting, Courier.", 0, 0, 1, 0, 0);
+        } else {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "You stand in the Lucky 38, Courier. Retrieve the Platinum Chip from Benny at The Tops and bring it to me.");
+            add_opt(d, "I'm heading to The Tops to confront Benny.",
+                    "Be decisive. The future of the Mojave rests on that Chip.", 0, 0, 1, 0, 0);
+        }
+        return;
+    }
+
+    /* 1c. FANTASTIC (Helios One Ridge — That Lucky Old Sun!) */
+    if (strstr(a->name, "FANTASTIC")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hey man, when in Rome! They asked if I had a degree in theoretical physics. I said I have a theoretical degree!");
+        add_opt(d, "Let me calibrate the Helios One solar array properly.",
+                "Whoa, lights came on! You're a genius! Take these caps - I'm taking full credit with the NCR!", 5, 25, 0, 4, 13);
+        add_opt(d, "Good luck with that, Fantastic.", "I push buttons, I turn dials, I read numbers!", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 1d. AMBASSADOR CROCKER (NCR Embassy on the Strip) */
+    if (strstr(a->name, "CROCKER")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Courier Six! Word of your deeds across Goodsprings, Primm, and Boulder City reached the NCR Embassy.");
+        add_opt(d, "How does the NCR view Mr. House and the Strip?",
+                "We want Hoover Dam and New Vegas under the Two-Headed Bear. Stay on the Republic's good side.", 1, 30, 0, 3, 0);
+        add_opt(d, "I'll keep the NCR in mind.", "The Republic thanks you, Courier.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 1e. CHOMPS LEWIS (Sloan / Quarry Road Shortcut) */
+    if (strstr(a->name, "CHOMPS")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hold up, traveler! Quarry Junction straight north is crawling with Deathclaws! Take I-15 south to Primm instead!");
+        add_opt(d, "Thanks for the warning, Chomps. Any spare supplies?",
+                "Take a Stimpak. If you still push north to Vegas, keep V.A.T.S. ready!", 0, 0, 0, 3, 0);
+        add_opt(d, "I can handle myself.", "Don't say I didn't warn ya!", 0, 0, 1, 0, 0);
         return;
     }
 
@@ -144,14 +193,18 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 3. YES MAN (The Tops — Act II Hook) */
+    /* 3. YES MAN (The Tops — Act II Independent Vegas Path!) */
     if (strstr(a->name, "YES MAN")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  s->has_platinum_chip
-                 ? "Hi there! You got the Platinum Chip! With that we can take New Vegas independent!"
+                 ? "Hi there! You got the Platinum Chip! Plug me into the Lucky 38 and New Vegas is ALL YOURS!"
                  : "Hi there! I'm Yes Man! Benny's right over on the casino floor with your Platinum Chip!");
+        if (s->has_platinum_chip) {
+            add_opt(d, "Install Yes Man for Independent New Vegas! (Wild Card)",
+                    "OH BOY! Independent New Vegas is LIVE! Here's the Lucky 38 Laser & 500 Caps!", 0, 0, 0, 4, 15);
+        }
         add_opt(d, "Tell me about Mr. House and the Lucky 38.",
-                "Mr. House wants the Chip back, OR you can plug it in for an independent Vegas!", 0, 0, 0, 0, 0);
+                "Walk straight to the Lucky 38 tower doors on the Strip to meet Mr. House himself!", 0, 0, 0, 0, 0);
         add_opt(d, "Got it. Thanks, Yes Man.", "Always happy to help! Literally programmed to!", 0, 0, 1, 0, 0);
         return;
     }
@@ -192,12 +245,12 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 7. CRAIG BOONE (Novac 1st Recon) */
+    /* 7. CRAIG BOONE (Novac 1st Recon — One for My Baby!) */
     if (strstr(a->name, "BOONE")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Keep your head down around Novac at night. I'm 1st Recon - watching the highway from Dinky's mouth.");
-        add_opt(d, "Clean sightlines from up there. Swap rifle tips?",
-                "You know ballistics. Take these extra rounds and keep aim steady.", 2, 45, 0, 3, 0);
+                 "Keep your head down around Novac. I'm 1st Recon - watching US-95 from Dinky's mouth.");
+        add_opt(d, "Prove your marksmanship to earn Boone's 1st Recon Beret.",
+                "Steady trigger finger. Take my spare 1st Recon Beret (+1 PER, +5%% Crit)!", 2, 45, 0, 4, 12);
         add_opt(d, "Stay sharp, Boone.", "Always.", 0, 0, 1, 0, 0);
         return;
     }
@@ -266,8 +319,13 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         }
         add_opt(d, "Show me what you have for sale. (BARTER)",
                 "Take a look at my inventory.", 0, 0, 1, 1, 0);
-        add_opt(d, "Help a Courier out with a discount/supply?",
-                "Fair point. Take a Stimpak and a few caps on the house.", 4, 25, 0, 3, 0);
+        if (strstr(a->name, "CHET")) {
+            add_opt(d, "Supply Goodsprings militia with leather armor (+3 DT)!",
+                    "Alright, alright! Take this reinforced leather armor (+3 DT) for the Powder Ganger fight!", 4, 28, 0, 4, 11);
+        } else {
+            add_opt(d, "Help a Courier out with a discount/supply?",
+                    "Fair point. Take a Stimpak and a few caps on the house.", 4, 25, 0, 3, 0);
+        }
         add_opt(d, "Maybe later.", "Watch yourself out in the Mojave.", 0, 0, 1, 0, 0);
         return;
     }

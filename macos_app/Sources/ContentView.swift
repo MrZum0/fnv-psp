@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.7.0")
+                    Text("FNV PSP Builder v0.8.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,24 +456,22 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & Honest Status
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.7.0)",
-                        subtitle: "Fixed Retail FNV Model Extraction + Seamless Walkable Open-World Mojave Wasteland + 10×–25× Faster Batched Audio Optimizer + Windows & Linux Builders.") {
-                roadmapRow("Retail FNV NIF/ESM Model Extraction & On-Disk Streaming", "Working (v0.7)", .green,
-                           "Fixed FNV user_ver==11 NIF parsing & ESM 'meshes/' paths, lowercased paths for disc0:/, binary-searched 200k+ cell refs & 15k+ pmap entries, and bound retail model_catalog.txt meshes.")
-                roadmapRow("Seamless Walkable Open-World Mojave Wasteland", "Working (v0.7)", .green,
-                           "Removed the ±22m cage! Walk 350m×350m rolling desert & paved I-15/US-95 highways from Goodsprings → Jean → Primm → Nipton → Novac → Helios One → Boulder City → Sloan → Gun Runners → New Vegas Strip.")
-                roadmapRow("10×–25× Faster Batched Audio Optimizer", "Working (v0.7)", .green,
-                           "Pure-C MPEG header check fast-copies PSP-ready MP3s with zero ffmpeg spawns; encodes remaining files in 16-file parallel batches (-compression_level 7) across up to 16 cores.")
-                roadmapRow("Cross-Platform Builders (macOS + Windows + Linux)", "Working (v0.7)", .green,
-                           "Native Apple Silicon SwiftUI app + cross-platform Windows/Linux desktop builder (tkinter + portable C11 fnv-pipeline + pure-Python LZ4 .zso fallback).")
-                roadmapRow("PSP Hardware CLUT8 (GU_PSM_T8) & 3-Level Mipmaps", "Working (v0.6+)", .green,
-                           "Median-Cut 256-color 32-bit palettes (50% less VRAM than 16-bit), Mitchell-Netravali + unsharp sharpening, Bayer dithering & Mojave directional sun lighting.")
-                roadmapRow("Illustrated 4-Page PDF Controls Guide & ISO/CSO/ZSO", "Working (v0.5+)", .green,
-                           "Vector PSP-2000/3000 controls manual plus Folder, UMD .ISO, zlib .CSO, and LZ4 .ZSO export & standalone converter.")
-                roadmapRow("Act I Storyline, RPG Core & UMD-Safe Saves", "Working (v0.5+)", .green,
-                           "5 quests, 18+ NPCs, 4 enterable interiors, 7 factions, 8 perks, Level-Up, Barter, Limbs/RAD, pspaudio SFX & ms0:/ saves.")
-                roadmapRow("Hardware Testing, Skeletal Skinning & GECK VM", "Next (v0.8)", .orange,
-                           "Real PSP/PPSSPP profiling, NiSkinInstance skeletal weights, streamed MP3 radio/voice playback & MIPS GECK script VM.")
+            SectionCard("Current Implementation Status (v0.8.0)",
+                        subtitle: "Major Visual, Character, Interior, HUD & Story Overhaul: Animated De-T-Posed Characters with Heads, 5 Enclosed Furnished Interiors (incl. Lucky 38), Authentic FNV Amber HUD & Act I→II Story.") {
+                roadmapRow("Animated De-T-Posed Retail Characters & Mounted Heads", "Working (v0.8)", .green,
+                           "Filters out sliver/glove/ground fragments, loads retail headhuman.pmdl (or sculpted head+hair/hat), folds T-pose arms down naturally, and animates legs/arms every frame.")
+                roadmapRow("5 Enclosed Furnished Interiors & Western Mojave Visuals", "Working (v0.8)", .green,
+                           "4-walled rooms with ceilings, timber rafters, warm hanging lamps, sunlit windows & detailed furniture (Doc Mitchell, Saloon, Vikki & Vance, The Tops, Lucky 38) + western porches, sky dome & warm desert sand.")
+                roadmapRow("Authentic Fallout: New Vegas 480×272 HUD & Pip-Boy 3000", "Working (v0.8)", .green,
+                           "Unified Mojave Amber open corner brackets, 22-tick HP & AP bars, integrated bottom-left Compass, top-center Target HP bar, [HIDDEN/CAUTION/DANGER] stealth & Vault-Boy limb screen.")
+                roadmapRow("Act I → Act II Storyline (8 Quests + Lucky 38 Mr. House)", "Working (v0.8)", .green,
+                           "Doc Mitchell Vigor Tester, Goodsprings militia armor, Boone's One for My Baby, Helios One (Fantastic), Benny/Platinum Chip & Lucky 38 Mr. House vs Yes Man finale!")
+                roadmapRow("Walkable Mojave Open World + 15× Faster Batched Audio", "Working (v0.7+)", .green,
+                           "350m×350m continuous Mojave desert along I-15/US-95 + pure-C MP3 fast-copy & 16-file parallel ffmpeg batches + Windows/Linux/macOS builders.")
+                roadmapRow("PSP Hardware CLUT8, 3-Level Mipmaps, ISO/CSO/ZSO & PDF", "Working (v0.6+)", .green,
+                           "Median-Cut 256-color palettes, Mitchell-Netravali sharpening, Folder/ISO/CSO/ZSO exporter & 4-page illustrated PDF Controls Guide.")
+                roadmapRow("Skeletal Skinning, MP3 Radio & GECK Script VM", "Next (v0.9)", .orange,
+                           "Hardware NiSkinInstance bone weights, streamed MP3 Radio New Vegas playback & clean-room MIPS GECK script VM.")
             }
         }
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates docs/FNV_PSP_Controls_Guide.pdf — a 4-page illustrated US Letter
-vector PDF player & controls guide for Fallout: New Vegas PSP (v0.7.0).
+vector PDF player & controls guide for Fallout: New Vegas PSP (v0.8.0).
 Pure Python 3 standard library (zero external dependencies).
 """
 
@@ -210,7 +210,7 @@ def draw_page_chrome(cv: Canvas, page_num: int, total_pages: int, subtitle: str)
     cv.rect(0, PAGE_H - 79, PAGE_W, 3, fill=C_AMBER_L)
     cv.text(44, PAGE_H - 36, "FALLOUT: NEW VEGAS  --  SONY PSP EDITION", size=16.5, font="F2", color=C_AMBER_L)
     cv.text(44, PAGE_H - 56, subtitle, size=10.0, font="F1", color=(0.86, 0.87, 0.89))
-    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.7.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
+    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.8.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
 
     # Bottom footer
     cv.line(44, 40, PAGE_W - 44, 40, stroke=C_BORDER, lw=0.8)
@@ -242,14 +242,13 @@ def draw_psp_diagram(cv: Canvas, cx: float, cy: float):
     # Mojave twilight sky & sand inside screen
     cv.rect(sx, sy + sh * 0.44, sw, sh * 0.56, fill=(0.48, 0.36, 0.24))
     cv.rect(sx, sy, sw, sh * 0.44, fill=(0.64, 0.50, 0.34))
-    # Mini HUD corners inside screen
-    cv.rect(sx + 5, sy + sh - 13, 46, 8, fill=(0.06, 0.05, 0.04), stroke=C_AMBER_L, lw=0.6)
-    cv.rect(sx + sw / 2 - 26, sy + sh - 12, 52, 7, fill=(0.06, 0.05, 0.04), stroke=C_AMBER_L, lw=0.6)
-    cv.rect(sx + sw - 51, sy + sh - 13, 46, 8, fill=(0.06, 0.05, 0.04), stroke=C_AMBER_L, lw=0.6)
-    cv.rect(sx + 5, sy + 5, 50, 14, fill=(0.06, 0.05, 0.04), stroke=C_AMBER_L, lw=0.6)
-    cv.rect(sx + 8, sy + 9, 38, 4, fill=C_AMBER_L)
-    cv.rect(sx + sw - 55, sy + 5, 50, 14, fill=(0.06, 0.05, 0.04), stroke=C_GREEN_L, lw=0.6)
-    cv.rect(sx + sw - 52, sy + 9, 36, 4, fill=C_GREEN_L)
+    # Mini authentic FNV Mojave Amber HUD corners inside screen
+    cv.line(sx + 5, sy + 18, sx + 52, sy + 18, stroke=C_AMBER_L, lw=0.7)
+    cv.rect(sx + 7, sy + 11, 36, 4, fill=C_AMBER_L)
+    cv.rect(sx + 7, sy + 5, 42, 3, fill=(0.55, 0.36, 0.14))
+    cv.line(sx + sw - 52, sy + 18, sx + sw - 5, sy + 18, stroke=C_AMBER_L, lw=0.7)
+    cv.rect(sx + sw - 46, sy + 11, 38, 4, fill=C_AMBER_L)
+    cv.text(cx, sy + sh - 10, "[ HIDDEN ]", size=4.6, font="F2", color=C_AMBER_L, align="center")
     # Over-the-shoulder courier silhouette + crosshair
     cv.rect(sx + sw * 0.34, sy + 18, 12, 24, fill=(0.14, 0.28, 0.56))
     cv.circle(sx + sw * 0.34 + 6, sy + 46, 5, fill=(0.82, 0.68, 0.56))
@@ -533,7 +532,7 @@ def build_page_3() -> Canvas:
     tabs = [
         ("1. STATS",  C_GREEN, "3 Subtabs ([D-Pad Up/Down]): (a) CND / 6 Limbs / RADs ([Up]=Stimpak, [Reload]=Doctor's Bag), (b) S.P.E.C.I.A.L. & 6 Skills, (c) 7 Factions & Active Perks."),
         ("2. ITEMS",  C_AMBER, "Inspect Carry Weight, Weapon CND & Inventory. [Up]=Stimpak / Sarsaparilla, [Down/Triangle]=Swap Weapon, [Reload]=Repair (15 Caps), [R]=RadAway."),
-        ("3. DATA",   C_BLUE,  "View Platinum Chip status & all 5 Act I quests. Press [D-Pad Up/Down] to highlight a quest and [R / Interact] to track it on HUD & Mojave Map."),
+        ("3. DATA",   C_BLUE,  "View Platinum Chip status & all 8 Mojave quests (Act I & II). Press [D-Pad Up/Down] to highlight a quest and [R / Interact] to track it on HUD & Mojave Map."),
         ("4. MAP",    C_AMBER, "Interactive 2D Mojave Wasteland tactical map (I-15 / US-95 routes, [Q] quest target) + Mojave & 5 DLC Fast Travel list. [Up/Down] pick, [R] Travel."),
         ("5. RADIO",  C_DARK,  "Switch between Radio Off, Radio New Vegas, and Mojave Music Radio ([Up] or [R]). Displays live 44.1 kHz stereo pspaudio SFX mixer status."),
     ]
@@ -569,55 +568,53 @@ def build_page_4() -> Canvas:
     cv.rect(hx, hy + hh * 0.45, hw, hh * 0.55, fill=(0.45, 0.34, 0.23))
     cv.rect(hx, hy, hw, hh * 0.45, fill=(0.58, 0.44, 0.30))
 
-    # Top-left cell/quest box (1)
-    cv.rect(hx + 6, hy + hh - 22, 92, 16, fill=(0.08, 0.06, 0.05), stroke=C_AMBER_L, lw=0.9)
-    cv.text(hx + 10, hy + hh - 13, "GOODSPRINGS", size=6.2, font="F2", color=C_AMBER_L)
-    cv.text(hx + 10, hy + hh - 20, "Ask Victor...", size=5.4, font="F1", color=C_WHITE)
+    # Top-left borderless location + quest objective (1)
+    cv.text(hx + 8, hy + hh - 13, "GOODSPRINGS", size=6.6, font="F2", color=C_AMBER_L)
+    cv.text(hx + 8, hy + hh - 21, "ASK VICTOR IN GOODSPRINGS", size=5.1, font="F1", color=C_WHITE)
 
-    # Top-center compass (2)
-    cv.rect(hx + hw / 2 - 58, hy + hh - 20, 116, 14, fill=(0.08, 0.06, 0.05), stroke=C_AMBER_L, lw=0.9)
-    cv.text(hx + hw / 2, hy + hh - 15, "NW   N   NE   E", size=6.2, font="F2", color=C_AMBER_L, align="center")
-    cv.rect(hx + hw / 2 + 12, hy + hh - 10, 4, 4, fill=C_RED)
-    cv.rect(hx + hw / 2 - 18, hy + hh - 10, 4, 4, fill=C_GREEN_L)
+    # Top-center stealth & target enemy HP bar (2)
+    cv.text(hx + hw / 2, hy + hh - 12, "[ HIDDEN ]", size=6.0, font="F2", color=C_AMBER_L, align="center")
+    cv.rect(hx + hw / 2 - 44, hy + hh - 21, 88, 5, fill=(0.15, 0.11, 0.07), stroke=C_AMBER_L, lw=0.6)
+    cv.rect(hx + hw / 2 - 42, hy + hh - 20, 62, 3, fill=C_AMBER_L)
 
-    # Top-right telemetry (3)
-    cv.rect(hx + hw - 98, hy + hh - 22, 92, 16, fill=(0.08, 0.06, 0.05), stroke=C_AMBER_L, lw=0.9)
-    cv.text(hx + hw - 94, hy + hh - 13, "30 FPS  LVL 2", size=6.2, font="F2", color=C_AMBER_L)
-    cv.text(hx + hw - 94, hy + hh - 20, "XP:250 CAPS:185", size=5.4, font="F1", color=C_WHITE)
+    # Top-right compact telemetry (3)
+    cv.text(hx + hw - 8, hy + hh - 13, "30 FPS  LVL 2", size=6.0, font="F2", color=C_AMBER_L, align="right")
+    cv.text(hx + hw - 8, hy + hh - 21, "XP:250 CAPS:185", size=5.2, font="F1", color=C_WHITE, align="right")
 
     # Rep toast (4)
-    cv.rect(hx + 6, hy + hh - 37, 102, 11, fill=(0.06, 0.14, 0.06), stroke=C_GREEN_L, lw=0.7)
-    cv.text(hx + 10, hy + hh - 34, "GOODSPRINGS: LIKED", size=5.5, font="F2", color=C_GREEN_L)
+    cv.line(hx + 8, hy + hh - 30, hx + 96, hy + hh - 30, stroke=C_AMBER_L, lw=0.7)
+    cv.text(hx + 8, hy + hh - 37, "GOODSPRINGS: LIKED", size=5.4, font="F2", color=C_AMBER_L)
 
     # Crosshair + Interact Prompt (5)
     cv.line(hx + hw / 2 - 7, hy + hh / 2, hx + hw / 2 + 7, hy + hh / 2, stroke=C_AMBER_L, lw=1.0)
     cv.line(hx + hw / 2, hy + hh / 2 - 7, hx + hw / 2, hy + hh / 2 + 7, stroke=C_AMBER_L, lw=1.0)
-    cv.rect(hx + hw / 2 - 72, hy + 44, 144, 14, fill=(0.06, 0.14, 0.06), stroke=C_AMBER_L, lw=0.8)
-    cv.text(hx + hw / 2, hy + 49, "[INTERACT] ENTER: PROSPECTOR SALOON", size=5.3, font="F2", color=C_WHITE, align="center")
+    cv.text(hx + hw / 2, hy + 49, "[D-RIGHT] ENTER: PROSPECTOR SALOON", size=5.4, font="F2", color=C_AMBER_L, align="center")
 
-    # Bottom-Left HP/DT/Stimpak (6)
-    cv.rect(hx + 6, hy + 6, 94, 28, fill=(0.08, 0.06, 0.05), stroke=C_AMBER_L, lw=0.9)
-    cv.text(hx + 10, hy + 26, "HP [L]VATS STIM:3", size=5.8, font="F2", color=C_AMBER_L)
-    cv.rect(hx + 10, hy + 17, 82, 6, fill=(0.20, 0.15, 0.10))
-    cv.rect(hx + 10, hy + 17, 68, 6, fill=C_AMBER_L)
-    cv.text(hx + 10, hy + 9, "180/220 DT:7", size=5.5, font="F1", color=C_WHITE)
+    # Bottom-Left authentic FNV open amber bracket: HP tick bar + integrated Compass (6)
+    cv.polyline([(hx + 6, hy + 40), (hx + 6, hy + 6), (hx + 106, hy + 6)], stroke=C_AMBER_L, lw=1.0)
+    cv.text(hx + 10, hy + 33, "HP  180/220  STIM:3", size=5.5, font="F2", color=C_AMBER_L)
+    for ti in range(16):
+        cv.rect(hx + 10 + ti * 5.2, hy + 23, 3.6, 6, fill=C_AMBER_L if ti < 13 else (0.28, 0.20, 0.12))
+    cv.text(hx + 10, hy + 11, "W    NW   N   NE   E", size=5.4, font="F2", color=C_AMBER_L)
+    cv.rect(hx + 70, hy + 17, 3.5, 3.5, fill=C_RED)
+    cv.rect(hx + 44, hy + 17, 3.5, 3.5, fill=C_AMBER_L)
 
-    # Bottom-Right AP/Ammo/CND (7)
-    cv.rect(hx + hw - 100, hy + 6, 94, 28, fill=(0.08, 0.06, 0.05), stroke=C_AMBER_L, lw=0.9)
-    cv.text(hx + hw - 96, hy + 26, "AP [R]FIRE 13/60", size=5.8, font="F2", color=C_AMBER_L)
-    cv.rect(hx + hw - 96, hy + 17, 82, 6, fill=(0.20, 0.15, 0.10))
-    cv.rect(hx + hw - 96, hy + 17, 74, 6, fill=C_GREEN_L)
-    cv.text(hx + hw - 96, hy + 9, "9MM PISTOL 92%", size=5.5, font="F1", color=C_WHITE)
+    # Bottom-Right authentic FNV open amber bracket: Unified Amber AP tick bar + Ammo/CND (7)
+    cv.polyline([(hx + hw - 106, hy + 6), (hx + hw - 6, hy + 6), (hx + hw - 6, hy + 40)], stroke=C_AMBER_L, lw=1.0)
+    cv.text(hx + hw - 10, hy + 33, "AP [L]VATS  13/60", size=5.5, font="F2", color=C_AMBER_L, align="right")
+    for ti in range(16):
+        cv.rect(hx + hw - 94 + ti * 5.2, hy + 23, 3.6, 6, fill=C_AMBER_L if ti < 14 else (0.28, 0.20, 0.12))
+    cv.text(hx + hw - 10, hy + 11, "9MM PISTOL  CND 92%", size=5.4, font="F1", color=C_WHITE, align="right")
 
     # Numbered badges next to HUD elements
     badges = [
         (hx + 2, hy + hh - 10, "1"),
         (hx + hw / 2, hy + hh - 3, "2"),
         (hx + hw - 2, hy + hh - 10, "3"),
-        (hx + 114, hy + hh - 31, "4"),
+        (hx + 104, hy + hh - 34, "4"),
         (hx + hw / 2 + 80, hy + 51, "5"),
-        (hx + 2, hy + 20, "6"),
-        (hx + hw - 2, hy + 20, "7"),
+        (hx + 2, hy + 22, "6"),
+        (hx + hw - 2, hy + 22, "7"),
     ]
     for bx, by, num in badges:
         cv.circle(bx, by, 7.5, fill=C_AMBER, stroke=C_WHITE, lw=0.9)
@@ -628,12 +625,12 @@ def build_page_4() -> Canvas:
     leg_y = hy + hh - 6
     legend = [
         ("1", "Active Cell & Tracked Quest Objective"),
-        ("2", "Scrolling Compass (Red=Hostile, Green=NPC)"),
+        ("2", "Sneak [HIDDEN/DANGER] & Target HP Bar"),
         ("3", "Live FPS, Level, XP & Bottle Caps"),
         ("4", "Faction Reputation & Level-Up Toast"),
         ("5", "Context Prompt (Doors, NPCs, Loot)"),
-        ("6", "HP Bar, Stimpak Count, DT & Crippled"),
-        ("7", "AP Bar, Clip/Reserve Ammo & Weapon CND"),
+        ("6", "Amber HP Ticks, Stims & Integrated Compass"),
+        ("7", "Amber AP Ticks, Clip/Ammo & Weapon CND"),
     ]
     for num, txt in legend:
         cv.circle(leg_x + 6, leg_y - 2, 6.5, fill=C_DARK)
@@ -652,7 +649,7 @@ def build_page_4() -> Canvas:
         ("3. PRIMM (I-15)", "Ask Johnson Nash; reprogram Primm Slimm in Vikki & Vance."),
         ("4. NOVAC",        "Beneath Dinky the T-Rex: ask Manny; buy That Gun from Cliff."),
         ("5. BOULDER CITY", "Negotiate Speech 35 truce with Jessup (or clear Khan ruins)."),
-        ("6. THE STRIP",    "Enter The Tops Casino -> confront Benny for the Platinum Chip!"),
+        ("6. THE STRIP",    "Tops (Benny -> Platinum Chip) -> Lucky 38 (Mr. House / Yes Man)!"),
     ]
     for i, (st_t, st_d) in enumerate(stops):
         col = i % 2
@@ -725,7 +722,7 @@ def write_pdf(pages, out_path: Path):
     )
     catalog_id = add_obj(f"<< /Type /Catalog /Pages {pages_placeholder_idx} 0 R >>".encode("ascii"))
     info_id = add_obj(
-        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.7.0) "
+        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.8.0) "
         b"/Author (fnv-psp Open Source Project) "
         b"/Creator (make_controls_guide_pdf.py) >>"
     )

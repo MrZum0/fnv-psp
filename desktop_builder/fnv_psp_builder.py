@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -452,18 +452,17 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Work In Progress (Open Source / MIT)",
                         "Disclaimer: This is an active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled — you must supply your own legal Fallout: New Vegas installation.")
         txt = (
-            "What's New in v0.7.0:\n"
-            "  * Fixed Retail FNV Model Extraction: Fixed Gamebryo v20.2.0.7 user_ver==11 NIF parsing (removed Skyrim-only\n"
-            "    material_crc over-read), fixed ESM MODL 'meshes/' prefixing, lowercased all paths for case-sensitive\n"
-            "    disc0:/ & Linux filesystems, and added O(log N) on-disk binary search across all 200,000+ cell refs\n"
-            "    and 15,000+ world_assets.pmap entries + model_catalog.txt / tex_catalog.txt retail binding.\n"
-            "  * Seamless Walkable Open-World Mojave Wasteland: Removed the +-22m arena cage! Walk continuously across\n"
-            "    350m x 350m rolling desert hills & paved I-15 / US-95 highways from Goodsprings -> Jean -> Primm ->\n"
-            "    Nipton -> Novac -> Helios One -> Boulder City -> Sloan -> Gun Runners -> New Vegas Strip with distant\n"
-            "    skyline landmarks (Lucky 38, Dinky, Bison Steve, Helios One) & live continuous Pip-Boy map tracking.\n"
-            "  * 10x-25x Faster Audio Stream Optimization: Pure-C MPEG header inspection fast-copies PSP-ready MP3s\n"
-            "    with zero ffmpeg spawns, and encodes WAV/OGG/high-bitrate audio in 16-file parallel batches.\n"
-            "  * Cross-Platform Builders: Native macOS (Apple Silicon), Windows (x64), and Linux (x64) support.\n\n"
+            "What's New in v0.8.0:\n"
+            "  * Fixed Character Models (Heads + De-T-Pose Animation): Filters out sliver/glove/ground fragments,\n"
+            "    loads retail headhuman.pmdl (or sculpted head+hair/hat), lowers T-pose arms naturally, and animates\n"
+            "    legs, arms & weapons every frame — plus iconic monowheel Securitron rigs for Victor & Yes Man.\n"
+            "  * Complete 4-Walled Furnished Interiors & Western Mojave Visuals: Ceilings, timber rafters, hanging\n"
+            "    lamps, sunlit windows, flush doors & detailed furniture across 5 interiors (Doc Mitchell's House,\n"
+            "    Prospector Saloon, Vikki & Vance, The Tops, Lucky 38 Penthouse) + western porches, sky dome & warm sand.\n"
+            "  * Authentic Fallout: New Vegas 480x272 HUD: Unified Mojave Amber open corner brackets, 22-tick HP & AP,\n"
+            "    integrated bottom-left Compass, top-center Target HP bar, [HIDDEN/CAUTION/DANGER] & Pip-Boy 3000 bezel.\n"
+            "  * Expanded Act I -> Act II Storyline (8 Quests): Doc Mitchell Vigor Tester, Chet militia armor,\n"
+            "    Boone's One for My Baby, Helios One (Fantastic) & Lucky 38 Penthouse (Mr. House vs Yes Man!).\n\n"
             "GitHub Repository: https://github.com/MrZum0/fnv-psp"
         )
         ttk.Label(c1, text=txt, style="Card.TLabel", justify="left").pack(anchor="w", pady=6)

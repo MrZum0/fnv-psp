@@ -22,6 +22,8 @@ Aabb3 physics_prop_aabb(const WorldProp *p) {
 
 void physics_resolve_actor_props(Vec3 *pos, float radius, const WorldProp *props, int prop_count) {
     for (int i = 0; i < prop_count; i++) {
+        /* Ignore non-solid decorative props (rugs, hanging lamps, wall windows) */
+        if (props[i].kind == 8) continue;
         Aabb3 b = physics_prop_aabb(&props[i]);
         /* Ignore props far above actor */
         if (pos->y >= b.max.y || pos->y + 1.75f <= b.min.y) continue;
@@ -120,8 +122,8 @@ int physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count) {
     if (dist < 0.1f) return 1;
     Vec3 dir = { diff.x / dist, diff.y / dist, diff.z / dist };
     for (int i = 0; i < prop_count; i++) {
-        /* Only solid tall structures/boulders block line of sight (not cacti/crates) */
-        if (props[i].kind == 3 || props[i].kind == 5) continue;
+        /* Only solid tall structures/boulders block line of sight (not cacti/crates/decor) */
+        if (props[i].kind == 3 || props[i].kind == 5 || props[i].kind == 8) continue;
         Aabb3 box = physics_prop_aabb(&props[i]);
         float ht = 0.0f;
         if (physics_ray_hits_aabb(a, dir, dist, &box, &ht) && ht > 0.05f && ht < dist - 0.15f) {

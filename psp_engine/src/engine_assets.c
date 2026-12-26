@@ -251,6 +251,26 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->indices = idx;
     m->tex_slot = -1;
 
+    /* Compute exact vertex AABB to detect sliver/flat fragments & drive limb animation */
+    m->bounds_min[0] = m->bounds_max[0] = v[0].x;
+    m->bounds_min[1] = m->bounds_max[1] = v[0].y;
+    m->bounds_min[2] = m->bounds_max[2] = v[0].z;
+    for (uint32_t i = 1; i < mh.vertex_count; i++) {
+        if (v[i].x < m->bounds_min[0]) m->bounds_min[0] = v[i].x;
+        if (v[i].x > m->bounds_max[0]) m->bounds_max[0] = v[i].x;
+        if (v[i].y < m->bounds_min[1]) m->bounds_min[1] = v[i].y;
+        if (v[i].y > m->bounds_max[1]) m->bounds_max[1] = v[i].y;
+        if (v[i].z < m->bounds_min[2]) m->bounds_min[2] = v[i].z;
+        if (v[i].z > m->bounds_max[2]) m->bounds_max[2] = v[i].z;
+    }
+    float ex = m->bounds_max[0] - m->bounds_min[0];
+    float ey = m->bounds_max[1] - m->bounds_min[1];
+    float ez = m->bounds_max[2] - m->bounds_min[2];
+    float max_e = ex > ey ? (ex > ez ? ex : ez) : (ey > ez ? ey : ez);
+    float min_xz = ex < ez ? ex : ez;
+    /* Reject ultra-thin paper strips, single sleeves, boots, or poles as full character bodies */
+    m->is_sliver = (max_e < 1e-4f || ey < max_e * 0.28f || min_xz < max_e * 0.08f) ? 1 : 0;
+
     if (mh.texture_name[0]) {
         m->tex_slot = upload_ptex_rel(s, mh.texture_name, mh.texture_name);
     }
@@ -313,11 +333,21 @@ void assets_load_catalogs(EngineState *s) {
             *sp = '\0';
             const char *tag = line;
             const char *rel = sp + 1;
-            /* Skip degenerate/non-playable fragments like 1stperson, hair, eyes, lod, skeleton */
+            if (strcmp(tag, "HEAD") == 0) {
+                int prio = str_contains_ci(rel, "headhuman");
+                cat_push_str(s->catalog.head_models, &s->catalog.head_count, 8, rel, prio);
+                continue;
+            }
+            /* Skip degenerate/non-playable fragments like 1stperson, ground folded clothes, gloves, boots, hats */
             if (str_contains_ci(rel, "1stperson") || str_contains_ci(rel, "skeleton") ||
                 str_contains_ci(rel, "_lod") || str_contains_ci(rel, "hair") ||
                 str_contains_ci(rel, "eye") || str_contains_ci(rel, "gibs") ||
-                str_contains_ci(rel, "gore")) {
+                str_contains_ci(rel, "gore") || str_contains_ci(rel, "_go.") ||
+                str_contains_ci(rel, "gnd.") || str_contains_ci(rel, "glove") ||
+                str_contains_ci(rel, "hand") || str_contains_ci(rel, "boot") ||
+                str_contains_ci(rel, "shoe") || str_contains_ci(rel, "hat") ||
+                str_contains_ci(rel, "helmet") || str_contains_ci(rel, "glasses") ||
+                str_contains_ci(rel, "pipboy") || str_contains_ci(rel, "collar")) {
                 continue;
             }
             if (strcmp(tag, "CHAR") == 0) {
@@ -365,8 +395,11 @@ void assets_load_catalogs(EngineState *s) {
             const char *tag = line;
             const char *rel = sp + 1;
             if (strcmp(tag, "GROUND") == 0) {
-                int prio = str_contains_ci(rel, "sand") || str_contains_ci(rel, "dirt") ||
-                           str_contains_ci(rel, "mojave") || str_contains_ci(rel, "nv_");
+                if (str_contains_ci(rel, "rock") || str_contains_ci(rel, "asphalt") ||
+                    str_contains_ci(rel, "ash") || str_contains_ci(rel, "charred") ||
+                    str_contains_ci(rel, "cave") || str_contains_ci(rel, "burnt")) continue;
+                int prio = str_contains_ci(rel, "mojave_sand") || str_contains_ci(rel, "nv_sand") ||
+                           str_contains_ci(rel, "sand") || str_contains_ci(rel, "nv_dirt");
                 cat_push_str(s->catalog.tex_ground, &s->catalog.tex_ground_count, MAX_CAT_TEX, rel, prio);
             } else if (strcmp(tag, "ARCH") == 0) {
                 int prio = str_contains_ci(rel, "wood") || str_contains_ci(rel, "saloon") ||
@@ -432,6 +465,10 @@ void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const 
             s->sky_abgr    = 0xFF1F1C36u;
             s->fog_abgr    = 0xFF1F1C36u;
             s->ground_abgr = 0xFF282E4Cu;
+        } else if (s->current_interior == INT_LUCKY_38) {
+            s->sky_abgr    = 0xFF1A2822u;
+            s->fog_abgr    = 0xFF1A2822u;
+            s->ground_abgr = 0xFF22362Eu;
         } else if (s->current_interior == INT_DOC_MITCHELL) {
             s->sky_abgr    = 0xFF28343Eu;
             s->fog_abgr    = 0xFF28343Eu;
@@ -591,14 +628,15 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
     float oz = (max_abs > 120.0f) ? (float)(cz / match_n) : 0.0f;
 
     int bound = 0;
+    int extra_statics = 0;
     for (int i = 0; i < match_n; i++) {
         const FnvPspCellRef *cr = &local_refs[i];
         float lx = (cr->pos[0] - ox) * unit_scale;
         float lz = (cr->pos[2] - oz) * unit_scale;
-        if (lx < -26.0f) lx = -26.0f;
-        if (lx >  26.0f) lx =  26.0f;
-        if (lz < -26.0f) lz = -26.0f;
-        if (lz >  22.0f) lz =  22.0f;
+        if (lx < -28.0f) lx = -28.0f;
+        if (lx >  28.0f) lx =  28.0f;
+        if (lz < -28.0f) lz = -28.0f;
+        if (lz >  24.0f) lz =  24.0f;
         float px = anchor_x + lx;
         float pz = anchor_z + lz;
         float py = world_terrain_height(s, px, pz);
@@ -610,45 +648,36 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
 
         if (cr->kind == FNVPSP_REF_KIND_STATIC) {
             int mslot = am_mdl[0] ? assets_load_pmdl_cached(s, am_mdl) : -1;
-            if (mslot >= 0 && bound == 0 && s->prop_count > 0) {
-                s->props[0].model_idx = mslot;
-                bound++;
-            } else if (mslot >= 0 && s->prop_count < MAX_PROPS) {
+            if (mslot >= 0 && !s->models[mslot].is_sliver && extra_statics < 4 && s->prop_count < MAX_PROPS) {
+                /* Keep central street clear: push retail detail statics smoothly to perimeter if near center */
+                float d2 = lx * lx + lz * lz;
+                if (d2 < 196.0f) {
+                    float ang = (float)(extra_statics + 1) * 1.45f;
+                    px = anchor_x + cosf(ang) * 20.0f;
+                    pz = anchor_z + sinf(ang) * 20.0f;
+                    py = world_terrain_height(s, px, pz);
+                }
                 WorldProp *p = &s->props[s->prop_count++];
                 memset(p, 0, sizeof(*p));
                 p->pos.x = px; p->pos.y = py; p->pos.z = pz;
-                float sc = (cr->scale > 0.25f && cr->scale < 4.0f) ? cr->scale : 1.0f;
-                p->scale.x = 3.4f * sc; p->scale.y = 2.8f * sc; p->scale.z = 3.4f * sc;
+                float sc = (cr->scale > 0.35f && cr->scale < 2.2f) ? cr->scale : 1.0f;
+                p->scale.x = 2.6f * sc; p->scale.y = 2.4f * sc; p->scale.z = 2.6f * sc;
                 p->yaw = cr->rot[1];
-                p->color = 0xFF4C6B8Au;
-                p->kind = 0;
+                p->color = 0xFF6A7D92u;
+                p->kind = 2;
                 p->model_idx = mslot;
                 if (am_name[0]) snprintf(p->label, sizeof(p->label), "%.31s", am_name);
+                extra_statics++;
                 bound++;
             }
-        } else if (cr->kind == FNVPSP_REF_KIND_DOOR && s->prop_count < MAX_PROPS) {
-            int updated = 0;
+        } else if (cr->kind == FNVPSP_REF_KIND_DOOR) {
+            /* Bind XTEL teleport metadata ONLY to existing flush building doors (never floating orphan doors!) */
             for (int pi = 0; pi < s->prop_count; pi++) {
                 if (s->props[pi].kind == 6 && s->props[pi].dest_cell_id == 0) {
                     s->props[pi].dest_cell_id = cr->dest_form_id;
-                    if (am_name[0]) snprintf(s->props[pi].label, sizeof(s->props[pi].label), "%.31s", am_name);
-                    updated = 1;
                     bound++;
                     break;
                 }
-            }
-            if (!updated) {
-                WorldProp *p = &s->props[s->prop_count++];
-                memset(p, 0, sizeof(*p));
-                p->pos.x = px; p->pos.y = py; p->pos.z = pz;
-                p->scale.x = 1.2f; p->scale.y = 2.2f; p->scale.z = 0.35f;
-                p->yaw = cr->rot[1];
-                p->color = 0xFF34567Au;
-                p->kind = 6;
-                p->model_idx = -1;
-                p->dest_cell_id = cr->dest_form_id;
-                snprintf(p->label, sizeof(p->label), "%.31s", am_name[0] ? am_name : "INTERIOR DOOR");
-                bound++;
             }
         } else if (cr->kind == FNVPSP_REF_KIND_NPC && am_name[0]) {
             int exists = 0;
@@ -673,21 +702,21 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
     return bound;
 }
 
-static int try_load_first_pmdl(EngineState *s, const char *const *candidates, int count) {
+static int try_load_valid_body_pmdl(EngineState *s, const char *const *candidates, int count) {
     for (int i = 0; i < count; i++) {
         int slot = assets_load_pmdl_cached(s, candidates[i]);
-        if (slot >= 0) return slot;
+        if (slot >= 0 && !s->models[slot].is_sliver) return slot;
     }
     return -1;
 }
 
 static int load_catalog_match(EngineState *s, char arr[][96], int count,
-                              const char *const *keywords, int kw_count, int fallback_idx) {
+                              const char *const *keywords, int kw_count, int fallback_idx, int require_body) {
     for (int k = 0; k < kw_count; k++) {
         for (int i = 0; i < count; i++) {
             if (str_contains_ci(arr[i], keywords[k])) {
                 int slot = assets_load_pmdl_cached(s, arr[i]);
-                if (slot >= 0) return slot;
+                if (slot >= 0 && (!require_body || !s->models[slot].is_sliver)) return slot;
             }
         }
     }
@@ -696,7 +725,7 @@ static int load_catalog_match(EngineState *s, char arr[][96], int count,
         for (int n = 0; n < count; n++) {
             int idx = (start + n) % count;
             int slot = assets_load_pmdl_cached(s, arr[idx]);
-            if (slot >= 0) return slot;
+            if (slot >= 0 && (!require_body || !s->models[slot].is_sliver)) return slot;
         }
     }
     return -1;
@@ -705,20 +734,34 @@ static int load_catalog_match(EngineState *s, char arr[][96], int count,
 void assets_bind_character_models(EngineState *s) {
     if (!s->data_dir[0]) return;
 
+    /* Load real retail Fallout: New Vegas human head mesh if converted! */
+    if (s->head_model_idx < 0) {
+        static const char *const kHeadPaths[] = {
+            "meshes/characters/head/headhuman.pmdl",
+            "meshes/characters/head/headhumancaucasian.pmdl",
+            "meshes/characters/_male/headhuman.pmdl"
+        };
+        for (int i = 0; i < 3 && s->head_model_idx < 0; i++) {
+            s->head_model_idx = assets_load_pmdl_cached(s, kHeadPaths[i]);
+        }
+        for (int i = 0; i < s->catalog.head_count && s->head_model_idx < 0; i++) {
+            s->head_model_idx = assets_load_pmdl_cached(s, s->catalog.head_models[i]);
+        }
+    }
+
     static const char *const kCourierPaths[] = {
         "meshes/armor/vault21/vault21m.pmdl",
         "meshes/armor/vaultsuit/vault21m.pmdl",
         "meshes/armor/vault01/outfitm.pmdl",
-        "meshes/characters/_male/upperbody.pmdl",
-        "meshes/characters/courier_vault21.pmdl"
+        "meshes/characters/courier_vault21.pmdl",
+        "meshes/characters/_male/upperbody.pmdl"
     };
     static const char *const kRaiderPaths[] = {
         "meshes/armor/powderganger/outfitm.pmdl",
         "meshes/armor/prisoner/outfitm.pmdl",
         "meshes/armor/raider/raider01m.pmdl",
         "meshes/armor/leatherarmor/outfitm.pmdl",
-        "meshes/characters/raider_ganger.pmdl",
-        "meshes/characters/_male/upperbody.pmdl"
+        "meshes/characters/raider_ganger.pmdl"
     };
     static const char *const kSecuritronPaths[] = {
         "meshes/creatures/securitron/securitron.pmdl",
@@ -728,34 +771,35 @@ void assets_bind_character_models(EngineState *s) {
     static const char *const kBennyPaths[] = {
         "meshes/armor/benny/bennysuitm.pmdl",
         "meshes/armor/prewar/suitm.pmdl",
-        "meshes/characters/benny_suit.pmdl",
-        "meshes/characters/courier_vault21.pmdl"
+        "meshes/characters/benny_suit.pmdl"
     };
-    static const char *const kCourierKw[] = { "vault", "courier", "upperbody", "outfitm", "ranger" };
+    static const char *const kCourierKw[] = { "vault21", "vault01", "vault", "courier", "outfitm" };
     static const char *const kRaiderKw[]  = { "powder", "raider", "leather", "prisoner", "khan", "mercenary" };
-    static const char *const kSecKw[]     = { "securitron", "robot", "protectron", "eyebot" };
-    static const char *const kBennyKw[]   = { "benny", "suit", "tux", "formal", "gambler" };
-    static const char *const kCreaKw[]    = { "gecko", "scorp", "nightkin", "deathclaw", "coyote" };
+    static const char *const kSecKw[]     = { "securitron", "robot", "protectron" };
+    static const char *const kBennyKw[]   = { "benny", "suit", "formal", "gambler" };
+    static const char *const kCreaKw[]    = { "gecko", "scorp", "nightkin", "deathclaw" };
 
-    int m_courier = try_load_first_pmdl(s, kCourierPaths, 5);
-    if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0);
+    int m_courier = try_load_valid_body_pmdl(s, kCourierPaths, 5);
+    if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0, 1);
 
-    int m_raider = try_load_first_pmdl(s, kRaiderPaths, 6);
-    if (m_raider < 0) m_raider = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, 1);
+    int m_raider = try_load_valid_body_pmdl(s, kRaiderPaths, 5);
+    if (m_raider < 0) m_raider = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, 1, 1);
 
-    int m_sec = try_load_first_pmdl(s, kSecuritronPaths, 3);
-    if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 4, 0);
+    int m_sec = try_load_valid_body_pmdl(s, kSecuritronPaths, 3);
+    if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 3, 0, 1);
 
-    int m_benny = try_load_first_pmdl(s, kBennyPaths, 4);
-    if (m_benny < 0) m_benny = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kBennyKw, 5, 2);
+    int m_benny = try_load_valid_body_pmdl(s, kBennyPaths, 3);
+    if (m_benny < 0) m_benny = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kBennyKw, 4, 2, 1);
 
-    int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 5, 1);
+    int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 4, 1, 1);
 
     if (m_courier >= 0) s->player_model_idx = m_courier;
 
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
         if (!e->active) continue;
+        if (e->model_idx >= 0 && s->models[e->model_idx].is_sliver) e->model_idx = -1;
+
         if (e->model_idx < 0) {
             for (int mi = 0; mi < s->asset_map_count; mi++) {
                 if ((memcmp(s->asset_map[mi].rec_type, "NPC_", 4) == 0 ||
@@ -764,7 +808,7 @@ void assets_bind_character_models(EngineState *s) {
                     s->asset_map[mi].name[0] &&
                     strcasecmp(s->asset_map[mi].name, e->name) == 0) {
                     int mslot = assets_load_pmdl_cached(s, s->asset_map[mi].model_path);
-                    if (mslot >= 0) { e->model_idx = mslot; break; }
+                    if (mslot >= 0 && !s->models[mslot].is_sliver) { e->model_idx = mslot; break; }
                 }
             }
         }
@@ -772,16 +816,17 @@ void assets_bind_character_models(EngineState *s) {
             if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") ||
                 strstr(e->name, "SECURITRON") || strstr(e->name, "SLIMM") ||
                 strstr(e->name, "VENDORTRON") || strstr(e->name, "ED-E")) {
-                e->model_idx = (m_sec >= 0) ? m_sec : m_courier;
+                e->model_idx = m_sec; /* Keep procedural robot rig if no real Securitron mesh */
             } else if (strstr(e->name, "GECKO") || strstr(e->name, "SCORP") ||
                        strstr(e->name, "NIGHTKIN") || strstr(e->name, "DEATHCLAW")) {
-                e->model_idx = (m_crea >= 0) ? m_crea : ((m_raider >= 0) ? m_raider : m_courier);
+                e->model_idx = (m_crea >= 0) ? m_crea : m_raider;
             } else if (strstr(e->name, "BENNY")) {
                 e->model_idx = (m_benny >= 0) ? m_benny : m_courier;
             } else if (e->is_hostile) {
                 e->model_idx = (m_raider >= 0) ? m_raider : m_courier;
             } else {
-                int alt = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, NULL, 0, i);
+                /* Use verified full-body outfit mesh (NEVER a paper-thin sleeve/boot!) */
+                int alt = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, i, 1);
                 e->model_idx = (alt >= 0) ? alt : m_courier;
             }
         }
@@ -789,48 +834,35 @@ void assets_bind_character_models(EngineState *s) {
 }
 
 /*
- * Bind real converted retail architecture, boulder, cactus & crate .pmdl meshes onto
- * world props (while preserving unmistakable landmarks like Dinky, Lucky 38, doors & neon).
+ * Bind verified non-sliver retail .pmdl meshes onto perimeter crates & rocks ONLY.
+ * Keep town buildings (kind==0) rendered with our detailed multi-part western/Mojave
+ * architecture + real converted retail building textures (saloon_wood / stucco) so
+ * random thin poles or giant mis-scaled boulders NEVER wreck Goodsprings or interiors!
  */
 void assets_bind_world_models(EngineState *s) {
     if (!s->data_dir[0] || s->in_interior) return;
 
-    int arch_slots[6]; int arch_n = 0;
     int rock_slots[4]; int rock_n = 0;
     int prop_slots[4]; int prop_n = 0;
 
-    /* Preload primary saloon mesh + up to 6 retail architecture models from model_catalog.txt */
-    int m_saloon = assets_load_pmdl_cached(s, "meshes/architecture/goodsprings_saloon.pmdl");
-    if (m_saloon >= 0) arch_slots[arch_n++] = m_saloon;
-    for (int i = 0; i < s->catalog.arch_count && arch_n < 6; i++) {
-        int sl = assets_load_pmdl_cached(s, s->catalog.arch_models[i]);
-        if (sl >= 0) {
-            int dup = 0;
-            for (int j = 0; j < arch_n; j++) if (arch_slots[j] == sl) dup = 1;
-            if (!dup) arch_slots[arch_n++] = sl;
-        }
-    }
     for (int i = 0; i < s->catalog.rock_count && rock_n < 4; i++) {
         int sl = assets_load_pmdl_cached(s, s->catalog.rock_models[i]);
-        if (sl >= 0) rock_slots[rock_n++] = sl;
+        if (sl >= 0 && !s->models[sl].is_sliver) rock_slots[rock_n++] = sl;
     }
     for (int i = 0; i < s->catalog.prop_count && prop_n < 4; i++) {
         int sl = assets_load_pmdl_cached(s, s->catalog.prop_models[i]);
-        if (sl >= 0) prop_slots[prop_n++] = sl;
+        if (sl >= 0 && !s->models[sl].is_sliver) prop_slots[prop_n++] = sl;
     }
 
-    int bi = 0, ri = 0, pi = 0;
+    int ri = 0, pi = 0;
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
-        if (p->model_idx >= 0) continue;
-        /* Keep bespoke iconic multi-part silhouettes (Dinky, Lucky 38) + doors + neon readable */
-        if (p->kind == 6 || p->kind == 7) continue;
-        if (p->label[0] && (strstr(p->label, "DINKY") || strstr(p->label, "LUCKY 38") ||
-                            strstr(p->label, "COASTER"))) continue;
-
-        if (p->kind == 0 && arch_n > 0) {
-            p->model_idx = arch_slots[bi++ % arch_n];
-        } else if ((p->kind == 2 || p->kind == 3) && rock_n > 0) {
+        if (p->model_idx >= 0) {
+            if (s->models[p->model_idx].is_sliver) p->model_idx = -1;
+            continue;
+        }
+        /* Only bind verified retail rock/crate meshes to natural boulders (kind==2) & loot crates (kind==5) */
+        if (p->kind == 2 && p->label[0] == '\0' && rock_n > 0) {
             p->model_idx = rock_slots[ri++ % rock_n];
         } else if (p->kind == 5 && prop_n > 0) {
             p->model_idx = prop_slots[pi++ % prop_n];

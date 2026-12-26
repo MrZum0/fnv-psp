@@ -400,9 +400,22 @@ static void convert_tex_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
         if (c->tex_cat) {
             int bucket = 3;
             const char *tag = "PROP";
+            int is_dark_ground = (strstr(rel_ptex, "rock") || strstr(rel_ptex, "asphalt") ||
+                                  strstr(rel_ptex, "road") || strstr(rel_ptex, "ash") ||
+                                  strstr(rel_ptex, "charred") || strstr(rel_ptex, "cave") ||
+                                  strstr(rel_ptex, "rubble") || strstr(rel_ptex, "crater") ||
+                                  strstr(rel_ptex, "lava") || strstr(rel_ptex, "water") ||
+                                  strstr(rel_ptex, "black") || strstr(rel_ptex, "burnt"));
             if (is_char) { bucket = 2; tag = "CHAR"; }
-            else if (strstr(rel_ptex, "landscape") || strstr(rel_ptex, "terrain") || strstr(rel_ptex, "ground") || strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt")) { bucket = 0; tag = "GROUND"; }
-            else if (strstr(rel_ptex, "architecture") || strstr(rel_ptex, "wood") || strstr(rel_ptex, "concrete") || strstr(rel_ptex, "metal")) { bucket = 1; tag = "ARCH"; }
+            else if (!is_dark_ground &&
+                     (strstr(rel_ptex, "mojave_sand") || strstr(rel_ptex, "nv_sand") ||
+                      strstr(rel_ptex, "nv_dirt") || strstr(rel_ptex, "nv_desert") ||
+                      (strstr(rel_ptex, "landscape") && (strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt") || strstr(rel_ptex, "desert"))))) {
+                bucket = 0; tag = "GROUND";
+            }
+            else if (strstr(rel_ptex, "architecture") || strstr(rel_ptex, "wood") || strstr(rel_ptex, "plaster") || strstr(rel_ptex, "stucco")) {
+                bucket = 1; tag = "ARCH";
+            }
             if (c->cat_written[bucket] < 64u) {
                 fprintf(c->tex_cat, "%s %s\n", tag, rel_ptex);
                 c->cat_written[bucket]++;
@@ -483,17 +496,45 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
             c->stats->nif_src_tris += ns.src_triangles;
             c->stats->nif_dst_tris += ns.dst_triangles;
             if (c->mdl_cat) {
-                int bucket = 4;
-                const char *tag = "PROP";
-                if (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") || strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot")) { bucket = 1; tag = "CREA"; }
-                else if (strstr(rel_pmdl, "characters") || strstr(rel_pmdl, "armor") || strstr(rel_pmdl, "outfit")) { bucket = 0; tag = "CHAR"; }
-                else if (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_")) { bucket = 2; tag = "ARCH"; }
-                else if (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks") || strstr(rel_pmdl, "trees") || strstr(rel_pmdl, "plants")) { bucket = 3; tag = "ROCK"; }
-                else if (strstr(rel_pmdl, "weapons")) { bucket = 5; tag = "WEAP"; }
-                uint32_t cap = (bucket == 0 || bucket == 2) ? 96u : 64u;
-                if (c->cat_written[bucket] < cap) {
-                    fprintf(c->mdl_cat, "%s %s\n", tag, rel_pmdl);
-                    c->cat_written[bucket]++;
+                int bucket = -1;
+                const char *tag = NULL;
+                int is_bad_part = (strstr(rel_pmdl, "1stperson") || strstr(rel_pmdl, "_go.") ||
+                                   strstr(rel_pmdl, "gnd.") || strstr(rel_pmdl, "_lod") ||
+                                   strstr(rel_pmdl, "skeleton") || strstr(rel_pmdl, "gibs") ||
+                                   strstr(rel_pmdl, "gore") || strstr(rel_pmdl, "glove") ||
+                                   strstr(rel_pmdl, "hand") || strstr(rel_pmdl, "boot") ||
+                                   strstr(rel_pmdl, "shoe") || strstr(rel_pmdl, "glasses") ||
+                                   strstr(rel_pmdl, "pipboy") || strstr(rel_pmdl, "collar") ||
+                                   strstr(rel_pmdl, "hat") || strstr(rel_pmdl, "helmet") ||
+                                   strstr(rel_pmdl, "hair") || strstr(rel_pmdl, "eye") ||
+                                   strstr(rel_pmdl, "teeth") || strstr(rel_pmdl, "mouth") ||
+                                   strstr(rel_pmdl, "arm.") || strstr(rel_pmdl, "leg."));
+
+                if (strstr(rel_pmdl, "headhuman") || (strstr(rel_pmdl, "characters/head/") && strstr(rel_pmdl, "head"))) {
+                    bucket = 6; tag = "HEAD";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") || strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot"))) {
+                    bucket = 1; tag = "CREA";
+                } else if (!is_bad_part &&
+                           (strstr(rel_pmdl, "outfitm") || strstr(rel_pmdl, "vault21") ||
+                            strstr(rel_pmdl, "courier_") || strstr(rel_pmdl, "raider_ganger") ||
+                            strstr(rel_pmdl, "benny_suit") || strstr(rel_pmdl, "upperbody") ||
+                            (strstr(rel_pmdl, "armor/") && strstr(rel_pmdl, "m.pmdl")))) {
+                    bucket = 0; tag = "CHAR";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_"))) {
+                    bucket = 2; tag = "ARCH";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks") || strstr(rel_pmdl, "trees") || strstr(rel_pmdl, "plants"))) {
+                    bucket = 3; tag = "ROCK";
+                } else if (!is_bad_part && strstr(rel_pmdl, "weapons")) {
+                    bucket = 5; tag = "WEAP";
+                } else if (!is_bad_part) {
+                    bucket = 4; tag = "PROP";
+                }
+                if (bucket >= 0 && tag) {
+                    uint32_t cap = (bucket == 0 || bucket == 2) ? 96u : 64u;
+                    if (c->cat_written[bucket] < cap) {
+                        fprintf(c->mdl_cat, "%s %s\n", tag, rel_pmdl);
+                        c->cat_written[bucket]++;
+                    }
                 }
             }
         } else if (r == 1) {
@@ -639,7 +680,7 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(src_mdl_b, sizeof(src_mdl_b), "%s/meshes", stage_dir);
     snprintf(mdl_cat_path, sizeof(mdl_cat_path), "%s/model_catalog.txt", data_out);
     FILE *mdl_cat = fopen(mdl_cat_path, "w");
-    uint32_t mdl_cat_n[6] = { 0, 0, 0, 0, 0, 0 };
+    uint32_t mdl_cat_n[7] = { 0, 0, 0, 0, 0, 0, 0 };
     convert_nif_tree(src_mdl_a, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
     convert_nif_tree(src_mdl_b, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
     if (mdl_cat) fclose(mdl_cat);
@@ -1228,6 +1269,11 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     make_synthetic_character_nif(nif_path, "textures\\characters\\securitron_victor.dds", 1);
     snprintf(nif_path, sizeof(nif_path), "%s/benny_suit.nif", chars_dir);
     make_synthetic_character_nif(nif_path, "textures\\characters\\benny_suit.dds", 0);
+    char head_dir[1280];
+    snprintf(head_dir, sizeof(head_dir), "%s/head", chars_dir);
+    fs_mkdir_p(head_dir);
+    snprintf(nif_path, sizeof(nif_path), "%s/headhuman.nif", head_dir);
+    make_synthetic_character_nif(nif_path, "textures\\characters\\courier_vault21.dds", 0);
 
     char kf_path[1280];
     snprintf(kf_path, sizeof(kf_path), "%s/forward_walk.kf", chars_dir);

@@ -49,20 +49,27 @@ typedef enum InteriorId {
     INT_DOC_MITCHELL = 1,
     INT_SALOON       = 2,
     INT_VIKKI_VANCE  = 3,
-    INT_THE_TOPS     = 4
+    INT_THE_TOPS     = 4,
+    INT_LUCKY_38     = 5
 } InteriorId;
 
-/* Story progression bitmask (Act I Main Quest + Side Quests) */
-#define STORY_TALKED_DOC     (1u << 0)
-#define STORY_LEFT_DOC       (1u << 1)
-#define STORY_LEAD_PRIMM     (1u << 2)
-#define STORY_LEAD_NOVAC     (1u << 3)
-#define STORY_LEAD_BOULDER   (1u << 4)
-#define STORY_LEAD_STRIP     (1u << 5)
-#define STORY_GOT_CHIP       (1u << 6)
-#define STORY_PRIMM_SHERIFF  (1u << 7)
-#define STORY_BOULDER_TRUCE  (1u << 8)
-#define STORY_BENNY_DEFEATED (1u << 9)
+/* Story progression bitmask (Act I Main Quest + Side Quests + Act II Lucky 38) */
+#define STORY_TALKED_DOC        (1u << 0)
+#define STORY_LEFT_DOC          (1u << 1)
+#define STORY_LEAD_PRIMM        (1u << 2)
+#define STORY_LEAD_NOVAC        (1u << 3)
+#define STORY_LEAD_BOULDER      (1u << 4)
+#define STORY_LEAD_STRIP        (1u << 5)
+#define STORY_GOT_CHIP          (1u << 6)
+#define STORY_PRIMM_SHERIFF     (1u << 7)
+#define STORY_BOULDER_TRUCE     (1u << 8)
+#define STORY_BENNY_DEFEATED    (1u << 9)
+#define STORY_DOC_SPECIALTY     (1u << 10)
+#define STORY_GOODSPRINGS_ARMOR (1u << 11)
+#define STORY_BOONE_BERET       (1u << 12)
+#define STORY_HELIOS_POWER      (1u << 13)
+#define STORY_HOUSE_CHIP        (1u << 14)
+#define STORY_YESMAN_CHIP       (1u << 15)
 
 typedef enum SfxId {
     SFX_GUNSHOT  = 0,
@@ -149,12 +156,13 @@ typedef struct WorldProp {
     Vec3     scale;
     float    yaw;
     uint32_t color;
-    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door, 7=neon/sign */
-    int      model_idx;     /* -1 = procedural box, >=0 = loaded .pmdl */
+    int      kind;          /* 0=building/wall, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door, 7=furniture/sign, 8=decor(non-solid) */
+    uint8_t  style;         /* Multi-part architectural/furniture style ID (0=default, 1=bed, 2=vigor, 3=desk, 4=couch, 5=shelf, 6=bar, 7=table, 8=jukebox, 9=car, 10=slots, 11=mr_house, 12=lamp, 13=rug, 14=window, 15=stage, 16=pillar) */
+    int      model_idx;     /* -1 = sculpted procedural/textured, >=0 = loaded .pmdl */
     int      looted;
     uint32_t dest_cell_id;  /* for kind == 6 doors */
     uint8_t  interior_id;   /* InteriorId for kind == 6 doors */
-    char     label[32];     /* door / container display label */
+    char     label[32];     /* door / container / building display label */
 } WorldProp;
 
 typedef struct ActorEntity {
@@ -216,10 +224,14 @@ typedef struct LoadedModel {
     FnvPspVertex     *verts;
     uint16_t         *indices;
     int               tex_slot;
+    float             bounds_min[3];
+    float             bounds_max[3];
+    uint8_t           is_sliver;
 } LoadedModel;
 
 typedef struct RetailCatalog {
     char char_models[MAX_CAT_MODELS][96]; int char_count;
+    char head_models[8][96];              int head_count;
     char crea_models[MAX_CAT_MODELS][96]; int crea_count;
     char arch_models[MAX_CAT_MODELS][96]; int arch_count;
     char rock_models[MAX_CAT_MODELS][96]; int rock_count;
@@ -380,9 +392,12 @@ typedef struct EngineState {
     int                  score_kills;
     int                  stimpaks_used;
     int                  player_model_idx; /* -1 = procedural rig, >=0 = loaded Courier .pmdl */
+    int                  head_model_idx;   /* -1 = sculpted head, >=0 = retail headhuman .pmdl */
     int                  world_tex_slot;   /* -1 = untextured, >=0 = world building .ptex slot */
     int                  char_tex_slot;    /* -1 = untextured, >=0 = fallback character .ptex slot */
     int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain ground .ptex slot */
+    int                  aim_target_idx;   /* Actor under reticle for FNV top-center HP bar */
+    int                  stealth_state;    /* 0=HIDDEN, 1=CAUTION, 2=DANGER */
     ActorPose            player_pose;
     FnvActorStats        player_stats;
     FnvInventory         inventory;

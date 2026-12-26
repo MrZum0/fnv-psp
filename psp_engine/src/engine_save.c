@@ -132,7 +132,7 @@ int save_read_slot(EngineState *s, const char *save_path) {
 
     ZoneId z = (snap.current_zone >= 0 && snap.current_zone < MAX_ZONES)
                ? (ZoneId)snap.current_zone : ZONE_GOODSPRINGS;
-    if (snap.in_interior && snap.current_interior > INT_NONE && snap.current_interior <= INT_THE_TOPS) {
+    if (snap.in_interior && snap.current_interior > INT_NONE && snap.current_interior <= INT_LUCKY_38) {
         s->current_zone = z;
         engine_enter_interior_id(s, (InteriorId)snap.current_interior, snap.active_cell);
     } else {

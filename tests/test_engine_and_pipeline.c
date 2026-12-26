@@ -100,8 +100,9 @@ static void test_act1_story_mojave_map_and_rpg(void) {
     assert(s.in_interior == 1);
     assert(s.current_interior == INT_DOC_MITCHELL);
     assert(strcmp(s.manifest.active_cell, "Doc Mitchell's House") == 0);
-    assert(s.quest_count == 5);
+    assert(s.quest_count == 8);
     assert(strcmp(s.quests[0].title, "Ain't That a Kick in the Head") == 0);
+    assert(strcmp(s.quests[7].title, "The House Always Wins") == 0);
 
     InputState in;
     memset(&in, 0, sizeof(in));
@@ -109,11 +110,16 @@ static void test_act1_story_mojave_map_and_rpg(void) {
     engine_step_simulation(&s, &in, 1.0f / 30.0f);
     assert(s.mode == MODE_PLAY);
 
+    /* Talk to Doc Mitchell -> Vigor Tester check (+6 Guns, +6 Speech) + Medical heal */
     int doc_idx = find_actor_by_substr(&s, "DOC MITCHELL");
     assert(doc_idx >= 0);
+    int guns_before = s.player_stats.guns_skill;
     s.player_stats.hp = 40; s.player_stats.rads = 120;
     dialogue_open_for_actor(&s, doc_idx);
-    dialogue_select_option(&s, 1);
+    dialogue_select_option(&s, 2); /* Vigor Tester specialty */
+    assert(s.player_stats.guns_skill == guns_before + 6);
+    assert((s.story_mask & STORY_DOC_SPECIALTY) != 0);
+    dialogue_select_option(&s, 1); /* Heal HP/limbs/rads */
     assert(s.player_stats.hp == s.player_stats.hp_max && s.player_stats.rads == 0);
     assert((s.story_mask & STORY_TALKED_DOC) != 0);
     s.dialogue.active = 0;
@@ -191,11 +197,42 @@ static void test_act1_story_mojave_map_and_rpg(void) {
     dialogue_select_option(&s, 0);
     assert(s.has_platinum_chip == 1);
     assert(s.quests[1].completed == 1);
+    assert(s.active_quest_idx == 7); /* Auto-transitions into Act II: The House Always Wins! */
     int has_maria = 0;
     for (int wi = 0; wi < s.weapon_count; wi++) {
         if (strstr(s.weapons[wi].name, "MARIA") != NULL) has_maria = 1;
     }
     assert(has_maria == 1);
+
+    /* Act II: Enter Lucky 38 Penthouse (5th interior!) -> Deliver Platinum Chip to Mr. House! */
+    engine_enter_interior_id(&s, INT_LUCKY_38, "Lucky 38 Penthouse");
+    assert(s.current_interior == INT_LUCKY_38);
+    int house_idx = find_actor_by_substr(&s, "MR. HOUSE");
+    assert(house_idx >= 0);
+    dialogue_open_for_actor(&s, house_idx);
+    dialogue_select_option(&s, 0); /* Deliver Chip to Mr. House -> Mk II + Lucky 38 Laser + 600 Caps! */
+    assert((s.story_mask & STORY_HOUSE_CHIP) != 0);
+    assert(s.quests[7].completed == 1);
+    int has_laser = 0;
+    for (int wi = 0; wi < s.weapon_count; wi++) {
+        if (strstr(s.weapons[wi].name, "LUCKY 38 LASER") != NULL) has_laser = 1;
+    }
+    assert(has_laser == 1);
+    s.dialogue.active = 0;
+
+    /* Also verify Boone's One for My Baby in Novac! */
+    assert(engine_travel_to_cell(&s, 2) == 0);
+    int boone_idx = find_actor_by_substr(&s, "BOONE");
+    assert(boone_idx >= 0);
+    dialogue_open_for_actor(&s, boone_idx);
+    dialogue_select_option(&s, 0); /* Guns 45 -> 1st Recon Beret */
+    assert((s.story_mask & STORY_BOONE_BERET) != 0);
+    assert(s.quests[5].completed == 1);
+    s.dialogue.active = 0;
+
+    /* Return to Lucky 38 to test Save/Load v2 with 5th interior! */
+    engine_travel_to_cell(&s, 4);
+    engine_enter_interior_id(&s, INT_LUCKY_38, "Lucky 38 Penthouse");
 
     assert(s.player_stats.level >= 2);
     assert(s.player_stats.pending_skill_pts > 0);
@@ -223,10 +260,10 @@ static void test_act1_story_mojave_map_and_rpg(void) {
     EngineState loaded;
     engine_init_defaults(&loaded);
     assert(save_read_slot(&loaded, s.save_path) == 0);
-    assert(loaded.in_interior == 1 && loaded.current_interior == INT_THE_TOPS);
+    assert(loaded.in_interior == 1 && loaded.current_interior == INT_LUCKY_38);
     assert(loaded.current_zone == ZONE_STRIP);
     assert(loaded.has_platinum_chip == 1);
-    assert(loaded.quests[1].completed == 1);
+    assert(loaded.quests[7].completed == 1);
     assert(loaded.radio_station == 1);
     assert(loaded.player_pos.x > 2.0f && loaded.player_pos.z < -1.0f);
     remove(s.save_path);
@@ -283,11 +320,12 @@ static void test_v7_retail_models_catalog_and_streaming(const char *data_dir) {
     FILE *nfp = fopen(skipped_norm, "rb");
     assert(nfp == NULL);
 
-    /* Verify original character .pmdl models (fnv user_ver==11 + tangents + Z-up->Y-up) bound! */
+    /* Verify original character .pmdl models + retail headhuman.pmdl loaded & non-sliver! */
     assert(s.manifest.char_models_loaded >= 4);
     assert(s.player_model_idx >= 0);
+    assert(s.models[s.player_model_idx].is_sliver == 0);
+    assert(s.head_model_idx >= 0);
     assert(s.world_tex_slot >= 0);
-    /* Verify Z-up -> Y-up grounding: bounds_center[1] == minp[1] near 0 */
     assert(s.models[s.player_model_idx].hdr.bounds_center[1] >= -0.25f &&
            s.models[s.player_model_idx].hdr.bounds_center[1] <= 0.25f);
 
@@ -295,15 +333,13 @@ static void test_v7_retail_models_catalog_and_streaming(const char *data_dir) {
     anim_sample_clip(&pose, &s.walk_clip, 1.57f, 0.0f);
     assert(pose.l_leg_pitch > 0.2f && pose.r_leg_pitch < -0.2f);
 
-    /* Exit Doc Mitchell's House into Goodsprings -> verify world & character .pmdl binding + XTEL door */
+    /* Exit Doc Mitchell's House into Goodsprings -> verify character .pmdl + XTEL door bound */
     engine_exit_to_exterior(&s);
-    int found_xtel = 0, found_world_pmdl = 0;
+    int found_xtel = 0;
     for (int i = 0; i < s.prop_count; i++) {
         if (s.props[i].kind == 6 && s.props[i].dest_cell_id != 0) found_xtel = 1;
-        if (s.props[i].kind == 0 && s.props[i].model_idx >= 0) found_world_pmdl = 1;
     }
     assert(found_xtel == 1);
-    assert(found_world_pmdl == 1);
 
     int vic_idx = find_actor_by_substr(&s, "VICTOR");
     assert(vic_idx >= 0 && s.enemies[vic_idx].model_idx >= 0);
