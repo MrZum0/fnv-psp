@@ -451,18 +451,23 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
 }
 
 static int find_embedded_dds_path(const uint8_t *buf, size_t len, char *out_tex, size_t cap) {
-    /* Scan BSShaderTextureSet / NiSourceTexture ASCII payloads for a *.dds path */
+    /* Scan BSShaderTextureSet / NiSourceTexture ASCII payloads for the primary diffuse *.dds path
+     * while skipping normal/glow/spec masks (_n, _g, _m, _e, _sk). */
     for (size_t i = 0; i + 8 < len; i++) {
         if ((buf[i] == 't' || buf[i] == 'T') &&
             strncasecmp((const char *)(buf + i), "textures", 8) == 0 &&
             (buf[i + 8] == '\\' || buf[i + 8] == '/')) {
+            char cand[256];
             size_t j = 0;
-            while (i + j < len && j + 1 < cap) {
+            while (i + j < len && j + 1 < sizeof(cand)) {
                 unsigned char c = buf[i + j];
                 if (c < 32 || c > 126) break;
-                out_tex[j++] = (c == '\\') ? '/' : (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
-                if (j >= 4 && strncasecmp(out_tex + j - 4, ".dds", 4) == 0) {
-                    snprintf(out_tex + j - 4, cap - (j - 4), ".ptex");
+                cand[j++] = (c == '\\') ? '/' : (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                if (j >= 4 && strncasecmp(cand + j - 4, ".dds", 4) == 0) {
+                    cand[j] = '\0';
+                    if (tex_is_non_diffuse_map(cand)) break;
+                    snprintf(cand + j - 4, sizeof(cand) - (j - 4), ".ptex");
+                    snprintf(out_tex, cap, "%s", cand);
                     return 1;
                 }
             }
@@ -853,8 +858,13 @@ int nif_convert_to_pmdl(const char *nif_path,
         mh.bounds_center[1] = center[1];
         mh.bounds_center[2] = center[2];
         mh.bounds_radius = radius;
+        int is_char = (has_skinning ||
+                       strstr(nif_path, "characters") != NULL || strstr(nif_path, "Characters") != NULL ||
+                       strstr(nif_path, "armor") != NULL || strstr(nif_path, "Armor") != NULL ||
+                       strstr(nif_path, "creatures") != NULL || strstr(nif_path, "Creatures") != NULL);
         mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_UVS | FNVPSP_PMDL_FLAG_COLORS |
-                   ((keep_pct < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u);
+                   ((keep_pct < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u) |
+                   (is_char ? FNVPSP_PMDL_FLAG_CHARACTER : 0u);
 
         char embedded_tex[128];
         if (find_embedded_dds_path(data, (size_t)fsize, embedded_tex, sizeof(embedded_tex))) {

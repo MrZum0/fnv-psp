@@ -16,9 +16,13 @@ typedef struct PipelineOptions {
     int      psp_model;        /* 2000, 3000, or 1000 */
     int      target_fps;       /* 30 */
     int      max_world_tex;    /* 64, 128, or 256 */
+    int      max_char_tex;     /* 64, 128, or 256 (hero/NPC/armor priority) */
     int      max_ui_tex;       /* 128 or 256 */
-    int      tex_format;       /* FnvPspTexFormat */
+    int      tex_format;       /* FnvPspTexFormat (default FNVPSP_PSM_T8) */
     int      swizzle_textures; /* 1 recommended */
+    int      enable_mipmaps;   /* 1 = up to 3 hardware mip levels */
+    int      enable_sharpen;   /* 1 = Mitchell-Netravali + unsharp detail boost */
+    int      skip_non_diffuse; /* 1 = skip _n/_g/_m/_e normal/spec maps unused by PSP GE */
     int      decimation_pct;   /* Keep ratio: 20..100 */
     int      audio_sample_rate;/* 11025 or 22050 */
     int      audio_bitrate_kbps;/* 48, 64, or 96 */
@@ -112,7 +116,22 @@ typedef struct TexConvertStats {
     uint16_t dst_w, dst_h;
     uint32_t dst_bytes;
     uint32_t fourcc;
+    uint8_t  mip_levels;
+    uint8_t  dst_format;
 } TexConvertStats;
+
+int tex_is_non_diffuse_map(const char *path);
+
+int tex_convert_dds_to_ptex_ex(const char *dds_path,
+                               const char *ptex_path,
+                               int max_dim,
+                               int target_format,
+                               int swizzle,
+                               int is_ui_sprite,
+                               int is_character,
+                               int enable_mipmaps,
+                               int enable_sharpen,
+                               TexConvertStats *out_stats);
 
 int tex_convert_dds_to_ptex(const char *dds_path,
                             const char *ptex_path,

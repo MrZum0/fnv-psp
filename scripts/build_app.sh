@@ -7,8 +7,9 @@ CONTENTS="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
 
-echo "[1/5] Generating macOS AppIcon.icns and PSP ICON0.PNG..."
+echo "[1/5] Generating macOS AppIcon.icns, PSP ICON0.PNG & Controls Guide PDF..."
 python3 "$ROOT/scripts/make_icons.py"
+python3 "$ROOT/scripts/make_controls_guide_pdf.py"
 
 echo "[2/5] Building native Apple Silicon fnv-pipeline..."
 make -C "$ROOT/pipeline_core" clean all
@@ -48,6 +49,9 @@ if [ -f "$ROOT/scripts/psp_image_export.py" ]; then
     cp "$ROOT/scripts/psp_image_export.py" "$RES_DIR/psp_image_export.py"
     chmod +x "$RES_DIR/psp_image_export.py"
 fi
+if [ -f "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" ]; then
+    cp "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" "$RES_DIR/FNV_PSP_Controls_Guide.pdf"
+fi
 if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
     cp "$ROOT/psp_engine/EBOOT.PBP" "$RES_DIR/EBOOT.PBP"
 fi
@@ -77,9 +81,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.5.0</string>
+    <string>0.6.0</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>7</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>

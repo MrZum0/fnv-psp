@@ -2,11 +2,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <ctype.h>
 
 /*
- * DDS decoder (DXT1, DXT3, DXT5, uncompressed RGBA8/BGRA8/RGB8/BGR8),
- * box-filter power-of-two downscaler, PSP 16-bit/32-bit format packer,
- * and PSP GE hardware swizzler (16-byte x 8-row blocks) -> .ptex.
+ * High-Quality PSP Hardware Texture Optimizer (v0.6.0):
+ *  - DDS decoder (DXT1, DXT3, DXT5, RGBA8/BGRA8/RGB8/BGR8)
+ *  - Automatic non-diffuse filter (skips _n/_g/_m/_e/_sk maps unused by PSP GE)
+ *  - Separable Mitchell-Netravali (B=1/3, C=1/3) downscaler + detail-preserving unsharp mask
+ *  - Median-Cut 256-color quantizer -> swizzled GU_PSM_T8 (CLUT8: 50% less VRAM, 32-bit palette!)
+ *  - 4x4 Ordered Bayer Dithering for both CLUT8 and 16-bit (RGB565 / RGBA4444 / RGBA5551)
+ *  - Multi-level hardware mipmap chain (up to 3 levels) independently GE-swizzled (16B x 8R)
  */
 
 #define FOURCC_DXT1 0x31545844u /* "DXT1" */
@@ -21,9 +27,36 @@
 static uint32_t rd_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-
 static uint16_t rd_u16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static inline uint8_t clamp_u8(int v) {
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return (uint8_t)v;
+}
+
+int tex_is_non_diffuse_map(const char *path) {
+    if (!path) return 0;
+    const char *sl = strrchr(path, '/');
+    const char *base = sl ? sl + 1 : path;
+    char low[256];
+    size_t i = 0;
+    while (base[i] && i + 1 < sizeof(low)) {
+        low[i] = (char)tolower((unsigned char)base[i]);
+        i++;
+    }
+    low[i] = '\0';
+    static const char *const kSkipSuffixes[] = {
+        "_n.dds", "_nm.dds", "_msn.dds", "_g.dds", "_glow.dds",
+        "_m.dds", "_e.dds", "_em.dds", "_sk.dds", "_s.dds", "_p.dds"
+    };
+    for (size_t k = 0; k < sizeof(kSkipSuffixes) / sizeof(kSkipSuffixes[0]); k++) {
+        size_t slen = strlen(kSkipSuffixes[k]);
+        if (i >= slen && strcmp(low + (i - slen), kSkipSuffixes[k]) == 0) return 1;
+    }
+    return 0;
 }
 
 static void rgb565_to_rgb8(uint16_t c, uint8_t *r, uint8_t *g, uint8_t *b) {
@@ -70,70 +103,261 @@ static void decode_dxt_color_block(const uint8_t *blk, int allow_transparent, ui
 }
 
 static void decode_dxt5_alpha_block(const uint8_t *blk, uint8_t out_a[16]) {
-    uint8_t a0 = blk[0];
-    uint8_t a1 = blk[1];
+    uint8_t a0 = blk[0], a1 = blk[1];
     uint8_t pal[8];
-    pal[0] = a0;
-    pal[1] = a1;
+    pal[0] = a0; pal[1] = a1;
     if (a0 > a1) {
         for (int i = 1; i <= 6; i++) pal[i + 1] = (uint8_t)(((7 - i) * a0 + i * a1) / 7);
     } else {
         for (int i = 1; i <= 4; i++) pal[i + 1] = (uint8_t)(((5 - i) * a0 + i * a1) / 5);
-        pal[6] = 0;
-        pal[7] = 255;
+        pal[6] = 0; pal[7] = 255;
     }
     uint64_t bits = 0;
     for (int i = 0; i < 6; i++) bits |= ((uint64_t)blk[2 + i]) << (8 * i);
-    for (int i = 0; i < 16; i++) {
-        out_a[i] = pal[(bits >> (3 * i)) & 7u];
-    }
+    for (int i = 0; i < 16; i++) out_a[i] = pal[(bits >> (3 * i)) & 7u];
 }
 
 static uint16_t clamp_pow2(uint32_t v, uint32_t max_dim) {
     uint32_t p = 1;
     while (p < v && p < max_dim) p <<= 1;
-    if (p > v && (p >> 1) >= 8) {
-        /* Prefer downscaling rather than upscaling on PSP */
-        if (p > v) p >>= 1;
-    }
+    if (p > v && (p >> 1) >= 16) p >>= 1;
     if (p > max_dim) p = max_dim;
-    if (p < 8) p = 8;
+    if (p < 16) p = 16;
     return (uint16_t)p;
 }
 
-static void downscale_rgba_box(const uint8_t *src, uint32_t sw, uint32_t sh,
-                               uint8_t *dst, uint32_t dw, uint32_t dh) {
-    for (uint32_t y = 0; y < dh; y++) {
-        uint32_t y0 = (y * sh) / dh;
-        uint32_t y1 = ((y + 1) * sh) / dh;
-        if (y1 <= y0) y1 = (y0 + 1 <= sh) ? (y0 + 1) : sh;
-        for (uint32_t x = 0; x < dw; x++) {
-            uint32_t x0 = (x * sw) / dw;
-            uint32_t x1 = ((x + 1) * sw) / dw;
-            if (x1 <= x0) x1 = (x0 + 1 <= sw) ? (x0 + 1) : sw;
-
-            uint32_t r = 0, g = 0, b = 0, a = 0, count = 0;
-            for (uint32_t sy = y0; sy < y1; sy++) {
-                for (uint32_t sx = x0; sx < x1; sx++) {
-                    const uint8_t *p = src + ((size_t)sy * sw + sx) * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3];
-                    count++;
-                }
-            }
-            if (count == 0) count = 1;
-            uint8_t *o = dst + ((size_t)y * dw + x) * 4;
-            o[0] = (uint8_t)(r / count);
-            o[1] = (uint8_t)(g / count);
-            o[2] = (uint8_t)(b / count);
-            o[3] = (uint8_t)(a / count);
-        }
+/* Mitchell-Netravali cubic kernel (B=1/3, C=1/3): crisp edges with minimal ringing */
+static float mitchell_weight(float x) {
+    x = fabsf(x);
+    if (x < 1.0f) {
+        return ((7.0f * x * x * x) - (12.0f * x * x) + (16.0f / 3.0f)) / 6.0f;
     }
+    if (x < 2.0f) {
+        return (-(7.0f / 3.0f) * x * x * x + 12.0f * x * x - 20.0f * x + (32.0f / 3.0f)) / 6.0f;
+    }
+    return 0.0f;
 }
 
-/*
- * Standard PSP GE texture swizzling: arranges linear rows into 16-byte x 8-row tiles
- * for optimal GE texture cache hit rate on PSP-2000/3000.
- */
+static void resample_rgba_mitchell(const uint8_t *src, uint32_t sw, uint32_t sh,
+                                   uint8_t *dst, uint32_t dw, uint32_t dh) {
+    if (sw == dw && sh == dh) {
+        memcpy(dst, src, (size_t)sw * sh * 4);
+        return;
+    }
+    uint8_t *tmp = (uint8_t *)malloc((size_t)dw * sh * 4);
+    if (!tmp) return;
+
+    /* Pass 1: Horizontal */
+    float sx_ratio = (float)sw / (float)dw;
+    float x_scale = (sx_ratio > 1.0f) ? sx_ratio : 1.0f;
+    float x_rad = 2.0f * x_scale;
+
+    for (uint32_t y = 0; y < sh; y++) {
+        const uint8_t *srow = src + (size_t)y * sw * 4;
+        uint8_t *drow = tmp + (size_t)y * dw * 4;
+        for (uint32_t x = 0; x < dw; x++) {
+            float center = ((float)x + 0.5f) * sx_ratio - 0.5f;
+            int left = (int)floorf(center - x_rad);
+            int right = (int)ceilf(center + x_rad);
+            float acc[4] = { 0, 0, 0, 0 }, wsum = 0.0f;
+            for (int k = left; k <= right; k++) {
+                int kk = k;
+                if (kk < 0) kk = 0;
+                if (kk >= (int)sw) kk = (int)sw - 1;
+                float w = mitchell_weight(((float)k - center) / x_scale);
+                if (w == 0.0f) continue;
+                const uint8_t *p = srow + (size_t)kk * 4;
+                acc[0] += p[0] * w; acc[1] += p[1] * w; acc[2] += p[2] * w; acc[3] += p[3] * w;
+                wsum += w;
+            }
+            if (wsum < 1e-5f) wsum = 1.0f;
+            drow[x * 4 + 0] = clamp_u8((int)lrintf(acc[0] / wsum));
+            drow[x * 4 + 1] = clamp_u8((int)lrintf(acc[1] / wsum));
+            drow[x * 4 + 2] = clamp_u8((int)lrintf(acc[2] / wsum));
+            drow[x * 4 + 3] = clamp_u8((int)lrintf(acc[3] / wsum));
+        }
+    }
+
+    /* Pass 2: Vertical */
+    float sy_ratio = (float)sh / (float)dh;
+    float y_scale = (sy_ratio > 1.0f) ? sy_ratio : 1.0f;
+    float y_rad = 2.0f * y_scale;
+
+    for (uint32_t y = 0; y < dh; y++) {
+        float center = ((float)y + 0.5f) * sy_ratio - 0.5f;
+        int top = (int)floorf(center - y_rad);
+        int bot = (int)ceilf(center + y_rad);
+        uint8_t *drow = dst + (size_t)y * dw * 4;
+        for (uint32_t x = 0; x < dw; x++) {
+            float acc[4] = { 0, 0, 0, 0 }, wsum = 0.0f;
+            for (int k = top; k <= bot; k++) {
+                int kk = k;
+                if (kk < 0) kk = 0;
+                if (kk >= (int)sh) kk = (int)sh - 1;
+                float w = mitchell_weight(((float)k - center) / y_scale);
+                if (w == 0.0f) continue;
+                const uint8_t *p = tmp + ((size_t)kk * dw + x) * 4;
+                acc[0] += p[0] * w; acc[1] += p[1] * w; acc[2] += p[2] * w; acc[3] += p[3] * w;
+                wsum += w;
+            }
+            if (wsum < 1e-5f) wsum = 1.0f;
+            drow[x * 4 + 0] = clamp_u8((int)lrintf(acc[0] / wsum));
+            drow[x * 4 + 1] = clamp_u8((int)lrintf(acc[1] / wsum));
+            drow[x * 4 + 2] = clamp_u8((int)lrintf(acc[2] / wsum));
+            drow[x * 4 + 3] = clamp_u8((int)lrintf(acc[3] / wsum));
+        }
+    }
+    free(tmp);
+}
+
+/* Gentle 3x3 unsharp mask to recover crisp micro-detail on the PSP's 480x272 LCD */
+static void sharpen_rgba_unsharp(uint8_t *img, uint32_t w, uint32_t h, float amount) {
+    if (w < 4 || h < 4 || amount <= 0.01f) return;
+    uint8_t *copy = (uint8_t *)malloc((size_t)w * h * 4);
+    if (!copy) return;
+    memcpy(copy, img, (size_t)w * h * 4);
+    for (uint32_t y = 1; y + 1 < h; y++) {
+        for (uint32_t x = 1; x + 1 < w; x++) {
+            const uint8_t *c = copy + ((size_t)y * w + x) * 4;
+            const uint8_t *l = copy + ((size_t)y * w + (x - 1)) * 4;
+            const uint8_t *r = copy + ((size_t)y * w + (x + 1)) * 4;
+            const uint8_t *u = copy + ((size_t)(y - 1) * w + x) * 4;
+            const uint8_t *d = copy + ((size_t)(y + 1) * w + x) * 4;
+            uint8_t *o = img + ((size_t)y * w + x) * 4;
+            for (int ch = 0; ch < 3; ch++) {
+                float blur = (4.0f * c[ch] + l[ch] + r[ch] + u[ch] + d[ch]) * 0.125f;
+                float val = (float)c[ch] + amount * ((float)c[ch] - blur);
+                o[ch] = clamp_u8((int)lrintf(val));
+            }
+        }
+    }
+    free(copy);
+}
+
+/* 4x4 Ordered Bayer matrix (-0.5 .. +0.5) for band-free PSP dithering */
+static const int8_t kBayer4[4][4] = {
+    { -7,  1, -5,  3 },
+    {  5, -3,  7, -1 },
+    { -4,  4, -6,  2 },
+    {  8,  0,  6, -2 }
+};
+
+/* ---------------- Median-Cut 256-Color Quantizer for PSP GU_PSM_T8 ---------------- */
+
+typedef struct QPixel { uint8_t c[4]; } QPixel;
+typedef struct QBox {
+    size_t start;
+    size_t count;
+    int    range;
+    int    axis;
+} QBox;
+
+static int g_sort_axis = 0;
+static int cmp_qpixel(const void *a, const void *b) {
+    const QPixel *pa = (const QPixel *)a;
+    const QPixel *pb = (const QPixel *)b;
+    return (int)pa->c[g_sort_axis] - (int)pb->c[g_sort_axis];
+}
+
+static void qbox_fit(const QPixel *pix, QBox *b) {
+    uint8_t lo[4] = { 255, 255, 255, 255 }, hi[4] = { 0, 0, 0, 0 };
+    for (size_t i = 0; i < b->count; i++) {
+        const QPixel *p = &pix[b->start + i];
+        for (int ch = 0; ch < 4; ch++) {
+            if (p->c[ch] < lo[ch]) lo[ch] = p->c[ch];
+            if (p->c[ch] > hi[ch]) hi[ch] = p->c[ch];
+        }
+    }
+    int best_r = -1, best_a = 0;
+    const int weights[4] = { 3, 4, 2, 3 };
+    for (int ch = 0; ch < 4; ch++) {
+        int r = ((int)hi[ch] - (int)lo[ch]) * weights[ch];
+        if (r > best_r) { best_r = r; best_a = ch; }
+    }
+    b->range = best_r;
+    b->axis = best_a;
+}
+
+static void build_clut256_median_cut(const uint8_t *rgba, size_t npix, uint8_t clut_rgba[256 * 4]) {
+    /* Subsample up to 16384 pixels for fast deterministic palette generation */
+    size_t stride = (npix > 16384u) ? (npix / 16384u) : 1u;
+    size_t n = (npix + stride - 1u) / stride;
+    QPixel *samples = (QPixel *)malloc(n * sizeof(QPixel));
+    if (!samples) {
+        memset(clut_rgba, 0, 256 * 4);
+        return;
+    }
+    size_t si = 0;
+    for (size_t i = 0; i < npix && si < n; i += stride) {
+        memcpy(samples[si].c, rgba + i * 4, 4);
+        si++;
+    }
+
+    QBox boxes[256];
+    int nboxes = 1;
+    boxes[0].start = 0;
+    boxes[0].count = si;
+    qbox_fit(samples, &boxes[0]);
+
+    while (nboxes < 256) {
+        int best = -1, best_score = 0;
+        for (int i = 0; i < nboxes; i++) {
+            if (boxes[i].count >= 2 && boxes[i].range > best_score) {
+                best_score = boxes[i].range;
+                best = i;
+            }
+        }
+        if (best < 0) break;
+        QBox *cur = &boxes[best];
+        g_sort_axis = cur->axis;
+        qsort(samples + cur->start, cur->count, sizeof(QPixel), cmp_qpixel);
+        size_t half = cur->count / 2;
+        QBox right;
+        right.start = cur->start + half;
+        right.count = cur->count - half;
+        cur->count = half;
+        qbox_fit(samples, cur);
+        qbox_fit(samples, &right);
+        boxes[nboxes++] = right;
+    }
+
+    memset(clut_rgba, 0, 256 * 4);
+    for (int i = 0; i < nboxes; i++) {
+        uint64_t sum[4] = { 0, 0, 0, 0 };
+        for (size_t k = 0; k < boxes[i].count; k++) {
+            const QPixel *p = &samples[boxes[i].start + k];
+            for (int ch = 0; ch < 4; ch++) sum[ch] += p->c[ch];
+        }
+        size_t cnt = boxes[i].count ? boxes[i].count : 1;
+        for (int ch = 0; ch < 4; ch++) {
+            clut_rgba[i * 4 + ch] = (uint8_t)(sum[ch] / cnt);
+        }
+    }
+    for (int i = nboxes; i < 256; i++) {
+        memcpy(clut_rgba + i * 4, clut_rgba + (nboxes - 1) * 4, 4);
+    }
+    free(samples);
+}
+
+static uint8_t find_nearest_clut(const uint8_t clut_rgba[256 * 4], uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    int best_idx = 0;
+    int best_d = 0x7FFFFFFF;
+    for (int i = 0; i < 256; i++) {
+        int dr = (int)r - (int)clut_rgba[i * 4 + 0];
+        int dg = (int)g - (int)clut_rgba[i * 4 + 1];
+        int db = (int)b - (int)clut_rgba[i * 4 + 2];
+        int da = (int)a - (int)clut_rgba[i * 4 + 3];
+        int d = dr * dr * 3 + dg * dg * 4 + db * db * 2 + da * da * 4;
+        if (d < best_d) {
+            best_d = d;
+            best_idx = i;
+            if (d == 0) break;
+        }
+    }
+    return (uint8_t)best_idx;
+}
+
+/* Standard PSP GE texture swizzling: 16-byte x 8-row tiles */
 static void psp_swizzle(uint8_t *out, const uint8_t *in, uint32_t row_bytes, uint32_t height) {
     if (row_bytes < 16 || height < 8) {
         memcpy(out, in, (size_t)row_bytes * height);
@@ -141,48 +365,97 @@ static void psp_swizzle(uint8_t *out, const uint8_t *in, uint32_t row_bytes, uin
     }
     uint32_t row_blocks = row_bytes / 16;
     uint32_t col_blocks = height / 8;
-    const uint8_t *src = in;
     uint8_t *dst = out;
     for (uint32_t yblock = 0; yblock < col_blocks; yblock++) {
         for (uint32_t xblock = 0; xblock < row_blocks; xblock++) {
             for (uint32_t row = 0; row < 8; row++) {
                 size_t src_off = ((size_t)(yblock * 8 + row) * row_bytes) + (size_t)xblock * 16;
-                memcpy(dst, src + src_off, 16);
+                memcpy(dst, in + src_off, 16);
                 dst += 16;
             }
         }
     }
 }
 
-int tex_convert_dds_to_ptex(const char *dds_path,
-                            const char *ptex_path,
-                            int max_dim,
-                            int target_format,
-                            int swizzle,
-                            int is_ui_sprite,
-                            TexConvertStats *out_stats) {
+static void pack_rgba_level(const uint8_t *rgba, uint32_t w, uint32_t h,
+                            uint32_t fmt, const uint8_t clut_rgba[256 * 4],
+                            int do_swizzle, uint8_t *out_buf) {
+    uint32_t bpp = (fmt == FNVPSP_PSM_T8) ? 1u : ((fmt == FNVPSP_PSM_8888) ? 4u : 2u);
+    uint32_t row_bytes = w * bpp;
+    uint32_t sz = row_bytes * h;
+    uint8_t *linear = do_swizzle ? (uint8_t *)malloc(sz) : out_buf;
+    if (!linear) return;
+
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            size_t i = (size_t)y * w + x;
+            int dith = kBayer4[y & 3][x & 3];
+            uint8_t r = rgba[i * 4 + 0];
+            uint8_t g = rgba[i * 4 + 1];
+            uint8_t b = rgba[i * 4 + 2];
+            uint8_t a = rgba[i * 4 + 3];
+
+            if (fmt == FNVPSP_PSM_T8) {
+                uint8_t dr = clamp_u8((int)r + (dith >> 1));
+                uint8_t dg = clamp_u8((int)g + (dith >> 1));
+                uint8_t db = clamp_u8((int)b + (dith >> 1));
+                linear[i] = find_nearest_clut(clut_rgba, dr, dg, db, a);
+            } else if (fmt == FNVPSP_PSM_5650) {
+                uint8_t dr = clamp_u8((int)r + (dith >> 1));
+                uint8_t dg = clamp_u8((int)g + (dith >> 2));
+                uint8_t db = clamp_u8((int)b + (dith >> 1));
+                uint16_t p = (uint16_t)(((db >> 3) << 11) | ((dg >> 2) << 5) | (dr >> 3));
+                linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
+                linear[i * 2 + 1] = (uint8_t)(p >> 8);
+            } else if (fmt == FNVPSP_PSM_5551) {
+                uint8_t dr = clamp_u8((int)r + (dith >> 1));
+                uint8_t dg = clamp_u8((int)g + (dith >> 1));
+                uint8_t db = clamp_u8((int)b + (dith >> 1));
+                uint16_t p = (uint16_t)(((a >= 128 ? 1 : 0) << 15) | ((db >> 3) << 10) | ((dg >> 3) << 5) | (dr >> 3));
+                linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
+                linear[i * 2 + 1] = (uint8_t)(p >> 8);
+            } else if (fmt == FNVPSP_PSM_4444) {
+                uint8_t dr = clamp_u8((int)r + dith);
+                uint8_t dg = clamp_u8((int)g + dith);
+                uint8_t db = clamp_u8((int)b + dith);
+                uint8_t da = clamp_u8((int)a + dith);
+                uint16_t p = (uint16_t)(((da >> 4) << 12) | ((db >> 4) << 8) | ((dg >> 4) << 4) | (dr >> 4));
+                linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
+                linear[i * 2 + 1] = (uint8_t)(p >> 8);
+            } else {
+                linear[i * 4 + 0] = r; linear[i * 4 + 1] = g; linear[i * 4 + 2] = b; linear[i * 4 + 3] = a;
+            }
+        }
+    }
+
+    if (do_swizzle) {
+        psp_swizzle(out_buf, linear, row_bytes, h);
+        free(linear);
+    }
+}
+
+int tex_convert_dds_to_ptex_ex(const char *dds_path,
+                               const char *ptex_path,
+                               int max_dim,
+                               int target_format,
+                               int swizzle,
+                               int is_ui_sprite,
+                               int is_character,
+                               int enable_mipmaps,
+                               int enable_sharpen,
+                               TexConvertStats *out_stats) {
     FILE *fp = fopen(dds_path, "rb");
     if (!fp) return -1;
 
     uint64_t fsize = fs_file_size(dds_path);
-    if (fsize < 128 || fsize > 128u * 1024u * 1024u) {
-        fclose(fp);
-        return -1;
-    }
+    if (fsize < 128 || fsize > 128u * 1024u * 1024u) { fclose(fp); return -1; }
 
     uint8_t *data = (uint8_t *)malloc((size_t)fsize);
     if (!data) { fclose(fp); return -1; }
-    if (fread(data, 1, (size_t)fsize, fp) != (size_t)fsize) {
-        free(data);
-        fclose(fp);
-        return -1;
-    }
+    if (fread(data, 1, (size_t)fsize, fp) != (size_t)fsize) { free(data); fclose(fp); return -1; }
     fclose(fp);
 
-    if (memcmp(data, "DDS ", 4) != 0 || rd_u32(data + 4) != 124u) {
-        free(data);
-        return -1;
-    }
+    if (memcmp(data, "DDS ", 4) != 0 || rd_u32(data + 4) != 124u) { free(data); return -1; }
 
     uint32_t sh = rd_u32(data + 12);
     uint32_t sw = rd_u32(data + 16);
@@ -192,42 +465,28 @@ int tex_convert_dds_to_ptex(const char *dds_path,
     uint32_t r_mask = rd_u32(data + 92);
     uint32_t b_mask = rd_u32(data + 100);
 
-    if (sw == 0 || sh == 0 || sw > 8192 || sh > 8192) {
-        free(data);
-        return -1;
-    }
-
-    size_t pix_off = 128;
-    if ((pf_flags & DDPF_FOURCC) && fourcc == FOURCC_DX10) {
-        /* Unsupported DX10 extended header for FNV (FNV uses DXT1/3/5 & RGB/RGBA) */
-        free(data);
-        return -1;
-    }
+    if (sw == 0 || sh == 0 || sw > 8192 || sh > 8192) { free(data); return -1; }
+    if ((pf_flags & DDPF_FOURCC) && fourcc == FOURCC_DX10) { free(data); return -1; }
 
     uint8_t *rgba = (uint8_t *)calloc((size_t)sw * sh, 4);
     if (!rgba) { free(data); return -1; }
 
     int has_alpha = 0;
+    size_t pix_off = 128;
 
     if (pf_flags & DDPF_FOURCC) {
-        uint32_t bw = (sw + 3) / 4;
-        uint32_t bh = (sh + 3) / 4;
+        uint32_t bw = (sw + 3) / 4, bh = (sh + 3) / 4;
         size_t block_size = (fourcc == FOURCC_DXT1) ? 8 : 16;
-        if (fourcc != FOURCC_DXT1 && fourcc != FOURCC_DXT3 && fourcc != FOURCC_DXT5) {
+        if ((fourcc != FOURCC_DXT1 && fourcc != FOURCC_DXT3 && fourcc != FOURCC_DXT5) ||
+            pix_off + (size_t)bw * bh * block_size > (size_t)fsize) {
             free(rgba); free(data); return -1;
         }
-        if (pix_off + (size_t)bw * bh * block_size > (size_t)fsize) {
-            free(rgba); free(data); return -1;
-        }
-
         const uint8_t *src = data + pix_off;
         for (uint32_t by = 0; by < bh; by++) {
             for (uint32_t bx = 0; bx < bw; bx++) {
-                uint8_t blk_rgba[16][4];
-                uint8_t blk_a[16];
+                uint8_t blk_rgba[16][4], blk_a[16];
                 if (fourcc == FOURCC_DXT1) {
-                    decode_dxt_color_block(src, 1, blk_rgba);
-                    src += 8;
+                    decode_dxt_color_block(src, 1, blk_rgba); src += 8;
                 } else if (fourcc == FOURCC_DXT3) {
                     for (int i = 0; i < 8; i++) {
                         blk_a[i * 2 + 0] = (uint8_t)((src[i] & 0x0Fu) * 17u);
@@ -243,11 +502,9 @@ int tex_convert_dds_to_ptex(const char *dds_path,
                     src += 16;
                 }
                 for (uint32_t py = 0; py < 4; py++) {
-                    uint32_t y = by * 4 + py;
-                    if (y >= sh) continue;
+                    uint32_t y = by * 4 + py; if (y >= sh) continue;
                     for (uint32_t px = 0; px < 4; px++) {
-                        uint32_t x = bx * 4 + px;
-                        if (x >= sw) continue;
+                        uint32_t x = bx * 4 + px; if (x >= sw) continue;
                         uint8_t *o = rgba + ((size_t)y * sw + x) * 4;
                         memcpy(o, blk_rgba[py * 4 + px], 4);
                         if (o[3] < 250) has_alpha = 1;
@@ -264,9 +521,7 @@ int tex_convert_dds_to_ptex(const char *dds_path,
         int pf_alpha = (pf_flags & DDPF_ALPHAPIXELS) ? 1 : 0;
         const uint8_t *src = data + pix_off;
         for (size_t i = 0; i < (size_t)sw * sh; i++) {
-            uint8_t c0 = src[i * bpp + 0];
-            uint8_t c1 = src[i * bpp + 1];
-            uint8_t c2 = src[i * bpp + 2];
+            uint8_t c0 = src[i * bpp + 0], c1 = src[i * bpp + 1], c2 = src[i * bpp + 2];
             uint8_t a  = (bpp == 4 && pf_alpha) ? src[i * bpp + 3] : 255;
             rgba[i * 4 + 0] = is_bgr ? c2 : c0;
             rgba[i * 4 + 1] = c1;
@@ -277,7 +532,6 @@ int tex_convert_dds_to_ptex(const char *dds_path,
     } else {
         free(rgba); free(data); return -1;
     }
-
     free(data);
 
     if (max_dim < 16) max_dim = 16;
@@ -285,67 +539,68 @@ int tex_convert_dds_to_ptex(const char *dds_path,
     uint16_t dw = clamp_pow2(sw, (uint32_t)max_dim);
     uint16_t dh = clamp_pow2(sh, (uint32_t)max_dim);
 
-    /* Ensure 16-byte aligned row width for PSP GE swizzle */
-    uint32_t psp_bpp = (target_format == FNVPSP_PSM_8888) ? 4 : 2;
-    if (swizzle && (dw * psp_bpp) < 16) {
-        dw = (uint16_t)(16 / psp_bpp);
-    }
-
-    uint8_t *scaled = (uint8_t *)malloc((size_t)dw * dh * 4);
-    if (!scaled) { free(rgba); return -1; }
-    downscale_rgba_box(rgba, sw, sh, scaled, dw, dh);
-    free(rgba);
-
     uint32_t fmt = (uint32_t)target_format;
-    if (has_alpha && fmt == FNVPSP_PSM_5650) {
-        fmt = FNVPSP_PSM_4444; /* Preserve alpha automatically */
+    if (has_alpha && fmt == FNVPSP_PSM_5650) fmt = FNVPSP_PSM_4444;
+    uint32_t psp_bpp = (fmt == FNVPSP_PSM_T8) ? 1u : ((fmt == FNVPSP_PSM_8888) ? 4u : 2u);
+    if (swizzle && (dw * psp_bpp) < 16u) dw = (uint16_t)(16u / psp_bpp);
+
+    /* Level 0: Mitchell-Netravali downscale + subtle unsharp detail preservation */
+    uint8_t *mip_rgba[3] = { NULL, NULL, NULL };
+    uint16_t mip_w[3] = { dw, 0, 0 }, mip_h[3] = { dh, 0, 0 };
+    mip_rgba[0] = (uint8_t *)malloc((size_t)dw * dh * 4);
+    if (!mip_rgba[0]) { free(rgba); return -1; }
+    resample_rgba_mitchell(rgba, sw, sh, mip_rgba[0], dw, dh);
+    free(rgba);
+    if (enable_sharpen && (dw < sw || dh < sh)) {
+        sharpen_rgba_unsharp(mip_rgba[0], dw, dh, is_ui_sprite ? 0.25f : 0.38f);
     }
-    psp_bpp = (fmt == FNVPSP_PSM_8888) ? 4 : 2;
-    uint32_t row_bytes = (uint32_t)dw * psp_bpp;
-    uint32_t payload_size = row_bytes * (uint32_t)dh;
 
-    uint8_t *linear = (uint8_t *)calloc(payload_size, 1);
-    if (!linear) { free(scaled); return -1; }
-
-    size_t npix = (size_t)dw * dh;
-    for (size_t i = 0; i < npix; i++) {
-        uint8_t r = scaled[i * 4 + 0];
-        uint8_t g = scaled[i * 4 + 1];
-        uint8_t b = scaled[i * 4 + 2];
-        uint8_t a = scaled[i * 4 + 3];
-        if (fmt == FNVPSP_PSM_5650) {
-            /* PSP GU_PSM_5650: B(15..11) G(10..5) R(4..0) */
-            uint16_t p = (uint16_t)(((b >> 3) << 11) | ((g >> 2) << 5) | (r >> 3));
-            linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
-            linear[i * 2 + 1] = (uint8_t)(p >> 8);
-        } else if (fmt == FNVPSP_PSM_5551) {
-            /* PSP GU_PSM_5551: A(15) B(14..10) G(9..5) R(4..0) */
-            uint16_t p = (uint16_t)(((a >= 128 ? 1 : 0) << 15) | ((b >> 3) << 10) | ((g >> 3) << 5) | (r >> 3));
-            linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
-            linear[i * 2 + 1] = (uint8_t)(p >> 8);
-        } else if (fmt == FNVPSP_PSM_4444) {
-            /* PSP GU_PSM_4444: A(15..12) B(11..8) G(7..4) R(3..0) */
-            uint16_t p = (uint16_t)(((a >> 4) << 12) | ((b >> 4) << 8) | ((g >> 4) << 4) | (r >> 4));
-            linear[i * 2 + 0] = (uint8_t)(p & 0xFF);
-            linear[i * 2 + 1] = (uint8_t)(p >> 8);
-        } else {
-            /* PSP GU_PSM_8888: R G B A in little-endian bytes */
-            linear[i * 4 + 0] = r;
-            linear[i * 4 + 1] = g;
-            linear[i * 4 + 2] = b;
-            linear[i * 4 + 3] = a;
+    /* Build hardware mipmap chain (up to 3 levels) while each level stays 16B x 8R swizzleable */
+    int mip_count = 1;
+    if (enable_mipmaps && !is_ui_sprite) {
+        uint32_t min_w = (psp_bpp == 1u) ? 16u : (psp_bpp == 2u ? 8u : 4u);
+        for (int lvl = 1; lvl < 3; lvl++) {
+            uint16_t nw = (uint16_t)(mip_w[lvl - 1] >> 1);
+            uint16_t nh = (uint16_t)(mip_h[lvl - 1] >> 1);
+            if (nw < min_w || nh < 8) break;
+            mip_rgba[lvl] = (uint8_t *)malloc((size_t)nw * nh * 4);
+            if (!mip_rgba[lvl]) break;
+            resample_rgba_mitchell(mip_rgba[lvl - 1], mip_w[lvl - 1], mip_h[lvl - 1], mip_rgba[lvl], nw, nh);
+            if (enable_sharpen && lvl == 1) sharpen_rgba_unsharp(mip_rgba[lvl], nw, nh, 0.22f);
+            mip_w[lvl] = nw;
+            mip_h[lvl] = nh;
+            mip_count++;
         }
     }
-    free(scaled);
 
-    int do_swizzle = (swizzle && row_bytes >= 16 && dh >= 8) ? 1 : 0;
-    uint8_t *final_pix = linear;
-    uint8_t *swizzled = NULL;
-    if (do_swizzle) {
-        swizzled = (uint8_t *)malloc(payload_size);
-        if (!swizzled) { free(linear); return -1; }
-        psp_swizzle(swizzled, linear, row_bytes, dh);
-        final_pix = swizzled;
+    uint8_t clut_rgba[256 * 4];
+    uint32_t clut_bytes = 0;
+    if (fmt == FNVPSP_PSM_T8) {
+        build_clut256_median_cut(mip_rgba[0], (size_t)dw * dh, clut_rgba);
+        clut_bytes = 1024u;
+    }
+
+    uint32_t payload_size = clut_bytes;
+    for (int lvl = 0; lvl < mip_count; lvl++) {
+        payload_size += (uint32_t)mip_w[lvl] * (uint32_t)mip_h[lvl] * psp_bpp;
+    }
+
+    uint8_t *payload = (uint8_t *)calloc(payload_size, 1);
+    if (!payload) {
+        for (int l = 0; l < mip_count; l++) free(mip_rgba[l]);
+        return -1;
+    }
+
+    uint32_t off = 0;
+    if (clut_bytes > 0) {
+        memcpy(payload, clut_rgba, 1024u);
+        off += 1024u;
+    }
+    int do_swizzle = (swizzle && (dw * psp_bpp) >= 16u && dh >= 8u) ? 1 : 0;
+    for (int lvl = 0; lvl < mip_count; lvl++) {
+        pack_rgba_level(mip_rgba[lvl], mip_w[lvl], mip_h[lvl], fmt, clut_rgba, do_swizzle, payload + off);
+        off += (uint32_t)mip_w[lvl] * (uint32_t)mip_h[lvl] * psp_bpp;
+        free(mip_rgba[lvl]);
     }
 
     FnvPspTexHeader hdr;
@@ -358,25 +613,22 @@ int tex_convert_dds_to_ptex(const char *dds_path,
     hdr.src_height = (uint16_t)(sh > 65535 ? 65535 : sh);
     hdr.format = (uint8_t)fmt;
     hdr.swizzled = (uint8_t)do_swizzle;
-    hdr.mip_levels = 1;
+    hdr.mip_levels = (uint8_t)mip_count;
     hdr.flags = (has_alpha ? FNVPSP_PTEX_FLAG_ALPHA_CUTOUT : 0u) |
                 (is_ui_sprite ? FNVPSP_PTEX_FLAG_UI_SPRITE : 0u) |
-                (do_swizzle ? FNVPSP_PTEX_FLAG_SWIZZLED : 0u);
+                (do_swizzle ? FNVPSP_PTEX_FLAG_SWIZZLED : 0u) |
+                (clut_bytes ? FNVPSP_PTEX_FLAG_HAS_CLUT : 0u) |
+                (mip_count > 1 ? FNVPSP_PTEX_FLAG_MIPMAPPED : 0u) |
+                (is_character ? FNVPSP_PTEX_FLAG_CHARACTER : 0u);
     hdr.data_size = payload_size;
     hdr.src_fourcc = (pf_flags & DDPF_FOURCC) ? fourcc : 0u;
 
     FILE *ofp = fopen(ptex_path, "wb");
-    if (!ofp) {
-        free(swizzled);
-        free(linear);
-        return -1;
-    }
+    if (!ofp) { free(payload); return -1; }
     int ok = (fwrite(&hdr, 1, sizeof(hdr), ofp) == sizeof(hdr) &&
-              fwrite(final_pix, 1, payload_size, ofp) == payload_size);
+              fwrite(payload, 1, payload_size, ofp) == payload_size);
     fclose(ofp);
-
-    free(swizzled);
-    free(linear);
+    free(payload);
 
     if (!ok) return -1;
     if (out_stats) {
@@ -386,6 +638,19 @@ int tex_convert_dds_to_ptex(const char *dds_path,
         out_stats->dst_h = dh;
         out_stats->dst_bytes = (uint32_t)sizeof(hdr) + payload_size;
         out_stats->fourcc = hdr.src_fourcc;
+        out_stats->mip_levels = (uint8_t)mip_count;
+        out_stats->dst_format = (uint8_t)fmt;
     }
     return 0;
+}
+
+int tex_convert_dds_to_ptex(const char *dds_path,
+                            const char *ptex_path,
+                            int max_dim,
+                            int target_format,
+                            int swizzle,
+                            int is_ui_sprite,
+                            TexConvertStats *out_stats) {
+    return tex_convert_dds_to_ptex_ex(dds_path, ptex_path, max_dim, target_format,
+                                      swizzle, is_ui_sprite, 0, 1, 1, out_stats);
 }

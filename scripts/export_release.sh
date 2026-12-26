@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 APP_NAME="FNV PSP Builder.app"
 APP_PATH="$DIST/$APP_NAME"
-VERSION="0.5.0"
+VERSION="0.6.0"
 BASENAME="FNV-PSP-Builder-${VERSION}-arm64"
 ZIP_PATH="$DIST/${BASENAME}.zip"
 DMG_PATH="$DIST/${BASENAME}.dmg"
@@ -32,6 +32,10 @@ ln -s /Applications "$DMG_STAGE/Applications"
 if [ -f "$ROOT/README.md" ]; then
     cp "$ROOT/README.md" "$DMG_STAGE/README.md"
 fi
+if [ -f "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" ]; then
+    cp "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" "$DMG_STAGE/FNV_PSP_Controls_Guide.pdf"
+    cp "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" "$DIST/FNV_PSP_Controls_Guide.pdf"
+fi
 hdiutil create -volname "FNV PSP Builder ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
 rm -rf "$DMG_STAGE"
 
@@ -42,7 +46,8 @@ codesign --verify --deep --strict "$APP_PATH"
     shasum -a 256 "$APP_NAME/Contents/MacOS/FNVPSPBuilder" \
                   "${BASENAME}.dmg" \
                   "${BASENAME}.zip" \
-                  "EBOOT.PBP" > "$SUMS_PATH"
+                  "EBOOT.PBP" \
+                  "FNV_PSP_Controls_Guide.pdf" > "$SUMS_PATH"
 )
 
 ls -lh "$DIST"

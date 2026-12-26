@@ -14,15 +14,25 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.5.0")
+                    Text("FNV PSP Builder v0.6.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(runner.bundledEbootURL != nil ? "EBOOT.PBP + ISO/CSO/ZSO ✓" : "EBOOT.PBP missing")
+                    Text(runner.bundledEbootURL != nil ? "EBOOT + ISO/CSO/ZSO + PDF ✓" : "EBOOT.PBP missing")
                         .font(.caption2)
                         .foregroundStyle(runner.bundledEbootURL != nil ? .green : .orange)
+                    if runner.bundledControlsGuideURL != nil {
+                        Button {
+                            runner.openControlsGuidePdf()
+                        } label: {
+                            Label("Controls Guide (PDF)", systemImage: "doc.richtext")
+                                .font(.caption2)
+                        }
+                        .controlSize(.small)
+                        .padding(.top, 3)
+                    }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,23 +196,37 @@ struct ContentView: View {
                             accent: Color(red: 0.29, green: 1.0, blue: 0.47))
             }
 
-            SectionCard("Texture Downscaling & PSP GE Swizzling (.ptex)") {
+            SectionCard("Smart PSP Hardware Texture Optimizer (.ptex)",
+                        subtitle: "Takes advantage of PSP-2000/3000 hardware: CLUT8 (GU_PSM_T8) gives 32-bit palette color at HALF the VRAM of 16-bit, with 3-level hardware mipmaps and Mitchell-Netravali sharpening.") {
                 HStack {
+                    Picker("Character / Armor Cap", selection: $runner.maxCharTex) {
+                        Text("64 px (Fast)").tag(64)
+                        Text("128 px (Crisp Heroes — Rec.)").tag(128)
+                        Text("256 px (Max Detail)").tag(256)
+                    }
                     Picker("World Texture Cap", selection: $runner.maxWorldTex) {
                         Text("64 px (Ultra Fast)").tag(64)
                         Text("128 px (Balanced 30 FPS)").tag(128)
                         Text("256 px (Sharp)").tag(256)
                     }
-                    Picker("UI Texture Cap", selection: $runner.maxUiTex) {
+                }
+                HStack {
+                    Picker("UI / Pip-Boy Cap", selection: $runner.maxUiTex) {
                         Text("128 px").tag(128)
-                        Text("256 px (Crisp)").tag(256)
+                        Text("256 px (Crisp 480×272)").tag(256)
                     }
+                    Spacer()
+                    Text("Clutter/junk auto-scales to 64 px")
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
                 Picker("PSP Pixel Format", selection: $runner.texFormat) {
                     ForEach(TexFormatOption.allCases) { f in
                         Text(f.label).tag(f)
                     }
                 }
+                Toggle("Generate 3-level hardware mipmaps (GU_LINEAR_MIPMAP_LINEAR — zero shimmer)", isOn: $runner.enableMipmaps)
+                Toggle("Mitchell-Netravali resampling + unsharp detail boost (keeps small textures crisp)", isOn: $runner.enableSharpen)
+                Toggle("Skip unused non-diffuse maps (_n normal, _g glow, _m mask — saves ~45% space)", isOn: $runner.skipNonDiffuse)
                 Toggle("Apply 16-byte × 8-row PSP GE hardware texture swizzling", isOn: $runner.swizzleTextures)
             }
 
@@ -240,6 +264,18 @@ struct ContentView: View {
                 PspScreenPreview(theme: runner.hudTheme, preset: runner.controlPreset)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
+                HStack {
+                    Text("Want a printable button diagram, preset comparison, and Pip-Boy cheat sheet?")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        runner.openControlsGuidePdf()
+                    } label: {
+                        Label("Open Controls Guide (PDF)", systemImage: "doc.richtext.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(runner.bundledControlsGuideURL == nil)
+                }
             }
 
             SectionCard("PSP Control Preset & HUD Theme") {
@@ -420,25 +456,23 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & Honest Status
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.5.0)",
-                        subtitle: "Original Mojave Act I Map & Storyline (Doc Mitchell → Goodsprings → Primm → Novac → Boulder City → New Vegas Strip & The Tops) + Multi-Format Folder / ISO / CSO / ZSO Exporter.") {
-                roadmapRow("Multi-Format PSP Exporter (Folder / ISO / CSO / ZSO)", "Working (v0.5)", .green,
+            SectionCard("Current Implementation Status (v0.6.0)",
+                        subtitle: "Original Character Models & Smart PSP Hardware Textures (CLUT8 + 3-Level Mipmaps + Mitchell-Netravali Sharpening + Directional Sun Lighting) + Illustrated 4-Page PDF Controls Guide.") {
+                roadmapRow("Original Character .pmdl Models & World Textures", "Working (v0.6)", .green,
+                           "Binds extracted character/armor/creature .pmdl meshes onto Courier 6 & Mojave NPCs with Mojave directional GU_LIGHT0 shading.")
+                roadmapRow("PSP Hardware CLUT8 (GU_PSM_T8) & 3-Level Mipmaps", "Working (v0.6)", .green,
+                           "Median-Cut 256-color 32-bit palettes (50% less VRAM than 16-bit), Mitchell-Netravali + unsharp sharpening, Bayer dithering & non-diffuse skipping.")
+                roadmapRow("Illustrated 4-Page PDF Controls Guide", "Working (v0.6)", .green,
+                           "Vector PSP-2000/3000 diagram, 3-preset table, V.A.T.S./Pip-Boy reference & Folder/ISO/CSO/ZSO setup embedded in app & DMG.")
+                roadmapRow("Multi-Format PSP Exporter (Folder / ISO / CSO / ZSO)", "Working", .green,
                            "Generates PSP/GAME/FNVPSP folders plus bootable UMD .iso, zlib .cso, and LZ4 .zso disc images + standalone converter.")
-                roadmapRow("Original Mojave Act I Map (6 Zones + 4 Interiors)", "Working (v0.5)", .green,
-                           "Distinct 3D layouts & landmarks: Doc Mitchell's House, Goodsprings, Prospector Saloon, Primm (Bison Steve + Vikki & Vance), Novac (Dinky T-Rex), Boulder City, New Vegas Strip (Lucky 38 + The Tops).")
-                roadmapRow("Main Story Chain & Side Quests", "Working (v0.5)", .green,
-                           "Ain't That a Kick in the Head → They Went That-a-Way → Benny confrontation for the Platinum Chip + Ghost Town Gunfight, My Kind of Town, Boulder City Showdown.")
-                roadmapRow("2D Mojave Pip-Boy World Map & Fast Travel", "Working (v0.5)", .green,
-                           "Interactive Mojave tactical map with I-15 / US-95 highways, quest objective markers, location discovery & 5 DLC zones.")
-                roadmapRow("Single Apple Silicon macOS .app Builder", "Working", .green,
-                           "Embeds arm64 fnv-pipeline, cross-compiled EBOOT.PBP (disc0:/ + ms0:/ aware), and psp_image_export.py.")
-                roadmapRow("SteamCMD Downloader & BSA v104 Extractor", "Working", .green,
-                           "Official SteamCMD (AppID 22380 + 5 DLCs) + zlib extraction of DDS/NIF/KF/Audio.")
-                roadmapRow("DDS Swizzler, NIF Decimator & Real .kf Decoder", "Working", .green,
-                           "16B×8R GE swizzled .ptex, decimated .pmdl, and NiTransformData quaternion .panm curves.")
+                roadmapRow("Original Mojave Act I Map (10 Zones + 4 Interiors)", "Working", .green,
+                           "Doc Mitchell's House, Goodsprings, Prospector Saloon, Primm (Bison Steve + Vikki & Vance), Novac (Dinky T-Rex), Boulder City, New Vegas Strip & The Tops.")
+                roadmapRow("Act I Main Storyline & Side Quests", "Working", .green,
+                           "Ain't That a Kick in the Head → They Went That-a-Way → Benny / Platinum Chip + Ghost Town Gunfight, My Kind of Town, Boulder City Showdown.")
                 roadmapRow("Core FNV RPG: Factions, Perks, Barter, Limbs & Saves", "Working", .green,
-                           "Fame/Infamy titles, 8 perks, Level-Up, Barter (Chet/Trudy/Cliff/Layla), Limb CND/RAD, persistent ms0:/ saves & pspaudio SFX.")
-                roadmapRow("Hardware Testing, MP3 Radio & GECK Script VM", "Next (v0.6)", .orange,
+                           "7 FNV factions, 8 perks, Level-Up, Barter (That Gun / Cowboy Repeater), Limb CND/RAD, UMD-safe ms0:/ saves & pspaudio SFX.")
+                roadmapRow("Hardware Testing, MP3 Radio & GECK Script VM", "Next (v0.7)", .orange,
                            "Real PSP/PPSSPP profiling, streamed MP3 radio/voice playback & clean-room MIPS GECK script VM.")
             }
         }

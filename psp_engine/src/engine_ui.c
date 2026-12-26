@@ -177,18 +177,18 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text(74, 54, 3, acc, "FALLOUT");
     hud_text(82, 78, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 HYBRID PORT  V0.5.0");
+    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 HYBRID PORT  V0.6.0");
 
     hud_rect(60, 114, 360, 44, 0xC40A0806u);
     hud_frame(60, 114, 360, 44, acc);
-    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u DOORS:%u PMAP:%u",
+    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u CLUT8:%u",
              (unsigned)s->manifest.plugin_count, (unsigned)s->manifest.cell_count,
-             (unsigned)s->manifest.pref_door_count, (unsigned)s->manifest.pmap_count);
+             (unsigned)s->manifest.char_models_loaded, (unsigned)s->manifest.tex_clut8_count);
     hud_text(70, 123, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "DLG:%u/%u PMDL:%s PTEX:%s KF:%s",
-             (unsigned)s->manifest.dlg_topic_count, (unsigned)s->manifest.dlg_line_count,
+    snprintf(buf, sizeof(buf), "PMDL:%s PTEX:%s MIP:%u KF:%s",
              s->manifest.has_custom_pmdl ? "YES" : "DEMO",
              s->manifest.has_ground_ptex ? "VRAM" : "PROC",
+             (unsigned)s->manifest.tex_mipmapped_count,
              s->manifest.panm_decoded_real_kf ? "REAL" : (s->manifest.has_baked_panm ? "BAKE" : "PROC"));
     hud_text(70, 139, 1, 0xFFD8D8D8u, buf);
 
@@ -531,7 +531,7 @@ void engine_ui_draw_hud(const EngineState *s) {
                          s->inventory.items[ii].weight * s->inventory.items[ii].quantity);
                 hud_text(46, 82 + ii * 14, 1, 0xFFFFFFFFu, buf);
             }
-            hud_text(46, 186, 1, 0xFF78FF4Au, "[UP] STIM  [SQ] REPAIR(15C)  [ACT] RADAWAY  [TRI] SWAP");
+            hud_text(46, 186, 1, 0xFF78FF4Au, "[UP] STIM  [DN/TRI] SWAP  [RLD] REPAIR(15C)  [R] RADAWAY");
         } else if (s->pipboy_tab == 2) {
             snprintf(buf, sizeof(buf), "QUESTS  CHIP:%s  DOORS:%u",
                      s->has_platinum_chip ? "RECOVERED" : "STOLEN",
@@ -619,7 +619,7 @@ void engine_ui_draw_hud(const EngineState *s) {
             hud_text(46, 166, 1, 0xFFD0D0D0u, "PSPAUDIO SFX MIXER: ACTIVE (44.1 KHZ STEREO)");
             hud_text(46, 186, 1, 0xFF78FF4Au, "[R/UP] CYCLE STATION");
         }
-        hud_text(46, 210, 1, 0xFFD0D0D0u, "[L/R] TAB   [SELECT] CLOSE");
+        hud_text(46, 210, 1, 0xFFD0D0D0u, "[LEFT/RIGHT] TAB   [SELECT] CLOSE");
     }
 
     /* Interactive Save / Load Pause Menu */

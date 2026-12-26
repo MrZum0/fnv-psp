@@ -77,23 +77,37 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->indices = idx;
     m->tex_slot = -1;
 
-#ifdef TARGET_PSP
     if (mh.texture_name[0]) {
         char tp[512];
-        snprintf(tp, sizeof(tp), "%s/%s", s->data_dir, mh.texture_name);
         FnvPspTexHeader th;
         uint8_t *px = NULL;
-        if (assets_load_ptex_file(tp, &th, &px) == 0) {
+        snprintf(tp, sizeof(tp), "%s/%s", s->data_dir, mh.texture_name);
+        int loaded_tex = (assets_load_ptex_file(tp, &th, &px) == 0);
+        if (!loaded_tex && strncmp(mh.texture_name, "textures/", 9) != 0) {
+            snprintf(tp, sizeof(tp), "%s/textures/%s", s->data_dir, mh.texture_name);
+            loaded_tex = (assets_load_ptex_file(tp, &th, &px) == 0);
+        }
+        if (loaded_tex) {
+            if (th.format == FNVPSP_PSM_T8 || (th.flags & FNVPSP_PTEX_FLAG_HAS_CLUT)) {
+                s->manifest.tex_clut8_count++;
+            }
+            if (th.mip_levels > 1 || (th.flags & FNVPSP_PTEX_FLAG_MIPMAPPED)) {
+                s->manifest.tex_mipmapped_count++;
+            }
+#ifdef TARGET_PSP
             m->tex_slot = engine_gfx_upload_ptex_lru(mh.texture_name, &th, px);
             if (m->tex_slot >= 0) s->manifest.vram_tex_used_bytes += th.data_size;
+#endif
             free(px);
         }
     }
-#endif
 
     s->manifest.has_custom_pmdl = 1;
     s->manifest.custom_pmdl_verts += mh.vertex_count;
     s->manifest.custom_pmdl_tris += mh.index_count / 3;
+    if (mh.flags & FNVPSP_PMDL_FLAG_CHARACTER) {
+        s->manifest.char_models_loaded++;
+    }
     return slot;
 }
 
@@ -297,9 +311,105 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
                 e->home_x = px; e->home_z = pz;
                 e->stats.hp = 120; e->stats.hp_max = 120; e->stats.dt = 4;
                 e->stats.level = (am && am->stat_a > 0) ? am->stat_a : 2;
+                e->model_idx = (am && am->model_path[0]) ? assets_load_pmdl_cached(s, am->model_path) : -1;
                 bound++;
             }
         }
     }
     return bound;
+}
+
+static int try_load_first_pmdl(EngineState *s, const char *const *candidates, int count) {
+    for (int i = 0; i < count; i++) {
+        int slot = assets_load_pmdl_cached(s, candidates[i]);
+        if (slot >= 0) return slot;
+    }
+    return -1;
+}
+
+void assets_bind_character_models(EngineState *s) {
+    if (!s->data_dir[0]) return;
+
+    static const char *const kCourierPaths[] = {
+        "meshes/armor/vault21/vault21m.pmdl",
+        "meshes/characters/_male/upperbody.pmdl",
+        "meshes/characters/courier_vault21.pmdl"
+    };
+    static const char *const kRaiderPaths[] = {
+        "meshes/armor/powderganger/outfitm.pmdl",
+        "meshes/armor/raider/raider01m.pmdl",
+        "meshes/characters/raider_ganger.pmdl",
+        "meshes/characters/_male/upperbody.pmdl"
+    };
+    static const char *const kSecuritronPaths[] = {
+        "meshes/creatures/securitron/securitron.pmdl",
+        "meshes/characters/securitron_victor.pmdl"
+    };
+    static const char *const kBennyPaths[] = {
+        "meshes/armor/benny/bennysuitm.pmdl",
+        "meshes/characters/benny_suit.pmdl",
+        "meshes/characters/courier_vault21.pmdl"
+    };
+
+    int m_courier = try_load_first_pmdl(s, kCourierPaths, 3);
+    int m_raider  = try_load_first_pmdl(s, kRaiderPaths, 4);
+    int m_sec     = try_load_first_pmdl(s, kSecuritronPaths, 2);
+    int m_benny   = try_load_first_pmdl(s, kBennyPaths, 3);
+
+    if (m_courier >= 0) s->player_model_idx = m_courier;
+
+    for (int i = 0; i < s->enemy_count; i++) {
+        ActorEntity *e = &s->enemies[i];
+        if (!e->active) continue;
+        /* 1. Try exact NPC_ name match from extracted world_assets.pmap first */
+        if (e->model_idx < 0) {
+            for (int mi = 0; mi < s->asset_map_count; mi++) {
+                if ((memcmp(s->asset_map[mi].rec_type, "NPC_", 4) == 0 ||
+                     memcmp(s->asset_map[mi].rec_type, "CREA", 4) == 0) &&
+                    s->asset_map[mi].model_path[0] &&
+                    s->asset_map[mi].name[0] &&
+                    strcasecmp(s->asset_map[mi].name, e->name) == 0) {
+                    int mslot = assets_load_pmdl_cached(s, s->asset_map[mi].model_path);
+                    if (mslot >= 0) { e->model_idx = mslot; break; }
+                }
+            }
+        }
+        /* 2. Archetype character .pmdl fallback (Securitron / Benny / Raider / Humanoid) */
+        if (e->model_idx < 0) {
+            if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") ||
+                strstr(e->name, "SECURITRON") || strstr(e->name, "SLIMM") ||
+                strstr(e->name, "VENDORTRON")) {
+                e->model_idx = m_sec;
+            } else if (strstr(e->name, "BENNY")) {
+                e->model_idx = m_benny;
+            } else if (e->is_hostile) {
+                e->model_idx = (m_raider >= 0) ? m_raider : m_courier;
+            } else {
+                e->model_idx = m_courier;
+            }
+        }
+    }
+
+    /* Bind architectural building diffuse texture (e.g. saloon_wood.ptex) into VRAM */
+    if (s->world_tex_slot < 0) {
+        char wp[512];
+        snprintf(wp, sizeof(wp), "%s/textures/architecture/saloon_wood.ptex", s->data_dir);
+        FnvPspTexHeader th;
+        uint8_t *px = NULL;
+        if (assets_load_ptex_file(wp, &th, &px) == 0) {
+            if (th.format == FNVPSP_PSM_T8 || (th.flags & FNVPSP_PTEX_FLAG_HAS_CLUT)) {
+                s->manifest.tex_clut8_count++;
+            }
+            if (th.mip_levels > 1 || (th.flags & FNVPSP_PTEX_FLAG_MIPMAPPED)) {
+                s->manifest.tex_mipmapped_count++;
+            }
+#ifdef TARGET_PSP
+            s->world_tex_slot = engine_gfx_upload_ptex_lru("saloon_wood", &th, px);
+            if (s->world_tex_slot >= 0) s->manifest.vram_tex_used_bytes += th.data_size;
+#else
+            s->world_tex_slot = 1;
+#endif
+            free(px);
+        }
+    }
 }

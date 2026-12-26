@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 5
+#define FNVPSP_VERSION_MINOR 6
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -46,12 +46,16 @@ typedef enum FnvPspTexFormat {
     FNVPSP_PSM_5650 = 0, /* RGB565 (16 bpp, opaque) */
     FNVPSP_PSM_5551 = 1, /* RGBA5551 (16 bpp, 1-bit alpha cutout) */
     FNVPSP_PSM_4444 = 2, /* RGBA4444 (16 bpp, 4-bit alpha) */
-    FNVPSP_PSM_8888 = 3  /* RGBA8888 (32 bpp, high quality UI) */
+    FNVPSP_PSM_8888 = 3, /* RGBA8888 (32 bpp, high quality UI) */
+    FNVPSP_PSM_T8   = 5  /* 8-bit Palettized CLUT8 (GU_PSM_T8: 1024B RGBA8888 CLUT + 8bpp swizzled) */
 } FnvPspTexFormat;
 
 #define FNVPSP_PTEX_FLAG_ALPHA_CUTOUT (1u << 0)
 #define FNVPSP_PTEX_FLAG_UI_SPRITE    (1u << 1)
 #define FNVPSP_PTEX_FLAG_SWIZZLED     (1u << 2)
+#define FNVPSP_PTEX_FLAG_HAS_CLUT     (1u << 3) /* 1024-byte RGBA8888 palette precedes mip 0 */
+#define FNVPSP_PTEX_FLAG_MIPMAPPED    (1u << 4) /* mip_levels > 1 stored consecutively */
+#define FNVPSP_PTEX_FLAG_CHARACTER    (1u << 5) /* Character / armor / creature diffuse */
 
 typedef struct FnvPspTexHeader {
     uint32_t magic;       /* FNVPSP_MAGIC_PTEX */
@@ -87,10 +91,11 @@ typedef struct FnvPspVertex {
     float    z;
 } FnvPspVertex;
 
-#define FNVPSP_PMDL_FLAG_NORMALS  (1u << 0)
-#define FNVPSP_PMDL_FLAG_UVS      (1u << 1)
-#define FNVPSP_PMDL_FLAG_COLORS   (1u << 2)
+#define FNVPSP_PMDL_FLAG_NORMALS   (1u << 0)
+#define FNVPSP_PMDL_FLAG_UVS       (1u << 1)
+#define FNVPSP_PMDL_FLAG_COLORS    (1u << 2)
 #define FNVPSP_PMDL_FLAG_DECIMATED (1u << 3)
+#define FNVPSP_PMDL_FLAG_CHARACTER (1u << 4)
 
 typedef struct FnvPspModelHeader {
     uint32_t magic;              /* FNVPSP_MAGIC_PMDL */

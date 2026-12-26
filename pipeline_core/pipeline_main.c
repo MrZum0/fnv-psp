@@ -45,9 +45,13 @@ void fnv_default_options(PipelineOptions *opts) {
     opts->psp_model = 3000;
     opts->target_fps = 30;
     opts->max_world_tex = 128;
+    opts->max_char_tex = 128;
     opts->max_ui_tex = 256;
-    opts->tex_format = FNVPSP_PSM_4444;
+    opts->tex_format = FNVPSP_PSM_T8; /* CLUT8: 32-bit palette quality at HALF the VRAM of 16-bit! */
     opts->swizzle_textures = 1;
+    opts->enable_mipmaps = 1;
+    opts->enable_sharpen = 1;
+    opts->skip_non_diffuse = 1;
     opts->decimation_pct = 45;
     opts->audio_sample_rate = 22050;
     opts->audio_bitrate_kbps = 64;
@@ -222,6 +226,10 @@ static void convert_tex_tree(const char *src_dir, const char *dst_dir,
         if (S_ISDIR(st.st_mode)) {
             convert_tex_tree(spath, dpath, opts, stats);
         } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".dds")) {
+            if (opts->skip_non_diffuse && tex_is_non_diffuse_map(spath)) {
+                stats->tex_skipped++;
+                continue;
+            }
             char out_ptex[2048];
             snprintf(out_ptex, sizeof(out_ptex), "%s", dpath);
             char *dot = strrchr(out_ptex, '.');
@@ -234,12 +242,24 @@ static void convert_tex_tree(const char *src_dir, const char *dst_dir,
 
             int is_ui = (strstr(spath, "interface") != NULL || strstr(spath, "Interface") != NULL ||
                          strstr(spath, "hud") != NULL || strstr(spath, "pipboy") != NULL);
-            int max_dim = is_ui ? opts->max_ui_tex : opts->max_world_tex;
+            int is_char = (strstr(spath, "characters") != NULL || strstr(spath, "Characters") != NULL ||
+                           strstr(spath, "armor") != NULL || strstr(spath, "Armor") != NULL ||
+                           strstr(spath, "creatures") != NULL || strstr(spath, "Creatures") != NULL ||
+                           strstr(spath, "weapons") != NULL || strstr(spath, "Weapons") != NULL);
+            int is_clutter = (strstr(spath, "clutter") != NULL || strstr(spath, "Clutter") != NULL ||
+                              strstr(spath, "junk") != NULL || strstr(spath, "debris") != NULL);
+
+            int max_dim = opts->max_world_tex;
+            if (is_ui) max_dim = opts->max_ui_tex;
+            else if (is_char) max_dim = opts->max_char_tex;
+            else if (is_clutter && max_dim > 64) max_dim = max_dim / 2;
+
             stats->tex_src_bytes += (uint64_t)st.st_size;
 
             TexConvertStats ts;
-            if (tex_convert_dds_to_ptex(spath, out_ptex, max_dim, opts->tex_format,
-                                        opts->swizzle_textures, is_ui, &ts) == 0) {
+            if (tex_convert_dds_to_ptex_ex(spath, out_ptex, max_dim, opts->tex_format,
+                                           opts->swizzle_textures, is_ui, is_char,
+                                           opts->enable_mipmaps, opts->enable_sharpen, &ts) == 0) {
                 stats->tex_converted++;
                 stats->tex_dst_bytes += ts.dst_bytes;
             } else {
@@ -470,15 +490,17 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
              stats->audio_converted, stats->audio_skipped, stats->audio_failed);
     fnv_emit_stage("audio", "done", aud_msg);
 
-    /* Compute PSP-2000/3000 runtime memory estimate */
-    uint64_t bpp_factor = (opts->tex_format == FNVPSP_PSM_8888) ? 4 : 2;
+    /* Compute PSP-2000/3000 runtime memory estimate (accounting for CLUT8 1bpp + mips!) */
+    double bpp_factor = (opts->tex_format == FNVPSP_PSM_T8) ? 1.15 :
+                        ((opts->tex_format == FNVPSP_PSM_8888) ? 4.0 : 2.0);
+    double mip_mult = opts->enable_mipmaps ? 1.31 : 1.0;
     uint64_t vram_fb = 512ull * 272 * 2 * 3; /* double buffer + 16-bit depth (~835 KB) */
-    uint64_t active_tex_vram = (uint64_t)opts->max_world_tex * (uint64_t)opts->max_world_tex * bpp_factor * 16ull;
+    uint64_t active_tex_vram = (uint64_t)((double)opts->max_world_tex * (double)opts->max_world_tex * bpp_factor * mip_mult * 20.0);
     if (active_tex_vram > 1100ull * 1024) active_tex_vram = 1100ull * 1024;
     stats->est_peak_vram_bytes = vram_fb + active_tex_vram;
     stats->est_peak_ram_bytes = (6ull * 1024 * 1024) /* engine + GU lists + heap overhead */
                               + (8ull * 1024 * 1024) /* active cell geometry pool */
-                              + (uint64_t)opts->max_world_tex * (uint64_t)opts->max_world_tex * bpp_factor * 48ull
+                              + (uint64_t)((double)opts->max_world_tex * (double)opts->max_world_tex * bpp_factor * mip_mult * 48.0)
                               + (4ull * 1024 * 1024) /* streaming world index + strings */
                               + (2ull * 1024 * 1024); /* audio ring buffer */
 
@@ -567,6 +589,157 @@ static void make_synthetic_dds_dxt1(uint8_t **out_buf, size_t *out_len, uint32_t
     *out_len = sz;
 }
 
+static void make_synthetic_dds_rgba(const char *path, uint32_t w, uint32_t h, int style) {
+    /* Generate a detailed 256x256 uncompressed RGBA DDS texture (Mojave sand, wood, Vault 21, Raider, Securitron, Benny checkered suit) */
+    size_t sz = 128 + (size_t)w * h * 4;
+    uint8_t *b = (uint8_t *)calloc(sz, 1);
+    if (!b) return;
+    memcpy(b, "DDS ", 4);
+    b[4] = 124;
+    b[8] = 0x07; b[9] = 0x10;
+    b[12] = (uint8_t)(h & 0xFF); b[13] = (uint8_t)((h >> 8) & 0xFF);
+    b[16] = (uint8_t)(w & 0xFF); b[17] = (uint8_t)((w >> 8) & 0xFF);
+    b[76] = 32;
+    b[80] = 0x41; /* DDPF_RGB | DDPF_ALPHAPIXELS */
+    b[88] = 32;   /* 32 bpp */
+    b[92] = 0xFF; b[97] = 0xFF; b[102] = 0xFF; b[107] = 0xFF; /* R,G,B,A masks */
+    uint8_t *p = b + 128;
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t r = 180, g = 150, bl = 110, a = 255;
+            uint32_t grain = ((x * 73u ^ y * 131u) & 15u);
+            if (style == 0) { /* Weathered Saloon Wood Planks */
+                int seam = (y % 32 == 0 || y % 32 == 1);
+                r = (uint8_t)(seam ? 68 : 138 + grain);
+                g = (uint8_t)(seam ? 46 : 96 + (grain >> 1));
+                bl = (uint8_t)(seam ? 32 : 62 + (grain >> 2));
+            } else if (style == 1) { /* Vault 21 Courier Blue & Gold Jumpsuit */
+                int gold = (y > h / 3 && y < h / 3 + 22) || (x > w / 2 - 14 && x < w / 2 + 14 && y > h / 2 - 20 && y < h / 2 + 30);
+                r = (uint8_t)(gold ? 228 - grain : 36 + grain);
+                g = (uint8_t)(gold ? 182 - grain : 72 + grain);
+                bl = (uint8_t)(gold ? 48 : 148 + grain);
+            } else if (style == 2) { /* Powder Ganger Denim & Leather Vest */
+                int strap = ((x + y) % 48 < 8) || (y > h / 2 && y < h / 2 + 18);
+                r = (uint8_t)(strap ? 115 + grain : 66 + grain);
+                g = (uint8_t)(strap ? 82 + (grain >> 1) : 78 + grain);
+                bl = (uint8_t)(strap ? 54 : 112 + grain);
+            } else if (style == 3) { /* Securitron Victor Brushed Steel + Cowboy CRT Screen */
+                int screen = (x > w / 4 && x < (w * 3) / 4 && y > h / 5 && y < (h * 3) / 5);
+                if (screen) {
+                    int hat = (y < h / 3 && x > w / 3 && x < (w * 2) / 3);
+                    r = (uint8_t)(hat ? 42 : 76 + grain);
+                    g = (uint8_t)(hat ? 92 : 198 + grain);
+                    bl = (uint8_t)(hat ? 54 : 112 + grain);
+                } else {
+                    r = (uint8_t)(122 + grain); g = (uint8_t)(128 + grain); bl = (uint8_t)(136 + grain);
+                }
+            } else { /* Benny's Iconic Checkered Black & White Suit */
+                int chk = (((x / 16) + (y / 16)) & 1);
+                r = (uint8_t)(chk ? 232 - grain : 38 + grain);
+                g = (uint8_t)(chk ? 230 - grain : 38 + grain);
+                bl = (uint8_t)(chk ? 226 - grain : 42 + grain);
+            }
+            size_t i = ((size_t)y * w + x) * 4;
+            p[i + 0] = r; p[i + 1] = g; p[i + 2] = bl; p[i + 3] = a;
+        }
+    }
+    FILE *fp = fopen(path, "wb");
+    if (fp) { fwrite(b, 1, sz, fp); fclose(fp); }
+    free(b);
+}
+
+static void add_box_to_nif_arrays(float *vx, float *vy, float *vz, float *nx, float *ny, float *nz,
+                                  float *uu, float *vv, uint16_t *tris, uint16_t *vc, uint16_t *tc,
+                                  float cx, float y0, float cz, float sx, float sy, float sz) {
+    static const float face_p[6][4][3] = {
+        {{-0.5f,0, 0.5f},{ 0.5f,0, 0.5f},{ 0.5f,1, 0.5f},{-0.5f,1, 0.5f}}, /* +Z */
+        {{ 0.5f,0,-0.5f},{-0.5f,0,-0.5f},{-0.5f,1,-0.5f},{ 0.5f,1,-0.5f}}, /* -Z */
+        {{ 0.5f,0, 0.5f},{ 0.5f,0,-0.5f},{ 0.5f,1,-0.5f},{ 0.5f,1, 0.5f}}, /* +X */
+        {{-0.5f,0,-0.5f},{-0.5f,0, 0.5f},{-0.5f,1, 0.5f},{-0.5f,1,-0.5f}}, /* -X */
+        {{-0.5f,1, 0.5f},{ 0.5f,1, 0.5f},{ 0.5f,1,-0.5f},{-0.5f,1,-0.5f}}, /* +Y */
+        {{-0.5f,0,-0.5f},{ 0.5f,0,-0.5f},{ 0.5f,0, 0.5f},{-0.5f,0, 0.5f}}, /* -Y */
+    };
+    static const float face_n[6][3] = {
+        {0,0,1},{0,0,-1},{1,0,0},{-1,0,0},{0,1,0},{0,-1,0}
+    };
+    static const float fuv[4][2] = {{0,1},{1,1},{1,0},{0,0}};
+    for (int f = 0; f < 6; f++) {
+        uint16_t b = *vc;
+        for (int k = 0; k < 4; k++) {
+            uint16_t idx = (*vc)++;
+            vx[idx] = cx + face_p[f][k][0] * sx;
+            vy[idx] = y0 + face_p[f][k][1] * sy;
+            vz[idx] = cz + face_p[f][k][2] * sz;
+            nx[idx] = face_n[f][0]; ny[idx] = face_n[f][1]; nz[idx] = face_n[f][2];
+            uu[idx] = fuv[k][0]; vv[idx] = fuv[k][1];
+        }
+        tris[(*tc) * 3 + 0] = b; tris[(*tc) * 3 + 1] = (uint16_t)(b + 1); tris[(*tc) * 3 + 2] = (uint16_t)(b + 2); (*tc)++;
+        tris[(*tc) * 3 + 0] = b; tris[(*tc) * 3 + 1] = (uint16_t)(b + 2); tris[(*tc) * 3 + 2] = (uint16_t)(b + 3); (*tc)++;
+    }
+}
+
+static void make_synthetic_character_nif(const char *path, const char *emb_tex, int is_securitron) {
+    /* Build a proper multi-part humanoid or Securitron NIF v20.2.0.7 mesh (Y-up 0..1.75m) */
+    float vx[256], vy[256], vz[256], nx[256], ny[256], nz[256], uu[256], vv[256];
+    uint16_t tris[512 * 3];
+    uint16_t nverts = 0, ntris = 0;
+    if (is_securitron) {
+        /* Mono-wheel base, central chassis screen, wide shoulders, gun arms */
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.0f, 0.00f, 0.0f, 0.34f, 0.48f, 0.42f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.0f, 0.48f, 0.0f, 0.68f, 0.92f, 0.48f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris, -0.46f, 0.85f, 0.0f, 0.24f, 0.50f, 0.28f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.46f, 0.85f, 0.0f, 0.24f, 0.50f, 0.28f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.0f, 1.40f, 0.0f, 0.22f, 0.24f, 0.22f);
+    } else {
+        /* Humanoid: 2 legs, torso, 2 arms, shoulders, head */
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris, -0.15f, 0.00f, 0.0f, 0.20f, 0.74f, 0.22f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.15f, 0.00f, 0.0f, 0.20f, 0.74f, 0.22f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.00f, 0.74f, 0.0f, 0.50f, 0.66f, 0.28f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris, -0.35f, 0.80f, 0.0f, 0.16f, 0.56f, 0.18f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.35f, 0.80f, 0.0f, 0.16f, 0.56f, 0.18f);
+        add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.00f, 1.41f, 0.0f, 0.30f, 0.34f, 0.30f);
+    }
+
+    FILE *blk = tmpfile();
+    if (!blk) return;
+    wr_u32(blk, 0);
+    wr_u16(blk, nverts);
+    fputc(0, blk); fputc(0, blk); fputc(1, blk);
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, vx[i]); wr_f32(blk, vy[i]); wr_f32(blk, vz[i]); }
+    wr_u16(blk, 1); wr_u32(blk, 0);
+    fputc(1, blk);
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, nx[i]); wr_f32(blk, ny[i]); wr_f32(blk, nz[i]); }
+    wr_f32(blk, 0.0f); wr_f32(blk, 0.88f); wr_f32(blk, 0.0f); wr_f32(blk, 0.95f);
+    fputc(0, blk);
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, uu[i]); wr_f32(blk, vv[i]); }
+    wr_u16(blk, 0); wr_u32(blk, 0);
+    wr_u16(blk, ntris); wr_u32(blk, (uint32_t)ntris * 3);
+    fputc(1, blk);
+    for (uint16_t i = 0; i < ntris * 3; i++) wr_u16(blk, tris[i]);
+    long bsz = ftell(blk);
+    fseek(blk, 0, SEEK_SET);
+    uint8_t *bdata = (uint8_t *)malloc((size_t)bsz);
+    fread(bdata, 1, (size_t)bsz, blk);
+    fclose(blk);
+
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(bdata); return; }
+    const char *hdr = "Gamebryo File Format, Version 20.2.0.7\n";
+    fwrite(hdr, 1, strlen(hdr), f);
+    wr_u32(f, 0x14020007u); fputc(1, f); wr_u32(f, 11); wr_u32(f, 1); wr_u32(f, 34);
+    fputc(0, f); fputc(0, f); fputc(0, f);
+    wr_u16(f, 1);
+    const char *tname = "NiTriShapeData";
+    wr_u32(f, (uint32_t)strlen(tname)); fwrite(tname, 1, strlen(tname), f);
+    wr_u16(f, 0); wr_u32(f, (uint32_t)bsz);
+    wr_u32(f, 1); wr_u32(f, (uint32_t)strlen(emb_tex));
+    wr_u32(f, (uint32_t)strlen(emb_tex)); fwrite(emb_tex, 1, strlen(emb_tex), f);
+    wr_u32(f, 0);
+    fwrite(bdata, 1, (size_t)bsz, f);
+    free(bdata);
+    fclose(f);
+}
+
 static void make_synthetic_nif(const char *path) {
     FILE *f = fopen(path, "wb");
     if (!f) return;
@@ -633,8 +806,8 @@ static void make_synthetic_nif(const char *path) {
     fwrite(tname, 1, strlen(tname), f);
     wr_u16(f, 0);         /* block 0 type index */
     wr_u32(f, (uint32_t)bsz);
-    /* Embed a BSShaderTextureSet-like diffuse path string in NIF string table */
-    const char *emb_tex = "textures\\landscape\\mojave_sand.dds";
+    /* Embed a BSShaderTextureSet diffuse path string in NIF string table */
+    const char *emb_tex = "textures\\architecture\\saloon_wood.dds";
     wr_u32(f, 1); wr_u32(f, (uint32_t)strlen(emb_tex));
     wr_u32(f, (uint32_t)strlen(emb_tex));
     fwrite(emb_tex, 1, strlen(emb_tex), f);
@@ -672,8 +845,10 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     free(buf); buf = NULL; len = 0;
 
     const char *npc = "DocMitchell";
+    const char *npc_modl = "meshes\\characters\\courier_vault21.nif";
     write_sub(&buf, &len, "EDID", npc, (uint16_t)(strlen(npc) + 1));
     write_sub(&buf, &len, "FULL", "Doc Mitchell", 13);
+    write_sub(&buf, &len, "MODL", npc_modl, (uint16_t)(strlen(npc_modl) + 1));
     write_rec(f, "NPC_", base_id + 3, buf, (uint32_t)len, 0);
     free(buf); buf = NULL; len = 0;
 
@@ -811,9 +986,15 @@ static void make_synthetic_bsa(const char *path, const uint8_t *dds, size_t dds_
 
 int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     fs_mkdir_p(out_data_dir);
-    char meshes_dir[1280], bsa_path[1280], nif_path[1280];
+    char meshes_dir[1280], chars_dir[1280], tex_arch[1280], tex_char[1280], bsa_path[1280], nif_path[1280], tp[1280];
     snprintf(meshes_dir, sizeof(meshes_dir), "%s/meshes/architecture", out_data_dir);
+    snprintf(chars_dir, sizeof(chars_dir), "%s/meshes/characters", out_data_dir);
+    snprintf(tex_arch, sizeof(tex_arch), "%s/textures/architecture", out_data_dir);
+    snprintf(tex_char, sizeof(tex_char), "%s/textures/characters", out_data_dir);
     fs_mkdir_p(meshes_dir);
+    fs_mkdir_p(chars_dir);
+    fs_mkdir_p(tex_arch);
+    fs_mkdir_p(tex_char);
 
     uint8_t *dds = NULL; size_t dds_len = 0;
     make_synthetic_dds_dxt1(&dds, &dds_len, 256, 256);
@@ -821,12 +1002,27 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     make_synthetic_bsa(bsa_path, dds, dds_len);
     free(dds);
 
+    /* Generate rich 256x256 character & world diffuse DDS textures (+ a _n.dds normal map to test skipping) */
+    snprintf(tp, sizeof(tp), "%s/saloon_wood.dds", tex_arch);        make_synthetic_dds_rgba(tp, 256, 256, 0);
+    snprintf(tp, sizeof(tp), "%s/saloon_wood_n.dds", tex_arch);      make_synthetic_dds_rgba(tp, 256, 256, 0);
+    snprintf(tp, sizeof(tp), "%s/courier_vault21.dds", tex_char);    make_synthetic_dds_rgba(tp, 256, 256, 1);
+    snprintf(tp, sizeof(tp), "%s/raider_ganger.dds", tex_char);      make_synthetic_dds_rgba(tp, 256, 256, 2);
+    snprintf(tp, sizeof(tp), "%s/securitron_victor.dds", tex_char);  make_synthetic_dds_rgba(tp, 256, 256, 3);
+    snprintf(tp, sizeof(tp), "%s/benny_suit.dds", tex_char);         make_synthetic_dds_rgba(tp, 256, 256, 4);
+
+    /* Architecture + 4 Character NIF v20.2.0.7 models with embedded diffuse paths */
     snprintf(nif_path, sizeof(nif_path), "%s/goodsprings_saloon.nif", meshes_dir);
     make_synthetic_nif(nif_path);
+    snprintf(nif_path, sizeof(nif_path), "%s/courier_vault21.nif", chars_dir);
+    make_synthetic_character_nif(nif_path, "textures\\characters\\courier_vault21.dds", 0);
+    snprintf(nif_path, sizeof(nif_path), "%s/raider_ganger.nif", chars_dir);
+    make_synthetic_character_nif(nif_path, "textures\\characters\\raider_ganger.dds", 0);
+    snprintf(nif_path, sizeof(nif_path), "%s/securitron_victor.nif", chars_dir);
+    make_synthetic_character_nif(nif_path, "textures\\characters\\securitron_victor.dds", 1);
+    snprintf(nif_path, sizeof(nif_path), "%s/benny_suit.nif", chars_dir);
+    make_synthetic_character_nif(nif_path, "textures\\characters\\benny_suit.dds", 0);
 
-    char chars_dir[1280], kf_path[1280];
-    snprintf(chars_dir, sizeof(chars_dir), "%s/meshes/characters", out_data_dir);
-    fs_mkdir_p(chars_dir);
+    char kf_path[1280];
     snprintf(kf_path, sizeof(kf_path), "%s/forward_walk.kf", chars_dir);
     FILE *kfp = fopen(kf_path, "wb");
     if (kfp) {
@@ -974,9 +1170,13 @@ int main(int argc, char **argv) {
             else if (strcmp(argv[i], "--eboot") == 0 && i + 1 < argc) snprintf(opts.eboot_path, sizeof(opts.eboot_path), "%s", argv[++i]);
             else if (strcmp(argv[i], "--psp-model") == 0 && i + 1 < argc) opts.psp_model = atoi(argv[++i]);
             else if (strcmp(argv[i], "--max-world-tex") == 0 && i + 1 < argc) opts.max_world_tex = atoi(argv[++i]);
+            else if (strcmp(argv[i], "--max-char-tex") == 0 && i + 1 < argc) opts.max_char_tex = atoi(argv[++i]);
             else if (strcmp(argv[i], "--max-ui-tex") == 0 && i + 1 < argc) opts.max_ui_tex = atoi(argv[++i]);
             else if (strcmp(argv[i], "--tex-fmt") == 0 && i + 1 < argc) opts.tex_format = atoi(argv[++i]);
             else if (strcmp(argv[i], "--no-swizzle") == 0) opts.swizzle_textures = 0;
+            else if (strcmp(argv[i], "--no-mipmaps") == 0) opts.enable_mipmaps = 0;
+            else if (strcmp(argv[i], "--no-sharpen") == 0) opts.enable_sharpen = 0;
+            else if (strcmp(argv[i], "--keep-non-diffuse") == 0) opts.skip_non_diffuse = 0;
             else if (strcmp(argv[i], "--decimation-pct") == 0 && i + 1 < argc) opts.decimation_pct = atoi(argv[++i]);
             else if (strcmp(argv[i], "--bsa-limit") == 0 && i + 1 < argc) opts.extract_bsa_limit = atoi(argv[++i]);
             else if (strcmp(argv[i], "--no-dlc") == 0) opts.include_dlc = 0;

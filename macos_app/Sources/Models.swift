@@ -42,6 +42,7 @@ enum PspModel: Int, CaseIterable, Identifiable {
 }
 
 enum TexFormatOption: Int, CaseIterable, Identifiable {
+    case clut8    = 5
     case rgba4444 = 2
     case rgba5551 = 1
     case rgb565   = 0
@@ -51,7 +52,8 @@ enum TexFormatOption: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .rgba4444: return "RGBA4444 (16-bit, Recommended)"
+        case .clut8:    return "CLUT8 Palettized (8-bit, Best Quality / Half VRAM — Recommended)"
+        case .rgba4444: return "RGBA4444 (16-bit Dithered)"
         case .rgba5551: return "RGBA5551 (16-bit Cutout Alpha)"
         case .rgb565:   return "RGB565 (16-bit Opaque)"
         case .rgba8888: return "RGBA8888 (32-bit, Heavy VRAM)"
@@ -59,7 +61,11 @@ enum TexFormatOption: Int, CaseIterable, Identifiable {
     }
 
     var bytesPerPixel: Double {
-        self == .rgba8888 ? 4.0 : 2.0
+        switch self {
+        case .clut8:    return 1.15
+        case .rgba8888: return 4.0
+        default:        return 2.0
+        }
     }
 }
 

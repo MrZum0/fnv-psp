@@ -245,7 +245,9 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             edid_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
         } else if (memcmp(st, "FULL", 4) == 0 && slen > 0) {
             full_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
-        } else if ((memcmp(st, "MODL", 4) == 0 || memcmp(st, "MOD2", 4) == 0) && slen > 0 && modl_id == UINT32_MAX) {
+        } else if ((memcmp(st, "MODL", 4) == 0 || memcmp(st, "MOD2", 4) == 0 ||
+                    memcmp(st, "MOD3", 4) == 0 || memcmp(st, "MOD4", 4) == 0) &&
+                   slen > 0 && modl_id == UINT32_MAX) {
             char norm[260];
             normalize_modl_to_pmdl((const char *)sd, slen, norm, sizeof(norm));
             if (norm[0]) modl_id = strpool_add(&ib->strings, norm, strlen(norm));

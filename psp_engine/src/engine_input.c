@@ -122,7 +122,7 @@ void engine_input_read_psp(const ControlConfig *cfg, InputState *out) {
         if (pressed & PSP_CTRL_SQUARE)   out->reload_pressed = 1;
         if (pressed & PSP_CTRL_CIRCLE)   out->crouch_toggled = 1;
         if (pressed & PSP_CTRL_TRIANGLE) out->swap_weapon_pressed = 1;
-        if (pressed & PSP_CTRL_CROSS)    out->jump_pressed = 1;
+        if (pressed & PSP_CTRL_CROSS)    { out->interact_pressed = 1; out->jump_pressed = 1; }
     }
 }
 #endif

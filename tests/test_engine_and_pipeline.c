@@ -177,7 +177,7 @@ static void test_act1_story_mojave_map_and_rpg(void) {
     printf("[PASS] Full Act I Story (Doc Mitchell->Goodsprings->Primm->Novac->Boulder->The Tops/Benny), RPG, Save/Load v2 & Audio\n");
 }
 
-static void test_v5_assets_and_real_kf(const char *data_dir) {
+static void test_v6_characters_clut8_mips_and_kf(const char *data_dir) {
     EngineState s;
     engine_init_defaults(&s);
     assert(engine_load_data_assets(&s, data_dir) == 0);
@@ -185,29 +185,57 @@ static void test_v5_assets_and_real_kf(const char *data_dir) {
     assert(s.manifest.pref_door_count == 6);
     assert(s.manifest.pref_ref_count == 18);
     assert(s.manifest.has_custom_pmdl == 1);
-    assert(strstr(s.models[0].hdr.texture_name, "mojave_sand.ptex") != NULL);
+    assert(strstr(s.models[0].hdr.texture_name, "saloon_wood.ptex") != NULL);
     assert(s.manifest.has_baked_panm == 1);
     assert(s.manifest.panm_decoded_real_kf == 1);
-    assert(s.travel_cell_count >= 10); /* All 10 Mojave + DLC zones preserved alongside ESM merge */
+    assert(s.travel_cell_count >= 10);
+
+    /* Verify v0.6.0 CLUT8 (GU_PSM_T8) + 3-level hardware mipmaps + non-diffuse _n.dds skipped */
+    assert(s.ground_tex_hdr.format == FNVPSP_PSM_T8);
+    assert((s.ground_tex_hdr.flags & FNVPSP_PTEX_FLAG_HAS_CLUT) != 0);
+    assert(s.ground_tex_hdr.mip_levels == 3);
+    assert(s.manifest.tex_clut8_count >= 4);
+    assert(s.manifest.tex_mipmapped_count >= 4);
+    char skipped_norm[512];
+    snprintf(skipped_norm, sizeof(skipped_norm), "%s/textures/architecture/saloon_wood_n.ptex", data_dir);
+    FILE *nfp = fopen(skipped_norm, "rb");
+    assert(nfp == NULL); /* _n.dds normal map must be skipped! */
+
+    /* Verify original character .pmdl models loaded & bound to Courier + NPCs! */
+    assert(s.manifest.char_models_loaded >= 4);
+    assert(s.player_model_idx >= 0);
+    assert(s.world_tex_slot >= 0);
 
     ActorPose pose;
     anim_sample_clip(&pose, &s.walk_clip, 1.57f, 0.0f);
     assert(pose.l_leg_pitch > 0.2f && pose.r_leg_pitch < -0.2f);
 
-    /* Exit Doc Mitchell's House into Goodsprings and verify cell_refs.pref binds XTEL door */
+    /* Exit Doc Mitchell's House into Goodsprings -> verify Victor (Securitron), Raiders & XTEL door bound */
     engine_exit_to_exterior(&s);
     int found_xtel = 0;
     for (int i = 0; i < s.prop_count; i++) {
         if (s.props[i].kind == 6 && s.props[i].dest_cell_id != 0) found_xtel = 1;
     }
     assert(found_xtel == 1);
+    int vic_idx = find_actor_by_substr(&s, "VICTOR");
+    assert(vic_idx >= 0 && s.enemies[vic_idx].model_idx >= 0);
+    assert(strstr(s.models[s.enemies[vic_idx].model_idx].rel_path, "securitron") != NULL);
+    int cobb_idx = find_actor_by_substr(&s, "JOE COBB");
+    assert(cobb_idx >= 0 && s.enemies[cobb_idx].model_idx >= 0);
+    assert(strstr(s.models[s.enemies[cobb_idx].model_idx].rel_path, "raider") != NULL);
+
+    /* Enter The Tops -> verify Benny bound to checkered-suit character .pmdl */
+    engine_enter_interior_id(&s, INT_THE_TOPS, "The Tops Casino");
+    int benny_idx = find_actor_by_substr(&s, "BENNY");
+    assert(benny_idx >= 0 && s.enemies[benny_idx].model_idx >= 0);
+    assert(strstr(s.models[s.enemies[benny_idx].model_idx].rel_path, "benny") != NULL);
 
     engine_free_assets(&s);
-    printf("[PASS] Real .kf NiTransformData decoding, 6 XTEL doors, 10 Mojave/DLC travel zones & asset streaming\n");
+    printf("[PASS] Original character .pmdl binding (Courier/Securitron/Raider/Benny), CLUT8 + 3-level mipmaps, _n.dds skip & .kf decoding\n");
 }
 
 int main(int argc, char **argv) {
     test_act1_story_mojave_map_and_rpg();
-    if (argc >= 2) test_v5_assets_and_real_kf(argv[1]);
+    if (argc >= 2) test_v6_characters_clut8_mips_and_kf(argv[1]);
     return 0;
 }

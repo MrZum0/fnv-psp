@@ -15,9 +15,13 @@ final class PipelineRunner: ObservableObject {
     @Published var pspModel: PspModel = .psp3000
     @Published var includeDLC: Bool = true
     @Published var maxWorldTex: Int = 128
+    @Published var maxCharTex: Int = 128
     @Published var maxUiTex: Int = 256
-    @Published var texFormat: TexFormatOption = .rgba4444
+    @Published var texFormat: TexFormatOption = .clut8
     @Published var swizzleTextures: Bool = true
+    @Published var enableMipmaps: Bool = true
+    @Published var enableSharpen: Bool = true
+    @Published var skipNonDiffuse: Bool = true
     @Published var decimationPct: Double = 45
     @Published var audioSampleRate: Int = 22050
     @Published var audioBitrate: Int = 64
@@ -85,6 +89,18 @@ final class PipelineRunner: ObservableObject {
         Bundle.main.url(forResource: "psp_image_export", withExtension: "py")
     }
 
+    var bundledControlsGuideURL: URL? {
+        Bundle.main.url(forResource: "FNV_PSP_Controls_Guide", withExtension: "pdf")
+    }
+
+    func openControlsGuidePdf() {
+        if let pdf = bundledControlsGuideURL {
+            NSWorkspace.shared.open(pdf)
+        } else {
+            lastError = "Embedded FNV_PSP_Controls_Guide.pdf missing from .app bundle."
+        }
+    }
+
     var hasAnyExportFormatSelected: Bool {
         exportFolder || exportISO || exportCSO || exportZSO
     }
@@ -100,15 +116,19 @@ final class PipelineRunner: ObservableObject {
 
     var estimatedRamMB: Double {
         let bpp = texFormat.bytesPerPixel
-        let texMB = (Double(maxWorldTex) * Double(maxWorldTex) * bpp * 48.0) / (1024.0 * 1024.0)
+        let mip = enableMipmaps ? 1.31 : 1.0
+        let avgDim = Double(maxWorldTex + maxCharTex) * 0.5
+        let texMB = (avgDim * avgDim * bpp * mip * 48.0) / (1024.0 * 1024.0)
         let geomMB = 8.0 * (decimationPct / 100.0 + 0.35)
         return 6.0 + geomMB + texMB + 4.0 + 2.0
     }
 
     var estimatedVramKB: Double {
         let bpp = texFormat.bytesPerPixel
+        let mip = enableMipmaps ? 1.31 : 1.0
+        let avgDim = Double(maxWorldTex + maxCharTex) * 0.5
         let fbKB = Double(512 * 272 * 2 * 3) / 1024.0
-        let texKB = min(1100.0, (Double(maxWorldTex) * Double(maxWorldTex) * bpp * 16.0) / 1024.0)
+        let texKB = min(1100.0, (avgDim * avgDim * bpp * mip * 20.0) / 1024.0)
         return fbKB + texKB
     }
 
@@ -354,6 +374,7 @@ final class PipelineRunner: ObservableObject {
             "--out", outputDir,
             "--psp-model", String(pspModel.rawValue),
             "--max-world-tex", String(maxWorldTex),
+            "--max-char-tex", String(maxCharTex),
             "--max-ui-tex", String(maxUiTex),
             "--tex-fmt", String(texFormat.rawValue),
             "--decimation-pct", String(Int(decimationPct)),
@@ -368,6 +389,9 @@ final class PipelineRunner: ObservableObject {
             args.append(contentsOf: ["--eboot", eboot.path])
         }
         if !swizzleTextures { args.append("--no-swizzle") }
+        if !enableMipmaps { args.append("--no-mipmaps") }
+        if !enableSharpen { args.append("--no-sharpen") }
+        if !skipNonDiffuse { args.append("--keep-non-diffuse") }
         if !includeDLC { args.append("--no-dlc") }
         if invertY { args.append("--invert-y") }
         if !enableAudioTranscode { args.append("--no-audio") }

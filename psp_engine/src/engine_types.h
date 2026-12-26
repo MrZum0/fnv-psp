@@ -170,6 +170,7 @@ typedef struct ActorEntity {
     float         home_z;
     float         patrol_angle;
     int           looted;
+    int           model_idx;     /* -1 = procedural rig, >=0 = loaded character .pmdl */
     ActorPose     pose;
 } ActorEntity;
 
@@ -297,6 +298,9 @@ typedef struct WorldManifestSummary {
     int      has_custom_pmdl;
     uint32_t custom_pmdl_verts;
     uint32_t custom_pmdl_tris;
+    uint32_t char_models_loaded;
+    uint32_t tex_clut8_count;
+    uint32_t tex_mipmapped_count;
     int      has_ground_ptex;
     int      has_baked_panm;
     int      panm_decoded_real_kf;
@@ -351,6 +355,8 @@ typedef struct EngineState {
     float                ap_regen_acc;
     int                  score_kills;
     int                  stimpaks_used;
+    int                  player_model_idx; /* -1 = procedural rig, >=0 = loaded Courier .pmdl */
+    int                  world_tex_slot;   /* -1 = untextured, >=0 = world building .ptex slot */
     ActorPose            player_pose;
     FnvActorStats        player_stats;
     FnvInventory         inventory;
@@ -451,6 +457,7 @@ int  assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t *
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name);
 void assets_populate_travel_defaults(EngineState *s);
 int  assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id);
+void assets_bind_character_models(EngineState *s);
 
 /* Dialogue (engine_dialogue.c) */
 void dialogue_init(EngineState *s);

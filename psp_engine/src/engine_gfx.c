@@ -15,7 +15,7 @@
 #define SCR_HEIGHT    272
 #define VRAM_FB_Z_END (BUF_WIDTH * SCR_HEIGHT * 6) /* 835,584 B: 2x 16-bit FB + 16-bit Z */
 #define VRAM_TOTAL    (2 * 1024 * 1024)
-#define MAX_TEX_SLOTS 16
+#define MAX_TEX_SLOTS 24
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[262144];
 
@@ -24,8 +24,12 @@ typedef struct VramTexSlot {
     uint32_t  last_use;
     char      tag[32];
     void     *vram_ptr;
-    uint16_t  width;
-    uint16_t  height;
+    void     *clut_ptr;
+    void     *mip_ptrs[3];
+    uint16_t  mip_w[3];
+    uint16_t  mip_h[3];
+    uint8_t   mip_levels;
+    uint8_t   has_clut;
     uint8_t   format;
     uint8_t   swizzled;
     uint32_t  bytes;
@@ -36,7 +40,7 @@ static uint32_t    g_vram_cursor = VRAM_FB_Z_END;
 static uint32_t    g_lru_tick = 1;
 
 typedef struct ColorVert { uint32_t color; float x, y, z; } ColorVert;
-typedef struct TexVert { float u, v; uint32_t color; float x, y, z; } TexVert;
+typedef struct TexVert   { float u, v; uint32_t color; float x, y, z; } TexVert;
 
 static const ColorVert kUnitCube[36] = {
     {0xFFFFFFFF, -0.5f, 0.0f,  0.5f}, {0xFFFFFFFF,  0.5f, 0.0f,  0.5f}, {0xFFFFFFFF,  0.5f, 1.0f,  0.5f},
@@ -63,7 +67,6 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
     if (!hdr || !pix || hdr->data_size == 0) return -1;
     uint32_t aligned = (hdr->data_size + 15u) & ~15u;
 
-    /* Reuse slot if already cached */
     for (int i = 0; i < MAX_TEX_SLOTS; i++) {
         if (g_tex_slots[i].used && tag && strcmp(g_tex_slots[i].tag, tag) == 0) {
             g_tex_slots[i].last_use = g_lru_tick++;
@@ -72,7 +75,7 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
     }
 
     int slot = -1;
-    void *dst = NULL;
+    uint8_t *dst = NULL;
     uint8_t *vram_base = (uint8_t *)sceGeEdramGetAddr();
 
     if (g_vram_cursor + aligned <= VRAM_TOTAL) {
@@ -85,7 +88,6 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
         }
     }
 
-    /* LRU eviction fallback: reuse oldest slot whose block is large enough */
     if (slot < 0) {
         uint32_t oldest = 0xFFFFFFFFu;
         for (int i = 0; i < MAX_TEX_SLOTS; i++) {
@@ -95,21 +97,45 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
             }
         }
         if (slot < 0) return -1;
-        dst = g_tex_slots[slot].vram_ptr;
+        dst = (uint8_t *)g_tex_slots[slot].vram_ptr;
     }
 
     memcpy(dst, pix, hdr->data_size);
     sceKernelDcacheWritebackRange(dst, aligned);
 
-    g_tex_slots[slot].used = 1;
-    g_tex_slots[slot].last_use = g_lru_tick++;
-    snprintf(g_tex_slots[slot].tag, sizeof(g_tex_slots[slot].tag), "%s", tag ? tag : "tex");
-    g_tex_slots[slot].vram_ptr = dst;
-    g_tex_slots[slot].width = hdr->width;
-    g_tex_slots[slot].height = hdr->height;
-    g_tex_slots[slot].format = hdr->format;
-    g_tex_slots[slot].swizzled = hdr->swizzled;
-    if (g_tex_slots[slot].bytes < aligned) g_tex_slots[slot].bytes = aligned;
+    VramTexSlot *t = &g_tex_slots[slot];
+    t->used = 1;
+    t->last_use = g_lru_tick++;
+    snprintf(t->tag, sizeof(t->tag), "%.31s", tag ? tag : "tex");
+    t->vram_ptr = dst;
+    t->format = hdr->format;
+    t->swizzled = hdr->swizzled;
+    t->has_clut = (hdr->format == FNVPSP_PSM_T8 || (hdr->flags & FNVPSP_PTEX_FLAG_HAS_CLUT)) ? 1 : 0;
+    t->mip_levels = (hdr->mip_levels >= 1 && hdr->mip_levels <= 3) ? hdr->mip_levels : 1;
+
+    uint32_t off = 0;
+    if (t->has_clut) {
+        t->clut_ptr = dst;
+        off += 1024u;
+    } else {
+        t->clut_ptr = NULL;
+    }
+    uint32_t bpp = (hdr->format == FNVPSP_PSM_T8) ? 1u : ((hdr->format == FNVPSP_PSM_8888) ? 4u : 2u);
+    uint16_t mw = hdr->width, mh = hdr->height;
+    int actual_mips = 0;
+    for (int l = 0; l < t->mip_levels; l++) {
+        uint32_t sz = (uint32_t)mw * (uint32_t)mh * bpp;
+        if (off + sz > hdr->data_size) break;
+        t->mip_ptrs[l] = dst + off;
+        t->mip_w[l] = mw;
+        t->mip_h[l] = mh;
+        off += sz;
+        mw >>= 1;
+        mh >>= 1;
+        actual_mips++;
+    }
+    t->mip_levels = (uint8_t)(actual_mips > 0 ? actual_mips : 1);
+    if (t->bytes < aligned) t->bytes = aligned;
     return slot;
 }
 
@@ -121,10 +147,16 @@ static void bind_tex_slot(int slot) {
     VramTexSlot *t = &g_tex_slots[slot];
     t->last_use = g_lru_tick++;
     sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexMode(t->format, 0, 0, t->swizzled ? GU_TRUE : GU_FALSE);
-    sceGuTexImage(0, t->width, t->height, t->width, t->vram_ptr);
+    if (t->has_clut && t->clut_ptr) {
+        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+        sceGuClutLoad(32, t->clut_ptr); /* 32 * 8 entries = 256 RGBA8888 colors */
+    }
+    sceGuTexMode(t->format, (t->mip_levels > 1) ? (t->mip_levels - 1) : 0, 0, t->swizzled ? GU_TRUE : GU_FALSE);
+    for (int l = 0; l < t->mip_levels; l++) {
+        sceGuTexImage(l, t->mip_w[l], t->mip_h[l], t->mip_w[l], t->mip_ptrs[l]);
+    }
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexFilter((t->mip_levels > 1) ? GU_LINEAR_MIPMAP_LINEAR : GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
 }
 
@@ -163,6 +195,36 @@ static void draw_box_local(Vec3 pos, Vec3 scale, float rx, float ry, uint32_t ba
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
 }
 
+static void draw_textured_box(Vec3 pos, Vec3 scale, float ry, uint32_t tint, int tex_slot) {
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadIdentity();
+    ScePspFVector3 t = { pos.x, pos.y, pos.z };
+    ScePspFVector3 sc = { scale.x, scale.y, scale.z };
+    sceGumTranslate(&t);
+    sceGumRotateY(ry);
+    sceGumScale(&sc);
+
+    bind_tex_slot(tex_slot);
+    TexVert *v = (TexVert *)sceGuGetMemory(36 * sizeof(TexVert));
+    const float face_shades[6] = { 1.0f, 0.74f, 0.88f, 0.78f, 1.05f, 0.58f };
+    const float uv_u[6] = { 0, 1, 1, 0, 1, 0 };
+    const float uv_v[6] = { 1, 1, 0, 1, 0, 0 };
+    for (int f = 0; f < 6; f++) {
+        uint32_t fc = mul_color(tint, face_shades[f]);
+        for (int k = 0; k < 6; k++) {
+            int i = f * 6 + k;
+            v[i].u = uv_u[k] * 2.0f;
+            v[i].v = uv_v[k] * 2.0f;
+            v[i].color = fc;
+            v[i].x = kUnitCube[i].x;
+            v[i].y = kUnitCube[i].y;
+            v[i].z = kUnitCube[i].z;
+        }
+    }
+    sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 36, 0, v);
+    sceGuDisable(GU_TEXTURE_2D);
+}
+
 static int sphere_in_front(const EngineState *s, Vec3 center, float radius) {
     float fx = sinf(s->cam_yaw), fz = -cosf(s->cam_yaw);
     float dot = (center.x - s->cam_eye.x) * fx + (center.z - s->cam_eye.z) * fz;
@@ -182,12 +244,54 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     sceGumRotateY(p->yaw);
     sceGumScale(&sc);
 
+    sceGuEnable(GU_LIGHTING);
+    bind_tex_slot(m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
+    sceGumDrawArray(GU_TRIANGLES,
+                    GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                    GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                    (int)m->hdr.index_count, m->indices, m->verts);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+}
+
+static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose,
+                                const LoadedModel *m, uint32_t tint_abgr, int has_gun) {
+    if (!m->loaded || !m->verts || !m->indices) return;
+    if (!sphere_in_front(s, pos, 2.2f)) return;
+
+    /* Normalize Gamebryo humanoid (~128 units) or metric (~1.75m) character bounds to 1.75m */
+    float norm = (m->hdr.bounds_radius > 4.0f) ? (0.95f / m->hdr.bounds_radius) : 1.0f;
+    float py = pos.y + pose->pelvis_y;
+
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadIdentity();
+    ScePspFVector3 t = { pos.x, py, pos.z };
+    ScePspFVector3 sc = { norm, norm, norm };
+    sceGumTranslate(&t);
+    sceGumRotateY(yaw);
+    if (fabsf(pose->death_tilt + pose->torso_pitch) > 0.002f) {
+        sceGumRotateX(pose->death_tilt + pose->torso_pitch * 0.45f);
+    }
+    sceGumScale(&sc);
+
+    sceGuEnable(GU_LIGHTING);
+    sceGuColor(tint_abgr);
     bind_tex_slot(m->tex_slot);
     sceGumDrawArray(GU_TRIANGLES,
                     GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                     GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
                     (int)m->hdr.index_count, m->indices, m->verts);
     sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+
+    if (has_gun && pose->death_tilt < 0.25f) {
+        float rx = cosf(yaw), rz = sinf(yaw);
+        float fx = sinf(yaw), fz = -cosf(yaw);
+        draw_box_local((Vec3){ pos.x + rx * 0.34f + fx * (0.42f - pose->gun_kick),
+                               py + 1.15f + pose->gun_kick * 0.25f,
+                               pos.z + rz * 0.34f + fz * (0.42f - pose->gun_kick) },
+                       (Vec3){ 0.10f, 0.12f, 0.40f }, -pose->gun_kick * 1.4f, yaw, 0xFF2B2B2Bu);
+    }
 }
 
 static void draw_desert_ground(const EngineState *s) {
@@ -201,10 +305,10 @@ static void draw_desert_ground(const EngineState *s) {
         bind_tex_slot(0);
         TexVert *v = (TexVert *)sceGuGetMemory((size_t)tiles * tiles * 6 * sizeof(TexVert));
         int idx = 0;
+        uint32_t c = s->in_interior ? 0xFF98A0A8u : 0xFFE2D8CEu;
         for (int gz = 0; gz < tiles; gz++) {
             for (int gx = 0; gx < tiles; gx++) {
                 float x0 = -half + (float)gx * step, z0 = -half + (float)gz * step;
-                uint32_t c = 0xFFD8D0C8u;
                 v[idx++] = (TexVert){ 0.0f, 0.0f, c, x0, 0.0f, z0 };
                 v[idx++] = (TexVert){ 0.0f, 1.0f, c, x0, 0.0f, z0 + step };
                 v[idx++] = (TexVert){ 1.0f, 1.0f, c, x0 + step, 0.0f, z0 + step };
@@ -292,6 +396,14 @@ void engine_gfx_init(void) {
     sceGuFog(14.0f, 44.0f, 0xFF6B9EC8u);
     sceGuEnable(GU_FOG);
 
+    /* Configure PSP hardware directional Mojave sunlight (GU_LIGHT0) for .pmdl meshes */
+    ScePspFVector3 sun_dir = { 0.45f, 0.78f, 0.42f };
+    sceGuAmbient(0xFF7A7268u);
+    sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &sun_dir);
+    sceGuLightColor(0, GU_DIFFUSE, 0xFFEADCCCu);
+    sceGuEnable(GU_LIGHT0);
+    sceGuDisable(GU_LIGHTING);
+
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
@@ -312,6 +424,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuEnable(GU_DEPTH_TEST);
     sceGuEnable(GU_FOG);
     sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
 
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
@@ -331,6 +444,9 @@ void engine_gfx_render_frame(const EngineState *s) {
         if (!sphere_in_front(s, p->pos, p->scale.x + p->scale.z + 2.0f)) continue;
         if (p->model_idx >= 0 && p->model_idx < s->model_count) {
             draw_pmdl_prop(s, p, &s->models[p->model_idx]);
+        } else if (p->kind == 0 && s->world_tex_slot >= 0) {
+            /* Real converted architecture .ptex texture mapped onto building facades */
+            draw_textured_box(p->pos, p->scale, p->yaw, p->color, s->world_tex_slot);
         } else {
             uint32_t c = (p->kind == 5 && p->looted) ? 0xFF2E3844u : p->color;
             draw_box_local(p->pos, p->scale, 0.0f, p->yaw, c);
@@ -338,36 +454,49 @@ void engine_gfx_render_frame(const EngineState *s) {
                 draw_box_local((Vec3){ p->pos.x, p->scale.y * 0.65f, p->pos.z },
                                (Vec3){ 3.0f, 2.2f, 3.0f }, 0.0f, p->yaw, 0xFF425E7Du);
             } else if (p->kind == 6) {
-                /* Interactive cell-transition door trim */
                 draw_box_local((Vec3){ p->pos.x, p->scale.y, p->pos.z },
                                (Vec3){ p->scale.x + 0.25f, 0.18f, p->scale.z + 0.1f }, 0.0f, p->yaw, 0xFF42B6FFu);
             } else if (p->kind == 7) {
-                /* Illuminated Strip / Dinky / Casino neon accent highlight */
                 draw_box_local((Vec3){ p->pos.x, p->pos.y + p->scale.y + 0.08f, p->pos.z },
                                (Vec3){ p->scale.x * 0.92f, 0.16f, p->scale.z * 0.92f }, 0.0f, p->yaw, 0xFF80F0FFu);
             }
         }
     }
 
-    draw_posed_character(s->player_pos, s->player_yaw, &s->player_pose,
-                         0xFF7B4C2Au, 0xFF453B34u, 0xFFA2C4E8u, 1);
+    /* Render Courier 6 using real converted character .pmdl + CLUT8 .ptex when loaded! */
+    if (s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
+        s->models[s->player_model_idx].loaded) {
+        draw_pmdl_character(s, s->player_pos, s->player_yaw, &s->player_pose,
+                            &s->models[s->player_model_idx], 0xFFFFFFFFu, 1);
+    } else {
+        draw_posed_character(s->player_pos, s->player_yaw, &s->player_pose,
+                             0xFF7B4C2Au, 0xFF453B34u, 0xFFA2C4E8u, 1);
+    }
 
     for (int i = 0; i < s->enemy_count; i++) {
         const ActorEntity *e = &s->enemies[i];
         if (!e->active) continue;
         int is_vats_sel = (s->vats.active && s->vats.target_idx == i);
-        uint32_t tc = e->is_hostile ? 0xFF313D88u : 0xFF4D6B4Bu;
-        if (strstr(e->name, "BENNY")) tc = 0xFFD8D8D8u;           /* Iconic checkered suit! */
-        else if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") || strstr(e->name, "SECURITRON"))
-            tc = 0xFF788490u;                                      /* Steel Securitron chassis */
-        else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE"))
-            tc = 0xFF46627Au;                                      /* NCR khaki / 1st Recon */
-        if (e->dying) tc = 0xFF3B3B3Bu;
-        else if (e->hit_flash_timer > 0.0f) tc = 0xFF4040FFu;
-        else if (is_vats_sel) tc = 0xFF45FF70u;
-        draw_posed_character(e->pos, e->yaw, &e->pose,
-                             tc, 0xFF3A3530u, e->is_hostile ? 0xFF9AC0E0u : 0xFF8AA8C0u,
-                             e->is_hostile);
+        if (e->model_idx >= 0 && e->model_idx < s->model_count && s->models[e->model_idx].loaded) {
+            uint32_t tint = 0xFFFFFFFFu;
+            if (e->dying) tint = 0xFF707070u;
+            else if (e->hit_flash_timer > 0.0f) tint = 0xFF5555FFu;
+            else if (is_vats_sel) tint = 0xFF66FF88u;
+            draw_pmdl_character(s, e->pos, e->yaw, &e->pose, &s->models[e->model_idx], tint, e->is_hostile);
+        } else {
+            uint32_t tc = e->is_hostile ? 0xFF313D88u : 0xFF4D6B4Bu;
+            if (strstr(e->name, "BENNY")) tc = 0xFFD8D8D8u;
+            else if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") || strstr(e->name, "SECURITRON"))
+                tc = 0xFF788490u;
+            else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE"))
+                tc = 0xFF46627Au;
+            if (e->dying) tc = 0xFF3B3B3Bu;
+            else if (e->hit_flash_timer > 0.0f) tc = 0xFF4040FFu;
+            else if (is_vats_sel) tc = 0xFF45FF70u;
+            draw_posed_character(e->pos, e->yaw, &e->pose,
+                                 tc, 0xFF3A3530u, e->is_hostile ? 0xFF9AC0E0u : 0xFF8AA8C0u,
+                                 e->is_hostile);
+        }
     }
 
     sceGumMatrixMode(GU_MODEL);

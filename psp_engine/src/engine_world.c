@@ -57,6 +57,7 @@ static void add_actor(EngineState *s, const char *name, int hostile, int vendor,
     e->stats.dt = dt;
     e->stats.dr = dr;
     e->stats.level = level;
+    e->model_idx = -1;
     fnv_limbs_init(&e->stats);
 }
 
@@ -320,6 +321,7 @@ void engine_load_zone(EngineState *s, ZoneId zone) {
     }
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
+    assets_bind_character_models(s);
 }
 
 /* ============================================================================
@@ -391,6 +393,7 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
     }
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
+    assets_bind_character_models(s);
 }
 
 void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name) {
@@ -443,6 +446,8 @@ void engine_init_defaults(EngineState *s) {
     s->mode = MODE_TITLE;
     s->player_grounded = 1;
     s->enemy_prompt_idx = -1;
+    s->player_model_idx = -1;
+    s->world_tex_slot = -1;
     /* Memory Stick save path works from BOTH ms0:/ Folder and disc0:/ ISO/CSO/ZSO! */
     snprintf(s->save_path, sizeof(s->save_path), "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav");
     engine_input_poll_defaults(&s->cfg);
@@ -903,11 +908,20 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     snprintf(path, sizeof(path), "%s/textures/landscape/mojave_sand.ptex", data_dir);
     if (assets_load_ptex_file(path, &s->ground_tex_hdr, &s->ground_tex_data) == 0) {
         s->manifest.has_ground_ptex = 1;
+        if (s->ground_tex_hdr.format == FNVPSP_PSM_T8 || (s->ground_tex_hdr.flags & FNVPSP_PTEX_FLAG_HAS_CLUT)) {
+            s->manifest.tex_clut8_count++;
+        }
+        if (s->ground_tex_hdr.mip_levels > 1 || (s->ground_tex_hdr.flags & FNVPSP_PTEX_FLAG_MIPMAPPED)) {
+            s->manifest.tex_mipmapped_count++;
+        }
 #ifdef TARGET_PSP
         int tslot = engine_gfx_upload_ptex_lru("mojave_sand", &s->ground_tex_hdr, s->ground_tex_data);
         if (tslot >= 0) s->manifest.vram_tex_used_bytes += s->ground_tex_hdr.data_size;
 #endif
     }
+
+    /* Bind original converted character .pmdl meshes & world textures immediately */
+    assets_bind_character_models(s);
 
     snprintf(path, sizeof(path), "%s/meshes/characters/forward_walk.panm", data_dir);
     if (anim_load_panm(&s->walk_clip, path) == 0) {
@@ -1127,10 +1141,10 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->stimpak_pressed) engine_use_stimpak(s);
             if (in->reload_pressed) engine_use_doctors_bag(s);
         } else if (s->pipboy_tab == 1) {
-            if (in->stimpak_pressed) engine_use_stimpak(s);
-            if (in->swap_weapon_pressed) engine_swap_weapon(s);
+            if (in->stimpak_pressed || in->part_prev) engine_use_stimpak(s);
+            if (in->swap_weapon_pressed || in->part_next) engine_swap_weapon(s);
             if (in->reload_pressed) engine_repair_active_weapon(s);
-            if (in->interact_pressed) engine_use_radaway(s);
+            if (in->interact_pressed || in->fire_pressed) engine_use_radaway(s);
         } else if (s->pipboy_tab == 2) {
             /* DATA: Scroll & switch active tracked quest! */
             if (in->part_next && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
@@ -1173,9 +1187,10 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
 
     engine_vats_update(s, dt);
 
+    int interacted = 0;
     if (in->swap_weapon_pressed) engine_swap_weapon(s);
     if (in->stimpak_pressed) engine_use_stimpak(s);
-    if (in->interact_pressed) engine_try_interact(s);
+    if (in->interact_pressed) interacted = engine_try_interact(s);
 
     s->cam_yaw = engine_wrap_angle(s->cam_yaw + in->cam_yaw_delta);
     s->cam_pitch += in->cam_pitch_delta;
@@ -1197,7 +1212,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         s->player_yaw = s->cam_yaw;
     }
 
-    physics_step_vertical(&s->player_pos.y, &s->player_vy, &s->player_grounded, in->jump_pressed, dt);
+    physics_step_vertical(&s->player_pos.y, &s->player_vy, &s->player_grounded,
+                          interacted ? 0 : in->jump_pressed, dt);
     physics_resolve_actor_props(&s->player_pos, 0.48f, s->props, s->prop_count);
 
     float xlim = s->in_interior ? 7.0f : 22.0f;
