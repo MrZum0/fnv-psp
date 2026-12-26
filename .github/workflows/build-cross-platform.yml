@@ -48,7 +48,8 @@ jobs:
         run: |
           chmod +x scripts/build_linux.sh
           ./scripts/build_linux.sh
-          gcc -std=c11 -O2 -Wall -Wextra -Werror \
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-format-truncation \
+            -D_POSIX_C_SOURCE=200809L \
             tests/test_engine_and_pipeline.c \
             psp_engine/src/engine_logic_bridge.c \
             psp_engine/src/engine_world.c \
@@ -83,15 +84,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up MSYS2 MinGW-w64 GCC + static zlib
+      - name: Set up MSYS2 UCRT64 GCC + static zlib
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-zlib
-            mingw-w64-x86_64-winpthreads-git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-winpthreads-git
 
       - name: Set up Python & PyInstaller + lz4
         uses: actions/setup-python@v5
@@ -124,7 +125,7 @@ jobs:
       - name: Build, self-test & package Windows x64 builder (.exe + .zip)
         shell: pwsh
         run: |
-          $env:PATH = "C:\msys64\mingw64\bin;" + $env:PATH
+          $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
           ./scripts/build_windows.ps1
 
       - name: Upload Windows workflow artifact

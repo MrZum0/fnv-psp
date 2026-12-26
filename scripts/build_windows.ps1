@@ -17,7 +17,7 @@ if (Get-Command gcc -ErrorAction SilentlyContinue) {
         "pipeline_main.c", "bsa_tool.c", "tex_tool.c",
         "nif_tool.c", "esm_tool.c", "profile_tool.c"
     ) | ForEach-Object { Join-Path $PipeDir $_ }
-    & gcc -std=c11 -O2 -Wall -Wextra @Sources -o $PipeExe -Wl,-Bstatic -lz -lpthread -Wl,-Bdynamic -lm
+    & gcc -std=c11 -O2 -Wall -Wextra -Wno-format-truncation @Sources -o $PipeExe "-Wl,-Bstatic" -lz -lpthread "-Wl,-Bdynamic" -lm
     if ($LASTEXITCODE -ne 0) { throw "gcc compilation of fnv-pipeline.exe failed" }
 } else {
     $BuildDir = Join-Path $PipeDir "build"

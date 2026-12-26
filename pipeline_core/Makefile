@@ -10,7 +10,7 @@ ifeq ($(UNAME_S),Darwin)
   endif
 endif
 
-CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Werror $(ARCH_FLAGS) -pthread
+CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Werror -Wno-format-truncation $(ARCH_FLAGS) -pthread
 LDFLAGS ?= -lz -lm -pthread
 
 SRCS = pipeline_main.c bsa_tool.c tex_tool.c nif_tool.c esm_tool.c profile_tool.c

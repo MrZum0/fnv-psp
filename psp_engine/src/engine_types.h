@@ -2,6 +2,9 @@
 #define FNVPSP_ENGINE_TYPES_H
 
 #include <stdint.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 #include "../../common/fnvpsp_formats.h"
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
 

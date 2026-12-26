@@ -927,7 +927,7 @@ static void make_synthetic_character_nif(const char *path, const char *emb_tex, 
     long bsz = ftell(blk);
     fseek(blk, 0, SEEK_SET);
     uint8_t *bdata = (uint8_t *)malloc((size_t)bsz);
-    fread(bdata, 1, (size_t)bsz, blk);
+    if (fread(bdata, 1, (size_t)bsz, blk) != (size_t)bsz) { free(bdata); fclose(blk); return; }
     fclose(blk);
 
     FILE *f = fopen(path, "wb");
@@ -996,7 +996,7 @@ static void make_synthetic_nif(const char *path) {
     long bsz = ftell(blk);
     fseek(blk, 0, SEEK_SET);
     uint8_t *bdata = (uint8_t *)malloc((size_t)bsz);
-    fread(bdata, 1, (size_t)bsz, blk);
+    if (fread(bdata, 1, (size_t)bsz, blk) != (size_t)bsz) { free(bdata); fclose(blk); return; }
     fclose(blk);
 
     const char *hdr = "Gamebryo File Format, Version 20.2.0.7\n";

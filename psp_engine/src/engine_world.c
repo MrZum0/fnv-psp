@@ -1064,13 +1064,15 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
             str_blob_sz = th.blob_size;
             if (str_count > 0) {
                 str_offsets = (uint32_t *)malloc(str_count * sizeof(uint32_t));
-                if (str_offsets) fread(str_offsets, sizeof(uint32_t), str_count, ft);
+                if (str_offsets && fread(str_offsets, sizeof(uint32_t), str_count, ft) != str_count) {
+                    free(str_offsets); str_offsets = NULL;
+                }
             }
             if (str_blob_sz > 0) {
                 str_blob = (uint8_t *)malloc(str_blob_sz + 1);
                 if (str_blob) {
-                    fread(str_blob, 1, str_blob_sz, ft);
-                    str_blob[str_blob_sz] = '\0';
+                    size_t got = fread(str_blob, 1, str_blob_sz, ft);
+                    str_blob[got] = '\0';
                 }
             }
             s->manifest.string_count = str_count;
