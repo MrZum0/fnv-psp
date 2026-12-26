@@ -63,7 +63,7 @@ void physics_resolve_actor_props(Vec3 *pos, float radius, const WorldProp *props
     }
 }
 
-void physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, float dt) {
+void physics_step_vertical_on_terrain(float *y, float *vy, int *grounded, int jump_req, float ground_y, float dt) {
     const float gravity = 19.6f;
     const float jump_v  = 7.2f;
     if (jump_req && *grounded) {
@@ -73,12 +73,19 @@ void physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, flo
     if (!*grounded || *vy > 0.0f) {
         *vy -= gravity * dt;
         *y += *vy * dt;
-        if (*y <= 0.0f) {
-            *y = 0.0f;
+        if (*y <= ground_y) {
+            *y = ground_y;
             *vy = 0.0f;
             *grounded = 1;
         }
+    } else {
+        /* Smoothly follow gentle slopes & dunes when grounded */
+        *y = ground_y;
     }
+}
+
+void physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, float dt) {
+    physics_step_vertical_on_terrain(y, vy, grounded, jump_req, 0.0f, dt);
 }
 
 int physics_ray_hits_aabb(Vec3 origin, Vec3 dir, float max_t, const Aabb3 *box, float *out_t) {

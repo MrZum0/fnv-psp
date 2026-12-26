@@ -1,0 +1,838 @@
+#!/usr/bin/env python3
+"""
+FNV PSP Builder (v0.7.0) — Cross-Platform Desktop GUI for Windows, Linux & macOS.
+Uses only Python 3 standard library (tkinter / ttk) so it runs natively on Linux
+and Windows and packages cleanly into a standalone Windows .exe via PyInstaller.
+
+Features:
+  - Official SteamCMD downloader (interactive terminal, never stores passwords)
+  - Auto-detection of Windows, Linux, Proton/Steam, and GOG FNV installs
+  - Smart PSP-2000/3000 Hardware Optimizer (CLUT8, 3-level mipmaps, sharpening)
+  - 10x-25x Faster Batched Audio Optimizer (MP3 fast-copy + 16-file ffmpeg batches)
+  - Redesigned 480x272 UI & Third-Person-Only Controls + Illustrated 4-Page PDF Guide
+  - Multi-Format PSP Exporter (Memory Stick Folder + .ISO + .CSO + .ZSO) & Converter
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+
+VERSION = "0.7.0"
+
+BG_DARK    = "#151311"
+BG_CARD    = "#201D1A"
+BG_INPUT   = "#100E0D"
+FG_TEXT    = "#F3EFE9"
+FG_MUTED   = "#A49D94"
+ACC_AMBER  = "#FFB642"
+ACC_GREEN  = "#4AFF78"
+ACC_RED    = "#FF5C5C"
+BORDER_CLR = "#342F2A"
+
+
+def app_root_dir() -> Path:
+    """Resolve resource root whether running from git checkout or PyInstaller bundle."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    here = Path(__file__).resolve().parent
+    if (here / "fnv-pipeline").exists() or (here / "fnv-pipeline.exe").exists():
+        return here
+    return here.parent
+
+
+def find_resource(candidates) -> Path | None:
+    root = app_root_dir()
+    exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    bases = [exe_dir, root, root.parent]
+    for base in bases:
+        for rel in candidates:
+            p = base / rel
+            if p.exists():
+                return p
+    return None
+
+
+def find_pipeline_binary() -> Path | None:
+    names = ["fnv-pipeline.exe", "pipeline_core/fnv-pipeline.exe", "pipeline_core/build/Release/fnv-pipeline.exe",
+             "pipeline_core/build/fnv-pipeline.exe"] if os.name == "nt" else \
+            ["fnv-pipeline", "pipeline_core/fnv-pipeline", "pipeline_core/build/fnv-pipeline"]
+    return find_resource(names)
+
+
+def find_eboot() -> Path | None:
+    return find_resource(["EBOOT.PBP", "psp_engine/EBOOT.PBP", "dist/EBOOT.PBP"])
+
+
+def find_exporter_script() -> Path | None:
+    return find_resource(["psp_image_export.py", "scripts/psp_image_export.py"])
+
+
+def find_controls_pdf() -> Path | None:
+    return find_resource(["FNV_PSP_Controls_Guide.pdf", "docs/FNV_PSP_Controls_Guide.pdf"])
+
+
+def find_steamcmd() -> str | None:
+    exe = "steamcmd.exe" if os.name == "nt" else "steamcmd"
+    found = shutil.which(exe)
+    if found:
+        return found
+    extra = [
+        r"C:\steamcmd\steamcmd.exe",
+        r"C:\Program Files (x86)\SteamCMD\steamcmd.exe",
+        os.path.expanduser("~/steamcmd/steamcmd.sh"),
+        "/usr/games/steamcmd",
+        "/usr/local/bin/steamcmd",
+        "/opt/homebrew/bin/steamcmd",
+    ]
+    for c in extra:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def open_path_in_os(path: Path) -> None:
+    s = str(path)
+    if os.name == "nt":
+        os.startfile(s)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", s])
+    else:
+        subprocess.Popen(["xdg-open", s])
+
+
+class FnvPspBuilderApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title(f"FNV PSP Builder v{VERSION} — {platform.system()}")
+        self.root.geometry("1040x740")
+        self.root.minsize(920, 640)
+        self.root.configure(bg=BG_DARK)
+
+        self.pipeline_bin = find_pipeline_binary()
+        self.eboot_path = find_eboot()
+        self.exporter_py = find_exporter_script()
+        self.controls_pdf = find_controls_pdf()
+        self.steamcmd_path = find_steamcmd()
+
+        self.proc: subprocess.Popen | None = None
+        self.cancel_flag = False
+        self.is_running = False
+        self.ui_queue: queue.Queue = queue.Queue()
+
+        # State variables
+        home = Path.home()
+        self.var_steam_user = tk.StringVar(value="")
+        self.var_steam_dir = tk.StringVar(value=str(home / "FNV-SteamCMD"))
+        self.var_source_dir = tk.StringVar(value="")
+        self.var_output_dir = tk.StringVar(value=str(home / "FNV-PSP-Output"))
+        self.var_include_dlc = tk.BooleanVar(value=True)
+
+        self.var_psp_model = tk.IntVar(value=3000)
+        self.var_char_tex = tk.IntVar(value=128)
+        self.var_world_tex = tk.IntVar(value=128)
+        self.var_ui_tex = tk.IntVar(value=256)
+        self.var_tex_fmt = tk.StringVar(value="t8")
+        self.var_mipmaps = tk.BooleanVar(value=True)
+        self.var_sharpen = tk.BooleanVar(value=True)
+        self.var_skip_nondiff = tk.BooleanVar(value=True)
+        self.var_swizzle = tk.BooleanVar(value=True)
+        self.var_decimate = tk.IntVar(value=45)
+        self.var_audio_enc = tk.BooleanVar(value=True)
+        self.var_audio_rate = tk.IntVar(value=22050)
+        self.var_audio_br = tk.IntVar(value=64)
+        self.var_bsa_limit = tk.IntVar(value=0)
+        self.var_audio_limit = tk.IntVar(value=0)
+
+        self.var_preset = tk.StringVar(value="peace_walker")
+        self.var_theme = tk.StringVar(value="amber")
+        self.var_aim_assist = tk.IntVar(value=65)
+        self.var_cam_sens = tk.DoubleVar(value=1.10)
+        self.var_invert_y = tk.BooleanVar(value=False)
+
+        self.var_exp_folder = tk.BooleanVar(value=True)
+        self.var_exp_cso = tk.BooleanVar(value=True)
+        self.var_exp_zso = tk.BooleanVar(value=False)
+        self.var_exp_iso = tk.BooleanVar(value=False)
+        self.var_exp_verify = tk.BooleanVar(value=True)
+        self.var_exp_name = tk.StringVar(value="FalloutNewVegas_PSP")
+
+        self.var_conv_src = tk.StringVar(value="")
+        self.var_conv_fmt = tk.StringVar(value=".cso")
+        self.var_conv_status = tk.StringVar(value="Choose a PSP folder (with EBOOT.PBP) or .iso/.cso/.zso file.")
+
+        self.var_progress = tk.DoubleVar(value=0.0)
+        self.var_progress_lbl = tk.StringVar(value="Ready.")
+        self.var_budget_ram = tk.StringVar(value="")
+        self.var_budget_vram = tk.StringVar(value="")
+
+        self.stage_labels: dict[str, ttk.Label] = {}
+        self.dlc_rows_frame: ttk.Frame | None = None
+        self.log_box: scrolledtext.ScrolledText | None = None
+
+        self._configure_styles()
+        self._build_ui()
+        self._update_budget_labels()
+        self.auto_detect_install(silent=True)
+        self.root.after(80, self._poll_queue)
+
+    def _configure_styles(self):
+        st = ttk.Style(self.root)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        st.configure(".", background=BG_DARK, foreground=FG_TEXT, fieldbackground=BG_INPUT,
+                     bordercolor=BORDER_CLR, troughcolor=BG_INPUT, font=("TkDefaultFont", 10))
+        st.configure("TFrame", background=BG_DARK)
+        st.configure("Card.TFrame", background=BG_CARD, relief="solid", borderwidth=1)
+        st.configure("Card.TLabel", background=BG_CARD, foreground=FG_TEXT)
+        st.configure("Muted.TLabel", background=BG_CARD, foreground=FG_MUTED, font=("TkDefaultFont", 9))
+        st.configure("Title.TLabel", background=BG_DARK, foreground=ACC_AMBER, font=("TkDefaultFont", 15, "bold"))
+        st.configure("Sub.TLabel", background=BG_DARK, foreground=FG_MUTED, font=("TkDefaultFont", 9))
+        st.configure("CardTitle.TLabel", background=BG_CARD, foreground=ACC_AMBER, font=("TkDefaultFont", 11, "bold"))
+        st.configure("TNotebook", background=BG_DARK, borderwidth=0)
+        st.configure("TNotebook.Tab", background=BG_CARD, foreground=FG_TEXT, padding=(14, 7))
+        st.map("TNotebook.Tab", background=[("selected", ACC_AMBER)], foreground=[("selected", "#111111")])
+        st.configure("TButton", background="#2E2924", foreground=FG_TEXT, padding=(10, 5))
+        st.map("TButton", background=[("active", "#3D352D")])
+        st.configure("Accent.TButton", background=ACC_AMBER, foreground="#111111", font=("TkDefaultFont", 10, "bold"), padding=(12, 6))
+        st.map("Accent.TButton", background=[("active", "#FFC96A")])
+        st.configure("TCheckbutton", background=BG_CARD, foreground=FG_TEXT)
+        st.configure("TRadiobutton", background=BG_CARD, foreground=FG_TEXT)
+        st.configure("TEntry", fieldbackground=BG_INPUT, foreground=FG_TEXT, insertcolor=ACC_AMBER)
+        st.configure("TCombobox", fieldbackground=BG_INPUT, foreground=FG_TEXT)
+        st.configure("Amber.Horizontal.TProgressbar", background=ACC_AMBER, troughcolor=BG_INPUT)
+
+    def _card(self, parent, title: str, subtitle: str = "") -> ttk.Frame:
+        f = ttk.Frame(parent, style="Card.TFrame", padding=12)
+        f.pack(fill="x", padx=12, pady=6)
+        ttk.Label(f, text=title, style="CardTitle.TLabel").pack(anchor="w")
+        if subtitle:
+            ttk.Label(f, text=subtitle, style="Muted.TLabel", wraplength=920).pack(anchor="w", pady=(2, 8))
+        return f
+
+    def _build_ui(self):
+        # Top header bar
+        hdr = ttk.Frame(self.root, padding=(14, 10))
+        hdr.pack(fill="x")
+        left = ttk.Frame(hdr)
+        left.pack(side="left", fill="x", expand=True)
+        ttk.Label(left, text=f"FALLOUT: NEW VEGAS PSP BUILDER  v{VERSION}", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(left, text="Open-World Mojave Wasteland • Retail NIF/ESM/BSA Pipeline • Batched Fast Audio • PSP-2000/3000 30 FPS",
+                  style="Sub.TLabel").pack(anchor="w")
+
+        right = ttk.Frame(hdr)
+        right.pack(side="right")
+        status_txt = f"Pipeline: {'OK' if self.pipeline_bin else 'MISSING'} | EBOOT: {'OK' if self.eboot_path else 'MISSING'}"
+        ttk.Label(right, text=status_txt, style="Sub.TLabel").pack(anchor="e")
+        if self.controls_pdf:
+            ttk.Button(right, text="Open Controls Guide (PDF)", command=self.open_controls_pdf).pack(anchor="e", pady=(4, 0))
+
+        self.nb = ttk.Notebook(self.root)
+        self.nb.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+        self.tab_steam = ttk.Frame(self.nb)
+        self.tab_opt = ttk.Frame(self.nb)
+        self.tab_ctrl = ttk.Frame(self.nb)
+        self.tab_build = ttk.Frame(self.nb)
+        self.tab_about = ttk.Frame(self.nb)
+
+        self.nb.add(self.tab_steam, text="1. Steam & Game Files")
+        self.nb.add(self.tab_opt, text="2. Optimization & Budgets")
+        self.nb.add(self.tab_ctrl, text="3. UI & Controls")
+        self.nb.add(self.tab_build, text="4. Build & Export")
+        self.nb.add(self.tab_about, text="5. Status & Credits")
+
+        self._build_steam_tab()
+        self._build_opt_tab()
+        self._build_ctrl_tab()
+        self._build_build_tab()
+        self._build_about_tab()
+
+    def _build_steam_tab(self):
+        c1 = self._card(self.tab_steam, "Official SteamCMD Download (Base Game + Owned DLCs)",
+                        "Signs in interactively in your terminal with full Steam Guard support. Passwords are never stored or read.")
+        r1 = ttk.Frame(c1, style="Card.TFrame")
+        r1.pack(fill="x", pady=3)
+        ttk.Label(r1, text="Steam Username:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r1, textvariable=self.var_steam_user, width=26).pack(side="left", padx=8)
+        ttk.Button(r1, text="Download via SteamCMD", style="Accent.TButton",
+                   command=self.launch_steamcmd).pack(side="left", padx=4)
+        ttk.Label(r1, text=(f"Found: {self.steamcmd_path}" if self.steamcmd_path else "SteamCMD not on PATH"),
+                  style="Muted.TLabel").pack(side="left", padx=10)
+
+        r2 = ttk.Frame(c1, style="Card.TFrame")
+        r2.pack(fill="x", pady=3)
+        ttk.Label(r2, text="Download Folder:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r2, textvariable=self.var_steam_dir, width=56).pack(side="left", padx=8, fill="x", expand=True)
+        ttk.Button(r2, text="Choose...", command=lambda: self._pick_dir(self.var_steam_dir)).pack(side="left")
+
+        c2 = self._card(self.tab_steam, "Existing Local Fallout: New Vegas Data Folder",
+                        "Select your Steam, GOG, Proton/Wine, or external drive Fallout New Vegas / Data directory containing FalloutNV.esm.")
+        r3 = ttk.Frame(c2, style="Card.TFrame")
+        r3.pack(fill="x", pady=3)
+        ttk.Entry(r3, textvariable=self.var_source_dir).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ttk.Button(r3, text="Browse...", command=self._pick_source_and_scan).pack(side="left", padx=2)
+        ttk.Button(r3, text="Auto-Detect", command=lambda: self.auto_detect_install(silent=False)).pack(side="left", padx=2)
+        ttk.Button(r3, text="Scan", command=self.scan_source).pack(side="left", padx=2)
+
+        r4 = ttk.Frame(c2, style="Card.TFrame")
+        r4.pack(fill="x", pady=(8, 2))
+        ttk.Label(r4, text="PSP Output Folder:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r4, textvariable=self.var_output_dir).pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Button(r4, text="Change...", command=lambda: self._pick_dir(self.var_output_dir)).pack(side="left")
+
+        c3 = self._card(self.tab_steam, "Detected Base Game & 5 DLC Expansions")
+        ttk.Checkbutton(c3, text="Include all 5 major DLCs (Dead Money, Honest Hearts, Old World Blues, Lonesome Road, GRA) + pre-order packs",
+                        variable=self.var_include_dlc).pack(anchor="w", pady=(0, 6))
+        self.var_scan_summary = tk.StringVar(value="No folder scanned yet. Click Auto-Detect, Browse, or run Self-Test Fixture on Tab 4.")
+        ttk.Label(c3, textvariable=self.var_scan_summary, style="Muted.TLabel").pack(anchor="w")
+        self.dlc_rows_frame = ttk.Frame(c3, style="Card.TFrame")
+        self.dlc_rows_frame.pack(fill="x", pady=(6, 0))
+
+    def _build_opt_tab(self):
+        c1 = self._card(self.tab_opt, "PSP Target Hardware & Memory Budget",
+                        "PSP-2000/3000 unlock 64 MB RAM (~52 MB usable) & 2 MB VRAM at 333 MHz.")
+        r1 = ttk.Frame(c1, style="Card.TFrame")
+        r1.pack(fill="x", pady=4)
+        for val, lbl in [(3000, "PSP-3000 (64 MB)"), (2000, "PSP-2000 (64 MB)"), (1000, "PSP-1000 (32 MB)")]:
+            ttk.Radiobutton(r1, text=lbl, value=val, variable=self.var_psp_model,
+                            command=self._update_budget_labels).pack(side="left", padx=10)
+        ttk.Label(c1, textvariable=self.var_budget_ram, style="Card.TLabel").pack(anchor="w", pady=2)
+        ttk.Label(c1, textvariable=self.var_budget_vram, style="Card.TLabel").pack(anchor="w", pady=2)
+
+        c2 = self._card(self.tab_opt, "Smart PSP Hardware Texture Optimizer (.ptex)",
+                        "CLUT8 (GU_PSM_T8) uses 256-color 32-bit palettes at HALF the VRAM of 16-bit, with 3-level mipmaps & Mitchell-Netravali sharpening.")
+        r2 = ttk.Frame(c2, style="Card.TFrame")
+        r2.pack(fill="x", pady=4)
+        for lbl, var, vals in [("Character Cap:", self.var_char_tex, [64, 128, 256]),
+                               ("World Cap:", self.var_world_tex, [64, 128, 256]),
+                               ("UI Cap:", self.var_ui_tex, [128, 256])]:
+            ttk.Label(r2, text=lbl, style="Card.TLabel").pack(side="left", padx=(0, 4))
+            cb = ttk.Combobox(r2, textvariable=var, values=vals, width=7, state="readonly")
+            cb.pack(side="left", padx=(0, 14))
+            cb.bind("<<ComboboxSelected>>", lambda _e: self._update_budget_labels())
+        ttk.Label(r2, text="Format:", style="Card.TLabel").pack(side="left", padx=(0, 4))
+        cbf = ttk.Combobox(r2, textvariable=self.var_tex_fmt, values=["t8", "5650", "5551", "4444"], width=8, state="readonly")
+        cbf.pack(side="left")
+        cbf.bind("<<ComboboxSelected>>", lambda _e: self._update_budget_labels())
+
+        ttk.Checkbutton(c2, text="Generate 3-level hardware mipmaps (GU_LINEAR_MIPMAP_LINEAR — zero shimmer)",
+                        variable=self.var_mipmaps, command=self._update_budget_labels).pack(anchor="w", pady=2)
+        ttk.Checkbutton(c2, text="Mitchell-Netravali resampling + unsharp sharpening (keeps downscaled textures crisp)",
+                        variable=self.var_sharpen).pack(anchor="w", pady=2)
+        ttk.Checkbutton(c2, text="Skip unused non-diffuse maps (_n/_g/_m/_e/_sk — saves ~45% disk & build time)",
+                        variable=self.var_skip_nondiff).pack(anchor="w", pady=2)
+        ttk.Checkbutton(c2, text="Apply 16-byte x 8-row PSP GE hardware swizzling",
+                        variable=self.var_swizzle).pack(anchor="w", pady=2)
+
+        c3 = self._card(self.tab_opt, "Mesh Simplification & Ultra-Fast Batched Audio Optimizer",
+                        "v0.7.0 fast-copies PSP-ready MP3s directly in C and encodes WAV/OGG/high-bitrate audio in 16-file parallel ffmpeg batches (-compression_level 7).")
+        r3 = ttk.Frame(c3, style="Card.TFrame")
+        r3.pack(fill="x", pady=4)
+        ttk.Label(r3, text="NIF Mesh Keep Ratio (%):", style="Card.TLabel").pack(side="left")
+        ttk.Scale(r3, from_=20, to=100, variable=self.var_decimate, orient="horizontal", length=220,
+                  command=lambda v: self.var_decimate.set(int(float(v)))).pack(side="left", padx=8)
+        ttk.Label(r3, textvariable=self.var_decimate, style="Card.TLabel").pack(side="left")
+
+        ttk.Checkbutton(c3, text="Optimize WAV/MP3/OGG audio streams (fast MP3 pass-through + 16-file batched ffmpeg)",
+                        variable=self.var_audio_enc).pack(anchor="w", pady=4)
+        r4 = ttk.Frame(c3, style="Card.TFrame")
+        r4.pack(fill="x", pady=2)
+        ttk.Label(r4, text="Sample Rate:", style="Card.TLabel").pack(side="left")
+        ttk.Combobox(r4, textvariable=self.var_audio_rate, values=[11025, 22050], width=8, state="readonly").pack(side="left", padx=(4, 14))
+        ttk.Label(r4, text="MP3 Bitrate (kbps):", style="Card.TLabel").pack(side="left")
+        ttk.Combobox(r4, textvariable=self.var_audio_br, values=[48, 64, 96], width=6, state="readonly").pack(side="left", padx=(4, 14))
+        ttk.Label(r4, text="BSA Limit (0=all):", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r4, textvariable=self.var_bsa_limit, width=8).pack(side="left", padx=(4, 14))
+        ttk.Label(r4, text="Audio Limit (0=all):", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r4, textvariable=self.var_audio_limit, width=8).pack(side="left", padx=4)
+
+    def _build_ctrl_tab(self):
+        c1 = self._card(self.tab_ctrl, "PSP-2000/3000 Third-Person-Only Controls & 480x272 HUD",
+                        "First-person mode & ADS zoom are removed. R-Trigger fires; L-Trigger enters V.A.T.S.; Analog Nub moves across the open Mojave Wasteland.")
+        r1 = ttk.Frame(c1, style="Card.TFrame")
+        r1.pack(fill="x", pady=4)
+        ttk.Label(r1, text="Control Preset:", style="Card.TLabel").pack(side="left")
+        ttk.Combobox(r1, textvariable=self.var_preset,
+                     values=["peace_walker", "resistance", "classic_tps"], width=18, state="readonly").pack(side="left", padx=(6, 18))
+        ttk.Label(r1, text="HUD Theme:", style="Card.TLabel").pack(side="left")
+        ttk.Combobox(r1, textvariable=self.var_theme,
+                     values=["amber", "green", "white"], width=12, state="readonly").pack(side="left", padx=6)
+
+        r2 = ttk.Frame(c1, style="Card.TFrame")
+        r2.pack(fill="x", pady=6)
+        ttk.Label(r2, text="Soft Aim Assist (%):", style="Card.TLabel").pack(side="left")
+        ttk.Scale(r2, from_=0, to=100, variable=self.var_aim_assist, orient="horizontal", length=180,
+                  command=lambda v: self.var_aim_assist.set(int(float(v)))).pack(side="left", padx=8)
+        ttk.Label(r2, textvariable=self.var_aim_assist, style="Card.TLabel").pack(side="left", padx=(0, 18))
+        ttk.Checkbutton(r2, text="Invert Vertical Camera Pitch", variable=self.var_invert_y).pack(side="left")
+
+        if self.controls_pdf:
+            ttk.Button(c1, text="Open Illustrated 4-Page Controls Guide (PDF)", style="Accent.TButton",
+                       command=self.open_controls_pdf).pack(anchor="w", pady=(8, 2))
+
+        c2 = self._card(self.tab_ctrl, "Quick Button Reference")
+        info = (
+            "  R-Trigger : Fire Weapon (No ADS) / Confirm Menus\n"
+            "  L-Trigger : Enter / Toggle V.A.T.S. Tactical Targeting\n"
+            "  Analog    : Walk freely across Goodsprings -> Primm -> Novac -> Boulder City -> New Vegas Strip\n"
+            "  SELECT    : Open 5-Tab Pip-Boy 3000 (Stats / Items / Data / Live Mojave Map / Radio) & Level-Up\n"
+            "  START     : Pause Menu (Save / Load Slot 0 on ms0:/PSP/SAVEDATA/FNVPSP000/)"
+        )
+        ttk.Label(c2, text=info, style="Card.TLabel", font=("Courier", 9)).pack(anchor="w")
+
+    def _build_build_tab(self):
+        c1 = self._card(self.tab_build, "Output Export Formats (Folder + Bootable UMD .ISO / .CSO / .ZSO)",
+                        "Works on Windows, Linux, and macOS (pure-Python LZ4 .zso fallback included!).")
+        r1 = ttk.Frame(c1, style="Card.TFrame")
+        r1.pack(fill="x", pady=3)
+        ttk.Checkbutton(r1, text="PSP Folder (PSP/GAME/FNVPSP)", variable=self.var_exp_folder).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(r1, text=".CSO (zlib)", variable=self.var_exp_cso).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(r1, text=".ZSO (LZ4)", variable=self.var_exp_zso).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(r1, text=".ISO (UMD)", variable=self.var_exp_iso).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(r1, text="Verify disc sectors", variable=self.var_exp_verify).pack(side="left")
+
+        r2 = ttk.Frame(c1, style="Card.TFrame")
+        r2.pack(fill="x", pady=(4, 2))
+        ttk.Label(r2, text="Disc Base Name:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(r2, textvariable=self.var_exp_name, width=28).pack(side="left", padx=8)
+
+        c2 = self._card(self.tab_build, "Build Actions & Progress")
+        r3 = ttk.Frame(c2, style="Card.TFrame")
+        r3.pack(fill="x", pady=(2, 6))
+        self.btn_build = ttk.Button(r3, text="Build PSP Package", style="Accent.TButton", command=lambda: self.start_build(selftest=False))
+        self.btn_build.pack(side="left", padx=(0, 8))
+        self.btn_test = ttk.Button(r3, text="Run Self-Test Fixture", command=lambda: self.start_build(selftest=True))
+        self.btn_test.pack(side="left", padx=(0, 8))
+        self.btn_cancel = ttk.Button(r3, text="Cancel", command=self.cancel_build, state="disabled")
+        self.btn_cancel.pack(side="left", padx=(0, 8))
+        ttk.Button(r3, text="Open Output Folder", command=self.open_output).pack(side="right")
+
+        ttk.Progressbar(c2, variable=self.var_progress, maximum=100.0, style="Amber.Horizontal.TProgressbar").pack(fill="x", pady=4)
+        ttk.Label(c2, textvariable=self.var_progress_lbl, style="Muted.TLabel").pack(anchor="w")
+
+        st_row = ttk.Frame(c2, style="Card.TFrame")
+        st_row.pack(fill="x", pady=(6, 2))
+        for sid, label in [("scan", "Scan"), ("bsa", "BSA"), ("textures", "Textures"),
+                           ("meshes", "Models"), ("world", "World"), ("audio", "Audio"),
+                           ("package", "Package"), ("export", "ISO/CSO/ZSO")]:
+            lbl = ttk.Label(st_row, text=f"[ ] {label}", style="Muted.TLabel")
+            lbl.pack(side="left", padx=6)
+            self.stage_labels[sid] = lbl
+
+        # Standalone Converter
+        c3 = self._card(self.tab_build, "Standalone PSP Format Converter (Folder <-> ISO / CSO / ZSO)")
+        rc = ttk.Frame(c3, style="Card.TFrame")
+        rc.pack(fill="x", pady=2)
+        ttk.Entry(rc, textvariable=self.var_conv_src).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ttk.Button(rc, text="Folder...", command=self._pick_conv_folder).pack(side="left", padx=2)
+        ttk.Button(rc, text="Image...", command=self._pick_conv_file).pack(side="left", padx=2)
+        ttk.Combobox(rc, textvariable=self.var_conv_fmt, values=[".cso", ".zso", ".iso"], width=7, state="readonly").pack(side="left", padx=4)
+        ttk.Button(rc, text="Convert...", style="Accent.TButton", command=self.run_converter).pack(side="left", padx=2)
+        ttk.Label(c3, textvariable=self.var_conv_status, style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
+
+        # Build log
+        c4 = self._card(self.tab_build, "Build Log")
+        self.log_box = scrolledtext.ScrolledText(c4, height=11, bg=BG_INPUT, fg="#E8E4DC",
+                                                 insertbackground=ACC_AMBER, font=("Courier", 9), borderwidth=0)
+        self.log_box.pack(fill="both", expand=True)
+
+    def _build_about_tab(self):
+        c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Work In Progress (Open Source / MIT)",
+                        "Disclaimer: This is an active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled — you must supply your own legal Fallout: New Vegas installation.")
+        txt = (
+            "What's New in v0.7.0:\n"
+            "  * Fixed Retail FNV Model Extraction: Fixed Gamebryo v20.2.0.7 user_ver==11 NIF parsing (removed Skyrim-only\n"
+            "    material_crc over-read), fixed ESM MODL 'meshes/' prefixing, lowercased all paths for case-sensitive\n"
+            "    disc0:/ & Linux filesystems, and added O(log N) on-disk binary search across all 200,000+ cell refs\n"
+            "    and 15,000+ world_assets.pmap entries + model_catalog.txt / tex_catalog.txt retail binding.\n"
+            "  * Seamless Walkable Open-World Mojave Wasteland: Removed the +-22m arena cage! Walk continuously across\n"
+            "    350m x 350m rolling desert hills & paved I-15 / US-95 highways from Goodsprings -> Jean -> Primm ->\n"
+            "    Nipton -> Novac -> Helios One -> Boulder City -> Sloan -> Gun Runners -> New Vegas Strip with distant\n"
+            "    skyline landmarks (Lucky 38, Dinky, Bison Steve, Helios One) & live continuous Pip-Boy map tracking.\n"
+            "  * 10x-25x Faster Audio Stream Optimization: Pure-C MPEG header inspection fast-copies PSP-ready MP3s\n"
+            "    with zero ffmpeg spawns, and encodes WAV/OGG/high-bitrate audio in 16-file parallel batches.\n"
+            "  * Cross-Platform Builders: Native macOS (Apple Silicon), Windows (x64), and Linux (x64) support.\n\n"
+            "GitHub Repository: https://github.com/MrZum0/fnv-psp"
+        )
+        ttk.Label(c1, text=txt, style="Card.TLabel", justify="left").pack(anchor="w", pady=6)
+
+    def _log(self, msg: str):
+        if self.log_box is not None:
+            self.log_box.insert("end", msg + "\n")
+            self.log_box.see("end")
+
+    def _update_budget_labels(self):
+        usable = 24.0 if self.var_psp_model.get() == 1000 else 52.0
+        bpp = 1.15 if self.var_tex_fmt.get() == "t8" else 2.0
+        mip = 1.31 if self.var_mipmaps.get() else 1.0
+        w = self.var_world_tex.get()
+        c = self.var_char_tex.get()
+        ram = 18.0 + (w * w * bpp * mip * 42.0 + c * c * bpp * mip * 16.0) / (1024.0 * 1024.0)
+        vram = (512 * 272 * 6) / 1024.0 + min(1100.0, (w * w * bpp * mip * 14.0 + c * c * bpp * mip * 6.0) / 1024.0)
+        self.var_budget_ram.set(f"Estimated Active RAM:  {ram:.1f} MB / {usable:.0f} MB usable")
+        self.var_budget_vram.set(f"Estimated Active VRAM: {vram:.0f} KB / 2048 KB (2 MB EDRAM)")
+
+    def _pick_dir(self, var: tk.StringVar):
+        d = filedialog.askdirectory(initialdir=var.get() or str(Path.home()))
+        if d:
+            var.set(d)
+
+    def _pick_source_and_scan(self):
+        d = filedialog.askdirectory(title="Select Fallout: New Vegas Folder")
+        if d:
+            self.var_source_dir.set(d)
+            self.scan_source()
+
+    def _pick_conv_folder(self):
+        d = filedialog.askdirectory(title="Select PSP Game Folder (with EBOOT.PBP or PSP_GAME)")
+        if d:
+            self.var_conv_src.set(d)
+
+    def _pick_conv_file(self):
+        f = filedialog.askopenfilename(title="Select PSP Image",
+                                       filetypes=[("PSP Disc Images", "*.iso *.cso *.zso"), ("All Files", "*.*")])
+        if f:
+            self.var_conv_src.set(f)
+
+    def open_controls_pdf(self):
+        if self.controls_pdf and self.controls_pdf.exists():
+            open_path_in_os(self.controls_pdf)
+
+    def open_output(self):
+        p = Path(self.var_output_dir.get())
+        p.mkdir(parents=True, exist_ok=True)
+        open_path_in_os(p)
+
+    def auto_detect_install(self, silent: bool = False):
+        home = Path.home()
+        cands = []
+        if os.name == "nt":
+            for drv in ["C:", "D:", "E:", "F:"]:
+                cands.extend([
+                    Path(f"{drv}/Program Files (x86)/Steam/steamapps/common/Fallout New Vegas/Data"),
+                    Path(f"{drv}/SteamLibrary/steamapps/common/Fallout New Vegas/Data"),
+                    Path(f"{drv}/GOG Games/Fallout New Vegas/Data"),
+                    Path(f"{drv}/Games/Fallout New Vegas/Data"),
+                ])
+        else:
+            cands.extend([
+                home / ".local/share/Steam/steamapps/common/Fallout New Vegas/Data",
+                home / ".steam/steam/steamapps/common/Fallout New Vegas/Data",
+                home / ".steam/debian-installation/steamapps/common/Fallout New Vegas/Data",
+                home / ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Fallout New Vegas/Data",
+                home / "Library/Application Support/Steam/steamapps/common/Fallout New Vegas/Data",
+                home / "FNV-SteamCMD/Data",
+            ])
+        for c in cands:
+            if (c / "FalloutNV.esm").exists() or (c / "falloutnv.esm").exists():
+                self.var_source_dir.set(str(c))
+                self.scan_source()
+                return
+        if not silent:
+            messagebox.showinfo("Auto-Detect", "No local Fallout: New Vegas install found automatically.\nUse Browse... or download via SteamCMD.")
+
+    def launch_steamcmd(self):
+        if not self.steamcmd_path:
+            messagebox.showwarning("SteamCMD Not Found",
+                                   "Install SteamCMD first:\n• Windows: winget install Valve.SteamCMD\n• Ubuntu/Debian: sudo apt install steamcmd\n• macOS: brew install --cask steamcmd")
+            return
+        user = self.var_steam_user.get().strip() or "your_steam_username"
+        target = self.var_steam_dir.get().strip()
+        Path(target).mkdir(parents=True, exist_ok=True)
+        cmd_str = f'"{self.steamcmd_path}" +@sSteamCmdForcePlatformType windows +force_install_dir "{target}" +login "{user}" +app_update 22380 validate +quit'
+        if os.name == "nt":
+            subprocess.Popen(["cmd.exe", "/k", cmd_str])
+        elif sys.platform == "darwin":
+            osa = f'tell application "Terminal" to do script "{cmd_str.replace(chr(34), chr(92) + chr(34))}"'
+            subprocess.Popen(["osascript", "-e", osa])
+        else:
+            for term in (["gnome-terminal", "--", "bash", "-c", f"{cmd_str}; read -p 'Press Enter...'"],
+                         ["x-terminal-emulator", "-e", "bash", "-c", f"{cmd_str}; read -p 'Press Enter...'"],
+                         ["xterm", "-hold", "-e", cmd_str]):
+                if shutil.which(term[0]):
+                    subprocess.Popen(term)
+                    return
+            messagebox.showinfo("Run in Terminal", f"Run this command in your terminal:\n\n{cmd_str}")
+
+    def scan_source(self):
+        if not self.pipeline_bin:
+            self.var_scan_summary.set("fnv-pipeline binary not found alongside this builder.")
+            return
+        src = self.var_source_dir.get().strip()
+        if not src:
+            return
+        try:
+            out = subprocess.check_output([str(self.pipeline_bin), "scan", "--data", src], text=True, stderr=subprocess.STDOUT)
+            data = json.loads(out)
+            self.var_scan_summary.set(
+                f"Scanned: {data.get('dataDir', src)} — {data.get('bsaCount', 0)} BSA(s), "
+                f"{data.get('bsaBytes', 0) / (1024 * 1024):.1f} MB"
+            )
+            if self.dlc_rows_frame is not None:
+                for w in self.dlc_rows_frame.winfo_children():
+                    w.destroy()
+                for idx, plug in enumerate(data.get("plugins", [])):
+                    mark = "[OK]" if plug.get("present") else "[--]"
+                    fg = ACC_GREEN if plug.get("present") else FG_MUTED
+                    lbl = tk.Label(self.dlc_rows_frame,
+                                   text=f"{mark} {plug['name']} ({plug['esm']})",
+                                   bg=BG_CARD, fg=fg, anchor="w", font=("TkDefaultFont", 9))
+                    lbl.grid(row=idx // 2, column=idx % 2, sticky="w", padx=8, pady=2)
+        except Exception as exc:
+            self.var_scan_summary.set(f"Scan error: {exc}")
+
+    def _set_stage(self, sid: str, status: str, detail: str = ""):
+        lbl = self.stage_labels.get(sid)
+        if not lbl:
+            return
+        icon = {"done": "[OK]", "active": "[..]", "error": "[!!]"}.get(status, "[ ]")
+        name = lbl.cget("text").split("]", 1)[-1].strip()
+        lbl.config(text=f"{icon} {name}")
+
+    def start_build(self, selftest: bool = False):
+        if self.is_running:
+            return
+        if not self.pipeline_bin:
+            messagebox.showerror("Missing Pipeline", "Could not find fnv-pipeline binary.")
+            return
+        out_dir = self.var_output_dir.get().strip()
+        src_dir = self.var_source_dir.get().strip()
+        if not selftest and not src_dir:
+            messagebox.showwarning("Select Game Folder", "Please select your Fallout: New Vegas Data folder on Tab 1 first (or click Run Self-Test Fixture).")
+            return
+        if not (self.var_exp_folder.get() or self.var_exp_cso.get() or self.var_exp_zso.get() or self.var_exp_iso.get()):
+            messagebox.showwarning("Select Format", "Choose at least one export format (Folder, .CSO, .ZSO, or .ISO).")
+            return
+
+        self.is_running = True
+        self.cancel_flag = False
+        self.btn_build.config(state="disabled")
+        self.btn_test.config(state="disabled")
+        self.btn_cancel.config(state="normal")
+        self.var_progress.set(0.0)
+        self.var_progress_lbl.set("Starting build...")
+        for sid in self.stage_labels:
+            self._set_stage(sid, "pending")
+        if self.log_box:
+            self.log_box.delete("1.0", "end")
+
+        threading.Thread(target=self._build_worker, args=(selftest, src_dir, out_dir), daemon=True).start()
+
+    def cancel_build(self):
+        self.cancel_flag = True
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+        self.ui_queue.put(("log", "Cancellation requested..."))
+
+    def _build_worker(self, selftest: bool, src_dir: str, out_dir: str):
+        try:
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
+            data_dir = src_dir
+            if selftest:
+                data_dir = str(Path(out_dir) / ".selftest_fixture")
+                self.ui_queue.put(("log", f"Generating synthetic FNV v0.7.0 fixture in {data_dir}..."))
+                r = subprocess.run([str(self.pipeline_bin), "selftest-fixture", "--out", data_dir],
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError(r.stdout + r.stderr)
+
+            fmt_map = {"5650": "0", "5551": "1", "4444": "2", "8888": "3", "t8": "5"}
+            preset_map = {"peace_walker": "0", "resistance": "1", "classic_tps": "2"}
+            theme_map = {"amber": "0", "green": "1", "white": "2"}
+
+            args = [
+                str(self.pipeline_bin),
+                "build",
+                "--data", data_dir,
+                "--out", out_dir,
+                "--psp-model", str(self.var_psp_model.get()),
+                "--max-char-tex", str(self.var_char_tex.get()),
+                "--max-world-tex", str(self.var_world_tex.get()),
+                "--max-ui-tex", str(self.var_ui_tex.get()),
+                "--tex-fmt", fmt_map.get(self.var_tex_fmt.get(), "5"),
+                "--decimation-pct", str(self.var_decimate.get()),
+                "--preset", preset_map.get(self.var_preset.get(), "0"),
+                "--theme", theme_map.get(self.var_theme.get(), "0"),
+                "--aim-assist", str(self.var_aim_assist.get()),
+                "--sens", f"{self.var_cam_sens.get():.2f}",
+                "--audio-rate", str(self.var_audio_rate.get()),
+                "--audio-bitrate", str(self.var_audio_br.get()),
+                "--bsa-limit", str(self.var_bsa_limit.get()),
+                "--audio-limit", str(self.var_audio_limit.get()),
+            ]
+            if self.eboot_path:
+                args += ["--eboot", str(self.eboot_path)]
+            if not self.var_include_dlc.get():
+                args.append("--no-dlc")
+            if not self.var_mipmaps.get():
+                args.append("--no-mipmaps")
+            if not self.var_sharpen.get():
+                args.append("--no-sharpen")
+            if not self.var_skip_nondiff.get():
+                args.append("--keep-non-diffuse")
+            if not self.var_swizzle.get():
+                args.append("--no-swizzle")
+            if not self.var_audio_enc.get():
+                args.append("--no-audio")
+            if self.var_invert_y.get():
+                args.append("--invert-y")
+
+            self.ui_queue.put(("log", "Running: " + " ".join(args)))
+            self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            assert self.proc.stdout is not None
+            for line in self.proc.stdout:
+                line = line.rstrip("\r\n")
+                if line.startswith("[PROGRESS] "):
+                    parts = line[11:].split("|", 1)
+                    pct = float(parts[0])
+                    msg = parts[1] if len(parts) > 1 else ""
+                    self.ui_queue.put(("progress", pct * 0.85, msg))
+                elif line.startswith("[STAGE] "):
+                    parts = line[8:].split("|", 2)
+                    if len(parts) >= 2:
+                        self.ui_queue.put(("stage", parts[0], parts[1], parts[2] if len(parts) > 2 else ""))
+                elif line.startswith("[LOG] "):
+                    self.ui_queue.put(("log", line[6:]))
+                elif line:
+                    self.ui_queue.put(("log", line))
+            rc = self.proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"fnv-pipeline exited with code {rc}")
+
+            # Optional ISO / CSO / ZSO disc image export
+            disc_exts = []
+            if self.var_exp_iso.get(): disc_exts.append(".iso")
+            if self.var_exp_cso.get(): disc_exts.append(".cso")
+            if self.var_exp_zso.get(): disc_exts.append(".zso")
+
+            if disc_exts and not self.cancel_flag:
+                if not self.exporter_py:
+                    raise RuntimeError("psp_image_export.py not found; cannot export ISO/CSO/ZSO.")
+                self.ui_queue.put(("stage", "export", "active", "Building disc images..."))
+                game_dir = Path(out_dir) / "PSP" / "GAME" / "FNVPSP"
+                iso_dir = Path(out_dir) / "ISO"
+                iso_dir.mkdir(parents=True, exist_ok=True)
+                base = self.var_exp_name.get().strip() or "FalloutNewVegas_PSP"
+                outs = [str(iso_dir / f"{base}{ext}") for ext in disc_exts]
+
+                # Import & run in-process when frozen (PyInstaller has no external python3!),
+                # or invoke via sys.executable when running as normal script.
+                if getattr(sys, "frozen", False):
+                    sys.path.insert(0, str(self.exporter_py.parent))
+                    import psp_image_export  # type: ignore
+                    psp_image_export.export_multi(game_dir, [Path(o) for o in outs], do_verify=self.var_exp_verify.get())
+                else:
+                    ecmd = [sys.executable, str(self.exporter_py), str(game_dir)] + outs
+                    if self.var_exp_verify.get():
+                        ecmd.append("--verify")
+                    self.proc = subprocess.Popen(ecmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                    assert self.proc.stdout is not None
+                    for line in self.proc.stdout:
+                        line = line.rstrip("\r\n")
+                        if line.startswith("[EXPORT] "):
+                            parts = line[9:].split("|", 1)
+                            epct = float(parts[0])
+                            emsg = parts[1] if len(parts) > 1 else ""
+                            self.ui_queue.put(("progress", 85.0 + epct * 0.15, emsg))
+                        elif line.startswith("[LOG] "):
+                            self.ui_queue.put(("log", line[6:]))
+                        elif line:
+                            self.ui_queue.put(("log", line))
+                    if self.proc.wait() != 0:
+                        raise RuntimeError("Disc image export failed.")
+                self.ui_queue.put(("stage", "export", "done", ", ".join(disc_exts)))
+            else:
+                self.ui_queue.put(("stage", "export", "done", "Folder only"))
+
+            if not self.var_exp_folder.get():
+                shutil.rmtree(Path(out_dir) / "PSP", ignore_errors=True)
+
+            self.ui_queue.put(("progress", 100.0, "Build & export complete!"))
+            self.ui_queue.put(("done", None))
+        except Exception as exc:
+            self.ui_queue.put(("log", f"ERROR: {exc}"))
+            self.ui_queue.put(("progress", 0.0, f"Failed: {exc}"))
+            self.ui_queue.put(("done", str(exc)))
+
+    def run_converter(self):
+        src = self.var_conv_src.get().strip()
+        if not src or not Path(src).exists():
+            messagebox.showwarning("Converter", "Select a valid PSP folder or .iso/.cso/.zso image first.")
+            return
+        ext = self.var_conv_fmt.get()
+        dst = filedialog.asksaveasfilename(title="Save Converted PSP Image",
+                                           defaultextension=ext,
+                                           initialfile=Path(src).stem + ext,
+                                           filetypes=[(f"PSP {ext.upper()} Image", f"*{ext}")])
+        if not dst:
+            return
+        self.var_conv_status.set(f"Converting to {Path(dst).name}...")
+
+        def work():
+            try:
+                if not self.exporter_py:
+                    raise RuntimeError("psp_image_export.py not found.")
+                if getattr(sys, "frozen", False):
+                    sys.path.insert(0, str(self.exporter_py.parent))
+                    import psp_image_export  # type: ignore
+                    psp_image_export.export_multi(Path(src), [Path(dst)], do_verify=True)
+                else:
+                    r = subprocess.run([sys.executable, str(self.exporter_py), src, dst, "--verify"],
+                                       capture_output=True, text=True)
+                    if r.returncode != 0:
+                        raise RuntimeError(r.stdout + r.stderr)
+                sz = Path(dst).stat().st_size / (1024 * 1024)
+                self.ui_queue.put(("conv", f"Saved {Path(dst).name} ({sz:.2f} MB) — verified OK!"))
+            except Exception as exc:
+                self.ui_queue.put(("conv", f"Conversion failed: {exc}"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll_queue(self):
+        try:
+            while True:
+                ev = self.ui_queue.get_nowait()
+                kind = ev[0]
+                if kind == "log":
+                    self._log(ev[1])
+                elif kind == "progress":
+                    self.var_progress.set(ev[1])
+                    self.var_progress_lbl.set(ev[2])
+                elif kind == "stage":
+                    self._set_stage(ev[1], ev[2], ev[3])
+                elif kind == "conv":
+                    self.var_conv_status.set(ev[1])
+                elif kind == "done":
+                    self.is_running = False
+                    self.proc = None
+                    self.btn_build.config(state="normal")
+                    self.btn_test.config(state="normal")
+                    self.btn_cancel.config(state="disabled")
+        except queue.Empty:
+            pass
+        self.root.after(80, self._poll_queue)
+
+
+def main():
+    if "--check-syntax" in sys.argv:
+        print(f"FNV PSP Builder v{VERSION} cross-platform GUI OK")
+        return
+    root = tk.Tk()
+    FnvPspBuilderApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

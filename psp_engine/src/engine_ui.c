@@ -177,17 +177,17 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text(74, 54, 3, acc, "FALLOUT");
     hud_text(82, 78, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 HYBRID PORT  V0.6.0");
+    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 OPEN-WORLD PORT  V0.7.0");
 
     hud_rect(60, 114, 360, 44, 0xC40A0806u);
     hud_frame(60, 114, 360, 44, acc);
-    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u CLUT8:%u",
+    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u WLD:%u",
              (unsigned)s->manifest.plugin_count, (unsigned)s->manifest.cell_count,
-             (unsigned)s->manifest.char_models_loaded, (unsigned)s->manifest.tex_clut8_count);
+             (unsigned)s->manifest.char_models_loaded, (unsigned)s->manifest.world_models_loaded);
     hud_text(70, 123, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "PMDL:%s PTEX:%s MIP:%u KF:%s",
-             s->manifest.has_custom_pmdl ? "YES" : "DEMO",
-             s->manifest.has_ground_ptex ? "VRAM" : "PROC",
+    snprintf(buf, sizeof(buf), "PMDL:%u TRIS CLUT8:%u MIP:%u KF:%s",
+             (unsigned)s->manifest.custom_pmdl_tris,
+             (unsigned)s->manifest.tex_clut8_count,
              (unsigned)s->manifest.tex_mipmapped_count,
              s->manifest.panm_decoded_real_kf ? "REAL" : (s->manifest.has_baked_panm ? "BAKE" : "PROC"));
     hud_text(70, 139, 1, 0xFFD8D8D8u, buf);
@@ -562,9 +562,9 @@ void engine_ui_draw_hud(const EngineState *s) {
             for (int gx = 1; gx < 4; gx++) hud_rect(mx0 + (mw * gx) / 4, my0 + 14, 1, mh - 16, 0x3040A050u);
             for (int gy = 1; gy < 4; gy++) hud_rect(mx0 + 2, my0 + 14 + ((mh - 16) * gy) / 4, mw - 4, 1, 0x3040A050u);
 
-            /* Plot Mojave Highway I-15 / US-95 route segments */
-            const int route_pts[5][2] = { {20, 64}, {24, 86}, {74, 72}, {78, 42}, {54, 22} };
-            for (int r = 0; r < 4; r++) {
+            /* Plot Mojave Highway I-15 / US-95 route segments (including Sloan northern shortcut!) */
+            const int route_pts[6][2] = { {24, 62}, {31, 86}, {81, 68}, {82, 34}, {66, 24}, {53, 14} };
+            for (int r = 0; r < 5; r++) {
                 int x1 = mx0 + 8 + (route_pts[r][0] * (mw - 16)) / 100;
                 int y1 = my0 + 16 + (route_pts[r][1] * (mh - 24)) / 100;
                 int x2 = mx0 + 8 + (route_pts[r + 1][0] * (mw - 16)) / 100;
@@ -575,6 +575,14 @@ void engine_ui_draw_hud(const EngineState *s) {
                     hud_rect(px, py, 2, 2, 0x8042B6FFu);
                 }
             }
+            /* Direct I-15 Quarry shortcut Goodsprings -> New Vegas */
+            {
+                int x1 = mx0 + 8 + (24 * (mw - 16)) / 100, y1 = my0 + 16 + (62 * (mh - 24)) / 100;
+                int x2 = mx0 + 8 + (53 * (mw - 16)) / 100, y2 = my0 + 16 + (14 * (mh - 24)) / 100;
+                for (int st = 0; st <= 12; st++) {
+                    hud_rect(x1 + ((x2 - x1) * st) / 12, y1 + ((y2 - y1) * st) / 12, 1, 1, 0x705070C0u);
+                }
+            }
             /* Plot Mojave markers */
             int qzone = quest_target_zone(s);
             const char *short_lbl[6] = { "GS", "PRM", "NOV", "BC", "STRIP", "GRA" };
@@ -583,13 +591,21 @@ void engine_ui_draw_hud(const EngineState *s) {
                 if (!tc->on_mojave) continue;
                 int px = mx0 + 8 + ((int)tc->map_x * (mw - 16)) / 100;
                 int py = my0 + 16 + ((int)tc->map_y * (mh - 24)) / 100;
-                int is_here = ((int)tc->zone_id == (int)s->current_zone);
                 int is_q    = ((int)tc->zone_id == qzone);
                 int is_sel  = (ci == s->pipboy_cursor);
-                uint32_t mc = is_here ? 0xFFFFFFFFu : (is_q ? 0xFF78FF4Au : acc);
-                hud_rect(px - 3, py - 3, 7, 7, mc);
+                uint32_t mc = is_q ? 0xFF78FF4Au : acc;
+                hud_rect(px - 2, py - 2, 5, 5, mc);
                 if (is_sel) hud_frame(px - 5, py - 5, 11, 11, 0xFFFFFFFFu);
-                if (tc->zone_id < 6) hud_text(px + 6, py - 3, 1, mc, short_lbl[tc->zone_id]);
+                if (tc->zone_id < 6) hud_text(px + 5, py - 3, 1, mc, short_lbl[tc->zone_id]);
+            }
+            /* Plot LIVE continuous open-world player position on the Mojave Map! */
+            if (s->open_world_active) {
+                int pmx = 50, pmy = 50;
+                world_pos_to_map_uv(s->player_pos.x, s->player_pos.z, &pmx, &pmy);
+                int px = mx0 + 8 + (pmx * (mw - 16)) / 100;
+                int py = my0 + 16 + (pmy * (mh - 24)) / 100;
+                hud_rect(px - 3, py - 3, 7, 7, 0xFFFFFFFFu);
+                hud_rect(px - 1, py - 1, 3, 3, 0xFF4040FFu);
             }
 
             /* Right-side Fast Travel List (Mojave + 5 DLC Worldspaces) */

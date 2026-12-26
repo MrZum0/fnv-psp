@@ -64,14 +64,23 @@ static uint32_t strpool_add(StringPool *sp, const char *s, size_t len) {
 
 static void normalize_modl_to_pmdl(const char *raw, size_t raw_len, char *out, size_t cap) {
     size_t n = strnlen(raw, raw_len);
-    if (n >= cap) n = cap - 1;
+    char tmp[300];
     size_t j = 0;
-    for (size_t i = 0; i < n && j + 1 < cap; i++) {
+    for (size_t i = 0; i < n && j + 1 < sizeof(tmp); i++) {
         char c = raw[i];
         if (c == '\\') c = '/';
-        out[j++] = (char)tolower((unsigned char)c);
+        tmp[j++] = (char)tolower((unsigned char)c);
     }
-    out[j] = '\0';
+    tmp[j] = '\0';
+    /* Strip leading slash if any */
+    const char *src = tmp;
+    while (*src == '/') src++;
+    /* FalloutNV.esm MODL paths omit the leading "meshes/" prefix; prepend it so paths match data/meshes/... */
+    if (*src && strncmp(src, "meshes/", 7) != 0) {
+        snprintf(out, cap, "meshes/%s", src);
+    } else {
+        snprintf(out, cap, "%s", src);
+    }
     char *dot = strrchr(out, '.');
     if (dot && strcasecmp(dot, ".nif") == 0) {
         snprintf(dot, cap - (size_t)(dot - out), ".pmdl");
@@ -449,6 +458,22 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
     }
 }
 
+static int cmp_cell_ref_by_cell(const void *a, const void *b) {
+    const FnvPspCellRef *ra = (const FnvPspCellRef *)a;
+    const FnvPspCellRef *rb = (const FnvPspCellRef *)b;
+    if (ra->cell_form_id < rb->cell_form_id) return -1;
+    if (ra->cell_form_id > rb->cell_form_id) return 1;
+    if (ra->ref_form_id < rb->ref_form_id) return -1;
+    return (ra->ref_form_id > rb->ref_form_id) ? 1 : 0;
+}
+
+static int cmp_asset_map_by_form(const void *a, const void *b) {
+    const FnvPspAssetMapEntry *ma = (const FnvPspAssetMapEntry *)a;
+    const FnvPspAssetMapEntry *mb = (const FnvPspAssetMapEntry *)b;
+    if (ma->form_id < mb->form_id) return -1;
+    return (ma->form_id > mb->form_id) ? 1 : 0;
+}
+
 int esm_build_index(const char * const *esm_paths,
                     size_t esm_count,
                     const char *out_dir,
@@ -533,6 +558,14 @@ int esm_build_index(const char * const *esm_paths,
         fclose(fp_txt);
         stats->strings_indexed = ib.strings.count;
     } else rc = -1;
+
+    /* Sort cell_refs.pref by cell_form_id and world_assets.pmap by form_id for O(log N) on-disk streaming! */
+    if (ib.ref_count > 1) {
+        qsort(ib.refs, ib.ref_count, sizeof(FnvPspCellRef), cmp_cell_ref_by_cell);
+    }
+    if (ib.asset_map_count > 1) {
+        qsort(ib.asset_map, ib.asset_map_count, sizeof(FnvPspAssetMapEntry), cmp_asset_map_by_form);
+    }
 
     snprintf(p, sizeof(p), "%s/cell_refs.pref", out_dir);
     FILE *fp_ref = fopen(p, "wb");

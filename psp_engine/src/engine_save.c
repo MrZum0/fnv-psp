@@ -143,6 +143,10 @@ int save_read_slot(EngineState *s, const char *save_path) {
     s->player_yaw = snap.player_yaw;
     s->cam_yaw = snap.cam_yaw;
     s->cam_pitch = snap.cam_pitch;
+    if (!s->in_interior && s->open_world_active) {
+        s->active_hub_idx = -1;
+        world_stream_mojave_if_needed(s, 1);
+    }
     s->active_travel_idx = snap.active_travel_idx;
     s->score_kills = snap.score_kills;
     s->radio_station = snap.radio_station;

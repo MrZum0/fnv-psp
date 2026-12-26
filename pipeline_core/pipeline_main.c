@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "pipeline.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,11 +6,19 @@
 #include <stdarg.h>
 #include <ctype.h>
 #include <errno.h>
-#include <dirent.h>
 #include <math.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <zlib.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <direct.h>
+#else
+#include <dirent.h>
+#include <unistd.h>
+#endif
 
 static volatile sig_atomic_t g_cancel_requested = 0;
 
@@ -92,28 +101,124 @@ int fs_mkdir_p(const char *path) {
     if (!path || !*path) return -1;
     char tmp[2048];
     snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *q = tmp; *q; q++) if (*q == '\\') *q = '/';
     size_t len = strlen(tmp);
     if (len > 1 && tmp[len - 1] == '/') tmp[len - 1] = '\0';
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
+            if (p == tmp + 2 && tmp[1] == ':') continue; /* Windows drive C:/ */
             *p = '\0';
+#ifdef _WIN32
+            if (_mkdir(tmp) != 0 && errno != EEXIST) return -1;
+#else
             if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+#endif
             *p = '/';
         }
     }
+#ifdef _WIN32
+    if (_mkdir(tmp) != 0 && errno != EEXIST) return -1;
+#else
     if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+#endif
     return 0;
 }
 
 int fs_file_exists(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
+#else
     struct stat st;
-    return (path && stat(path, &st) == 0 && S_ISREG(st.st_mode));
+    return (stat(path, &st) == 0 && S_ISREG(st.st_mode));
+#endif
+}
+
+int fs_dir_exists(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
+#else
+    struct stat st;
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+#endif
 }
 
 uint64_t fs_file_size(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
+    return ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
+#else
     struct stat st;
-    if (!path || stat(path, &st) != 0) return 0;
+    if (stat(path, &st) != 0) return 0;
     return (uint64_t)st.st_size;
+#endif
+}
+
+uint64_t fs_file_mtime(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
+    uint64_t ft = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    return (ft > 116444736000000000ULL) ? ((ft - 116444736000000000ULL) / 10000000ULL) : 0;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    return (uint64_t)st.st_mtime;
+#endif
+}
+
+int fs_list_dir(const char *dir_path, FsDirEntryCb cb, void *ctx) {
+    if (!dir_path || !cb) return -1;
+#ifdef _WIN32
+    char pattern[2048];
+    snprintf(pattern, sizeof(pattern), "%s\\*", dir_path);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    do {
+        if (fd.cFileName[0] == '.') continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        int is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+        uint64_t sz = ((uint64_t)fd.nFileSizeHigh << 32) | (uint64_t)fd.nFileSizeLow;
+        uint64_t ft = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        uint64_t mt = (ft > 116444736000000000ULL) ? ((ft - 116444736000000000ULL) / 10000000ULL) : 0;
+        cb(fd.cFileName, is_dir, sz, mt, ctx);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return 0;
+#else
+    DIR *d = opendir(dir_path);
+    if (!d) return -1;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char full[2048];
+        snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
+        struct stat st;
+        if (lstat(full, &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) cb(ent->d_name, 1, 0, (uint64_t)st.st_mtime, ctx);
+        else if (S_ISREG(st.st_mode)) cb(ent->d_name, 0, (uint64_t)st.st_size, (uint64_t)st.st_mtime, ctx);
+    }
+    closedir(d);
+    return 0;
+#endif
+}
+
+static void str_lower_copy(const char *src, char *dst, size_t cap) {
+    size_t i = 0;
+    while (src[i] && i + 1 < cap) {
+        char c = src[i];
+        if (c == '\\') c = '/';
+        dst[i] = (char)tolower((unsigned char)c);
+        i++;
+    }
+    dst[i] = '\0';
 }
 
 int fs_str_ends_with_ci(const char *s, const char *suffix) {
@@ -147,20 +252,44 @@ int fs_copy_file(const char *src, const char *dst) {
     return rc;
 }
 
-static int find_file_ci(const char *dir, const char *target, char *out_path, size_t cap) {
-    DIR *d = opendir(dir);
-    if (!d) return 0;
-    struct dirent *ent;
-    int found = 0;
-    while ((ent = readdir(d)) != NULL) {
-        if (strcasecmp(ent->d_name, target) == 0) {
-            snprintf(out_path, cap, "%s/%s", dir, ent->d_name);
-            found = 1;
-            break;
-        }
+typedef struct FindCiCtx {
+    const char *dir;
+    const char *target;
+    char       *out_path;
+    size_t      cap;
+    int         found;
+} FindCiCtx;
+
+static void find_ci_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
+    (void)is_dir; (void)sz; (void)mt;
+    FindCiCtx *c = (FindCiCtx *)vctx;
+    if (c->found) return;
+    if (strcasecmp(name, c->target) == 0) {
+        snprintf(c->out_path, c->cap, "%s/%s", c->dir, name);
+        c->found = 1;
     }
-    closedir(d);
-    return found;
+}
+
+static int find_file_ci(const char *dir, const char *target, char *out_path, size_t cap) {
+    FindCiCtx ctx = { dir, target, out_path, cap, 0 };
+    fs_list_dir(dir, find_ci_cb, &ctx);
+    return ctx.found;
+}
+
+typedef struct BsaScanCtx {
+    const char *dir;
+    int         count;
+    uint64_t    bytes;
+} BsaScanCtx;
+
+static void bsa_scan_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
+    (void)mt;
+    if (is_dir) return;
+    BsaScanCtx *c = (BsaScanCtx *)vctx;
+    if (fs_str_ends_with_ci(name, ".bsa")) {
+        c->count++;
+        c->bytes += sz;
+    }
 }
 
 int pipeline_scan_data_dir(const char *data_dir, int print_json) {
@@ -168,29 +297,17 @@ int pipeline_scan_data_dir(const char *data_dir, int print_json) {
     snprintf(effective, sizeof(effective), "%s", data_dir);
     char sub[1280];
     snprintf(sub, sizeof(sub), "%s/Data", data_dir);
-    struct stat st;
-    if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (fs_dir_exists(sub)) {
         snprintf(effective, sizeof(effective), "%s", sub);
     }
 
     size_t dlc_count = 0;
     const DlcDescriptor *tbl = fnv_get_dlc_table(&dlc_count);
 
-    int bsa_count = 0;
-    uint64_t bsa_bytes = 0;
-    DIR *d = opendir(effective);
-    if (d) {
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (fs_str_ends_with_ci(ent->d_name, ".bsa")) {
-                char p[2048];
-                snprintf(p, sizeof(p), "%s/%s", effective, ent->d_name);
-                bsa_count++;
-                bsa_bytes += fs_file_size(p);
-            }
-        }
-        closedir(d);
-    }
+    BsaScanCtx bctx = { effective, 0, 0 };
+    fs_list_dir(effective, bsa_scan_cb, &bctx);
+    int bsa_count = bctx.count;
+    uint64_t bsa_bytes = bctx.bytes;
 
     if (print_json) {
         printf("{\n  \"dataDir\": \"%s\",\n  \"bsaCount\": %d,\n  \"bsaBytes\": %llu,\n  \"plugins\": [\n",
@@ -209,144 +326,245 @@ int pipeline_scan_data_dir(const char *data_dir, int print_json) {
     return 0;
 }
 
-static void convert_tex_tree(const char *src_dir, const char *dst_dir,
-                             const PipelineOptions *opts, PipelineStats *stats) {
+typedef struct TexTreeCtx {
+    const char            *src_dir;
+    const char            *dst_dir;
+    const char            *rel_prefix;
+    const PipelineOptions *opts;
+    PipelineStats         *stats;
+    FILE                  *tex_cat;
+    uint32_t              *cat_written;
+} TexTreeCtx;
+
+static void convert_tex_tree(const char *src_dir, const char *dst_dir, const char *rel_prefix,
+                             const PipelineOptions *opts, PipelineStats *stats,
+                             FILE *tex_cat, uint32_t *cat_written);
+
+static void convert_tex_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
+    (void)mt;
+    TexTreeCtx *c = (TexTreeCtx *)vctx;
     if (fnv_is_cancelled()) return;
-    DIR *d = opendir(src_dir);
-    if (!d) return;
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (fnv_is_cancelled()) break;
-        if (ent->d_name[0] == '.') continue;
-        char spath[2048], dpath[2048];
-        snprintf(spath, sizeof(spath), "%s/%s", src_dir, ent->d_name);
-        snprintf(dpath, sizeof(dpath), "%s/%s", dst_dir, ent->d_name);
-        struct stat st;
-        if (lstat(spath, &st) != 0 || S_ISLNK(st.st_mode)) continue;
-        if (S_ISDIR(st.st_mode)) {
-            convert_tex_tree(spath, dpath, opts, stats);
-        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".dds")) {
-            if (opts->skip_non_diffuse && tex_is_non_diffuse_map(spath)) {
-                stats->tex_skipped++;
-                continue;
-            }
-            char out_ptex[2048];
-            snprintf(out_ptex, sizeof(out_ptex), "%s", dpath);
-            char *dot = strrchr(out_ptex, '.');
-            if (dot) snprintf(dot, sizeof(out_ptex) - (size_t)(dot - out_ptex), ".ptex");
 
-            char parent[2048];
-            snprintf(parent, sizeof(parent), "%s", out_ptex);
-            char *sl = strrchr(parent, '/');
-            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+    char low_name[512];
+    str_lower_copy(name, low_name, sizeof(low_name));
 
-            int is_ui = (strstr(spath, "interface") != NULL || strstr(spath, "Interface") != NULL ||
-                         strstr(spath, "hud") != NULL || strstr(spath, "pipboy") != NULL);
-            int is_char = (strstr(spath, "characters") != NULL || strstr(spath, "Characters") != NULL ||
-                           strstr(spath, "armor") != NULL || strstr(spath, "Armor") != NULL ||
-                           strstr(spath, "creatures") != NULL || strstr(spath, "Creatures") != NULL ||
-                           strstr(spath, "weapons") != NULL || strstr(spath, "Weapons") != NULL);
-            int is_clutter = (strstr(spath, "clutter") != NULL || strstr(spath, "Clutter") != NULL ||
-                              strstr(spath, "junk") != NULL || strstr(spath, "debris") != NULL);
+    char spath[2048], dpath[2048], rel[1024];
+    snprintf(spath, sizeof(spath), "%s/%s", c->src_dir, name);
+    snprintf(dpath, sizeof(dpath), "%s/%s", c->dst_dir, low_name);
+    snprintf(rel, sizeof(rel), "%s/%s", c->rel_prefix, low_name);
 
-            int max_dim = opts->max_world_tex;
-            if (is_ui) max_dim = opts->max_ui_tex;
-            else if (is_char) max_dim = opts->max_char_tex;
-            else if (is_clutter && max_dim > 64) max_dim = max_dim / 2;
+    if (is_dir) {
+        convert_tex_tree(spath, dpath, rel, c->opts, c->stats, c->tex_cat, c->cat_written);
+        return;
+    }
+    if (!fs_str_ends_with_ci(name, ".dds")) return;
 
-            stats->tex_src_bytes += (uint64_t)st.st_size;
+    if (c->opts->skip_non_diffuse && tex_is_non_diffuse_map(spath)) {
+        c->stats->tex_skipped++;
+        return;
+    }
 
-            TexConvertStats ts;
-            if (tex_convert_dds_to_ptex_ex(spath, out_ptex, max_dim, opts->tex_format,
-                                           opts->swizzle_textures, is_ui, is_char,
-                                           opts->enable_mipmaps, opts->enable_sharpen, &ts) == 0) {
-                stats->tex_converted++;
-                stats->tex_dst_bytes += ts.dst_bytes;
-            } else {
-                stats->tex_skipped++;
-            }
-            uint32_t done = stats->tex_converted + stats->tex_skipped;
-            if (done % 50 == 0) {
-                char msg[128];
-                snprintf(msg, sizeof(msg), "%u converted, %u skipped", stats->tex_converted, stats->tex_skipped);
-                fnv_emit_stage("textures", "active", msg);
-                fnv_emit_progress(35 + (int)((done / 100) > 19 ? 19 : (done / 100)), msg);
+    char out_ptex[2048], rel_ptex[1024];
+    snprintf(out_ptex, sizeof(out_ptex), "%s", dpath);
+    snprintf(rel_ptex, sizeof(rel_ptex), "%s", rel);
+    char *dot = strrchr(out_ptex, '.');
+    if (dot) snprintf(dot, sizeof(out_ptex) - (size_t)(dot - out_ptex), ".ptex");
+    char *rdot = strrchr(rel_ptex, '.');
+    if (rdot) snprintf(rdot, sizeof(rel_ptex) - (size_t)(rdot - rel_ptex), ".ptex");
+
+    char parent[2048];
+    snprintf(parent, sizeof(parent), "%s", out_ptex);
+    char *sl = strrchr(parent, '/');
+    if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+
+    int is_ui = (strstr(rel_ptex, "interface") != NULL || strstr(rel_ptex, "hud") != NULL ||
+                 strstr(rel_ptex, "pipboy") != NULL);
+    int is_char = (strstr(rel_ptex, "characters") != NULL || strstr(rel_ptex, "armor") != NULL ||
+                   strstr(rel_ptex, "creatures") != NULL || strstr(rel_ptex, "weapons") != NULL);
+    int is_clutter = (strstr(rel_ptex, "clutter") != NULL || strstr(rel_ptex, "junk") != NULL ||
+                      strstr(rel_ptex, "debris") != NULL);
+
+    int max_dim = c->opts->max_world_tex;
+    if (is_ui) max_dim = c->opts->max_ui_tex;
+    else if (is_char) max_dim = c->opts->max_char_tex;
+    else if (is_clutter && max_dim > 64) max_dim = max_dim / 2;
+
+    c->stats->tex_src_bytes += sz;
+
+    TexConvertStats ts;
+    if (tex_convert_dds_to_ptex_ex(spath, out_ptex, max_dim, c->opts->tex_format,
+                                   c->opts->swizzle_textures, is_ui, is_char,
+                                   c->opts->enable_mipmaps, c->opts->enable_sharpen, &ts) == 0) {
+        c->stats->tex_converted++;
+        c->stats->tex_dst_bytes += ts.dst_bytes;
+        if (c->tex_cat) {
+            int bucket = 3;
+            const char *tag = "PROP";
+            if (is_char) { bucket = 2; tag = "CHAR"; }
+            else if (strstr(rel_ptex, "landscape") || strstr(rel_ptex, "terrain") || strstr(rel_ptex, "ground") || strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt")) { bucket = 0; tag = "GROUND"; }
+            else if (strstr(rel_ptex, "architecture") || strstr(rel_ptex, "wood") || strstr(rel_ptex, "concrete") || strstr(rel_ptex, "metal")) { bucket = 1; tag = "ARCH"; }
+            if (c->cat_written[bucket] < 64u) {
+                fprintf(c->tex_cat, "%s %s\n", tag, rel_ptex);
+                c->cat_written[bucket]++;
             }
         }
+    } else {
+        c->stats->tex_skipped++;
     }
-    closedir(d);
+    uint32_t done = c->stats->tex_converted + c->stats->tex_skipped;
+    if (done % 50 == 0) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "%u converted, %u skipped", c->stats->tex_converted, c->stats->tex_skipped);
+        fnv_emit_stage("textures", "active", msg);
+        fnv_emit_progress(35 + (int)((done / 100) > 19 ? 19 : (done / 100)), msg);
+    }
 }
 
-static void convert_nif_tree(const char *src_dir, const char *dst_dir,
-                             const PipelineOptions *opts, PipelineStats *stats) {
+static void convert_tex_tree(const char *src_dir, const char *dst_dir, const char *rel_prefix,
+                             const PipelineOptions *opts, PipelineStats *stats,
+                             FILE *tex_cat, uint32_t *cat_written) {
     if (fnv_is_cancelled()) return;
-    DIR *d = opendir(src_dir);
-    if (!d) return;
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (fnv_is_cancelled()) break;
-        if (ent->d_name[0] == '.') continue;
-        char spath[2048], dpath[2048];
-        snprintf(spath, sizeof(spath), "%s/%s", src_dir, ent->d_name);
-        snprintf(dpath, sizeof(dpath), "%s/%s", dst_dir, ent->d_name);
-        struct stat st;
-        if (lstat(spath, &st) != 0 || S_ISLNK(st.st_mode)) continue;
-        if (S_ISDIR(st.st_mode)) {
-            convert_nif_tree(spath, dpath, opts, stats);
-        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".nif")) {
-            char out_pmdl[2048];
-            snprintf(out_pmdl, sizeof(out_pmdl), "%s", dpath);
-            char *dot = strrchr(out_pmdl, '.');
-            if (dot) snprintf(dot, sizeof(out_pmdl) - (size_t)(dot - out_pmdl), ".pmdl");
+    TexTreeCtx ctx = { src_dir, dst_dir, rel_prefix, opts, stats, tex_cat, cat_written };
+    fs_list_dir(src_dir, convert_tex_cb, &ctx);
+}
 
-            char parent[2048];
-            snprintf(parent, sizeof(parent), "%s", out_pmdl);
-            char *sl = strrchr(parent, '/');
-            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+typedef struct NifTreeCtx {
+    const char            *src_dir;
+    const char            *dst_dir;
+    const char            *rel_prefix;
+    const PipelineOptions *opts;
+    PipelineStats         *stats;
+    FILE                  *mdl_cat;
+    uint32_t              *cat_written;
+} NifTreeCtx;
 
-            NifConvertStats ns;
-            memset(&ns, 0, sizeof(ns));
-            int r = nif_convert_to_pmdl(spath, out_pmdl, opts->decimation_pct, &ns);
-            if (r == 0) {
-                stats->nif_parsed++;
-                stats->nif_converted++;
-                stats->nif_src_tris += ns.src_triangles;
-                stats->nif_dst_tris += ns.dst_triangles;
-            } else if (r == 1) {
-                stats->nif_parsed++;
-                stats->nif_skipped++;
-            } else {
-                stats->nif_skipped++;
+static void convert_nif_tree(const char *src_dir, const char *dst_dir, const char *rel_prefix,
+                             const PipelineOptions *opts, PipelineStats *stats,
+                             FILE *mdl_cat, uint32_t *cat_written);
+
+static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
+    (void)sz; (void)mt;
+    NifTreeCtx *c = (NifTreeCtx *)vctx;
+    if (fnv_is_cancelled()) return;
+
+    char low_name[512];
+    str_lower_copy(name, low_name, sizeof(low_name));
+
+    char spath[2048], dpath[2048], rel[1024];
+    snprintf(spath, sizeof(spath), "%s/%s", c->src_dir, name);
+    snprintf(dpath, sizeof(dpath), "%s/%s", c->dst_dir, low_name);
+    snprintf(rel, sizeof(rel), "%s/%s", c->rel_prefix, low_name);
+
+    if (is_dir) {
+        convert_nif_tree(spath, dpath, rel, c->opts, c->stats, c->mdl_cat, c->cat_written);
+        return;
+    }
+
+    if (fs_str_ends_with_ci(name, ".nif")) {
+        char out_pmdl[2048], rel_pmdl[1024];
+        snprintf(out_pmdl, sizeof(out_pmdl), "%s", dpath);
+        snprintf(rel_pmdl, sizeof(rel_pmdl), "%s", rel);
+        char *dot = strrchr(out_pmdl, '.');
+        if (dot) snprintf(dot, sizeof(out_pmdl) - (size_t)(dot - out_pmdl), ".pmdl");
+        char *rdot = strrchr(rel_pmdl, '.');
+        if (rdot) snprintf(rdot, sizeof(rel_pmdl) - (size_t)(rdot - rel_pmdl), ".pmdl");
+
+        char parent[2048];
+        snprintf(parent, sizeof(parent), "%s", out_pmdl);
+        char *sl = strrchr(parent, '/');
+        if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+
+        NifConvertStats ns;
+        memset(&ns, 0, sizeof(ns));
+        int r = nif_convert_to_pmdl(spath, out_pmdl, c->opts->decimation_pct, &ns);
+        if (r == 0) {
+            c->stats->nif_parsed++;
+            c->stats->nif_converted++;
+            c->stats->nif_src_tris += ns.src_triangles;
+            c->stats->nif_dst_tris += ns.dst_triangles;
+            if (c->mdl_cat) {
+                int bucket = 4;
+                const char *tag = "PROP";
+                if (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") || strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot")) { bucket = 1; tag = "CREA"; }
+                else if (strstr(rel_pmdl, "characters") || strstr(rel_pmdl, "armor") || strstr(rel_pmdl, "outfit")) { bucket = 0; tag = "CHAR"; }
+                else if (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_")) { bucket = 2; tag = "ARCH"; }
+                else if (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks") || strstr(rel_pmdl, "trees") || strstr(rel_pmdl, "plants")) { bucket = 3; tag = "ROCK"; }
+                else if (strstr(rel_pmdl, "weapons")) { bucket = 5; tag = "WEAP"; }
+                uint32_t cap = (bucket == 0 || bucket == 2) ? 96u : 64u;
+                if (c->cat_written[bucket] < cap) {
+                    fprintf(c->mdl_cat, "%s %s\n", tag, rel_pmdl);
+                    c->cat_written[bucket]++;
+                }
             }
-            if (ns.has_anim_seq) {
-                char out_panm[2048];
-                snprintf(out_panm, sizeof(out_panm), "%s", dpath);
-                char *adot = strrchr(out_panm, '.');
-                if (adot) snprintf(adot, sizeof(out_panm) - (size_t)(adot - out_panm), ".panm");
-                if (nif_bake_panm(spath, out_panm, &ns) == 0) stats->anim_baked++;
-            }
-            uint32_t done = stats->nif_converted + stats->nif_skipped;
-            if (done % 50 == 0) {
-                char msg[128];
-                snprintf(msg, sizeof(msg), "%u models, %u skipped", stats->nif_converted, stats->nif_skipped);
-                fnv_emit_stage("meshes", "active", msg);
-                fnv_emit_progress(55 + (int)((done / 100) > 16 ? 16 : (done / 100)), msg);
-            }
-        } else if (S_ISREG(st.st_mode) && fs_str_ends_with_ci(ent->d_name, ".kf")) {
+        } else if (r == 1) {
+            c->stats->nif_parsed++;
+            c->stats->nif_skipped++;
+        } else {
+            c->stats->nif_skipped++;
+        }
+        if (ns.has_anim_seq) {
             char out_panm[2048];
             snprintf(out_panm, sizeof(out_panm), "%s", dpath);
-            char *dot = strrchr(out_panm, '.');
-            if (dot) snprintf(dot, sizeof(out_panm) - (size_t)(dot - out_panm), ".panm");
-            char parent[2048];
-            snprintf(parent, sizeof(parent), "%s", out_panm);
-            char *sl = strrchr(parent, '/');
-            if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
-            NifConvertStats ns;
-            memset(&ns, 0, sizeof(ns));
-            if (nif_bake_panm(spath, out_panm, &ns) == 0) stats->anim_baked++;
+            char *adot = strrchr(out_panm, '.');
+            if (adot) snprintf(adot, sizeof(out_panm) - (size_t)(adot - out_panm), ".panm");
+            if (nif_bake_panm(spath, out_panm, &ns) == 0) c->stats->anim_baked++;
         }
+        uint32_t done = c->stats->nif_converted + c->stats->nif_skipped;
+        if (done % 50 == 0) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "%u models, %u skipped", c->stats->nif_converted, c->stats->nif_skipped);
+            fnv_emit_stage("meshes", "active", msg);
+            fnv_emit_progress(55 + (int)((done / 100) > 16 ? 16 : (done / 100)), msg);
+        }
+    } else if (fs_str_ends_with_ci(name, ".kf")) {
+        char out_panm[2048];
+        snprintf(out_panm, sizeof(out_panm), "%s", dpath);
+        char *dot = strrchr(out_panm, '.');
+        if (dot) snprintf(dot, sizeof(out_panm) - (size_t)(dot - out_panm), ".panm");
+        char parent[2048];
+        snprintf(parent, sizeof(parent), "%s", out_panm);
+        char *sl = strrchr(parent, '/');
+        if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+        NifConvertStats ns;
+        memset(&ns, 0, sizeof(ns));
+        if (nif_bake_panm(spath, out_panm, &ns) == 0) c->stats->anim_baked++;
     }
-    closedir(d);
+}
+
+static void convert_nif_tree(const char *src_dir, const char *dst_dir, const char *rel_prefix,
+                             const PipelineOptions *opts, PipelineStats *stats,
+                             FILE *mdl_cat, uint32_t *cat_written) {
+    if (fnv_is_cancelled()) return;
+    NifTreeCtx ctx = { src_dir, dst_dir, rel_prefix, opts, stats, mdl_cat, cat_written };
+    fs_list_dir(src_dir, convert_nif_cb, &ctx);
+}
+
+typedef struct BsaExtractLoopCtx {
+    const char            *data_dir;
+    const char            *stage_dir;
+    const PipelineOptions *opts;
+    PipelineStats         *stats;
+} BsaExtractLoopCtx;
+
+static void bsa_extract_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
+    (void)sz; (void)mt;
+    if (is_dir || fnv_is_cancelled()) return;
+    if (!fs_str_ends_with_ci(name, ".bsa")) return;
+    BsaExtractLoopCtx *c = (BsaExtractLoopCtx *)vctx;
+    char bp[2048];
+    snprintf(bp, sizeof(bp), "%s/%s", c->data_dir, name);
+    BsaSummary sum;
+    memset(&sum, 0, sizeof(sum));
+    if (bsa_extract_archive(bp, c->stage_dir, ".dds,.nif,.kf,.wav,.mp3,.ogg",
+                            (uint32_t)(c->opts->extract_bsa_limit > 0 ? c->opts->extract_bsa_limit : 0),
+                            &sum) == 0) {
+        c->stats->bsa_count++;
+        c->stats->bsa_entries_total += sum.file_count;
+        c->stats->bsa_entries_extracted += sum.extracted_count;
+        fnv_emit_log("BSA %s: %u/%u files extracted (%llu bytes)",
+                     name, sum.extracted_count, sum.file_count,
+                     (unsigned long long)sum.extracted_bytes);
+    }
 }
 
 int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
@@ -356,8 +574,7 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(data_dir, sizeof(data_dir), "%s", opts->data_dir);
     char maybe_sub[1280];
     snprintf(maybe_sub, sizeof(maybe_sub), "%s/Data", opts->data_dir);
-    struct stat st;
-    if (stat(maybe_sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (fs_dir_exists(maybe_sub)) {
         snprintf(data_dir, sizeof(data_dir), "%s", maybe_sub);
     }
 
@@ -390,54 +607,42 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     /* Stage 1: BSA Extraction */
     fnv_emit_progress(15, "Extracting BSA v104 archives...");
     fnv_emit_stage("bsa", "active", "Reading Bethesda BSA v104 headers");
-    DIR *d = opendir(data_dir);
-    if (d) {
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (!fs_str_ends_with_ci(ent->d_name, ".bsa")) continue;
-            char bp[2048];
-            snprintf(bp, sizeof(bp), "%s/%s", data_dir, ent->d_name);
-            BsaSummary sum;
-            memset(&sum, 0, sizeof(sum));
-            if (bsa_extract_archive(bp, stage_dir, ".dds,.nif,.kf,.wav,.mp3,.ogg",
-                                    (uint32_t)(opts->extract_bsa_limit > 0 ? opts->extract_bsa_limit : 0),
-                                    &sum) == 0) {
-                stats->bsa_count++;
-                stats->bsa_entries_total += sum.file_count;
-                stats->bsa_entries_extracted += sum.extracted_count;
-                fnv_emit_log("BSA %s: %u/%u files extracted (%llu bytes)",
-                             ent->d_name, sum.extracted_count, sum.file_count,
-                             (unsigned long long)sum.extracted_bytes);
-            }
-        }
-        closedir(d);
-    }
+    BsaExtractLoopCtx blctx = { data_dir, stage_dir, opts, stats };
+    fs_list_dir(data_dir, bsa_extract_cb, &blctx);
     char bsa_msg[128];
     snprintf(bsa_msg, sizeof(bsa_msg), "%u archive(s), %u files", stats->bsa_count, stats->bsa_entries_extracted);
     fnv_emit_stage("bsa", "done", bsa_msg);
 
-    /* Stage 2: DDS -> Downscaled Swizzled PSP .ptex */
+    /* Stage 2: DDS -> Downscaled Swizzled PSP .ptex (+ data/tex_catalog.txt) */
     fnv_emit_progress(35, "Downscaling & swizzling DDS textures for PSP VRAM...");
     fnv_emit_stage("textures", "active", "Converting DDS to .ptex");
-    char tex_out[2048], src_tex_a[2048], src_tex_b[2048];
+    char tex_out[2048], src_tex_a[2048], src_tex_b[2048], tex_cat_path[2048];
     snprintf(tex_out, sizeof(tex_out), "%s/textures", data_out);
     snprintf(src_tex_a, sizeof(src_tex_a), "%s/textures", data_dir);
     snprintf(src_tex_b, sizeof(src_tex_b), "%s/textures", stage_dir);
-    convert_tex_tree(src_tex_a, tex_out, opts, stats);
-    convert_tex_tree(src_tex_b, tex_out, opts, stats);
+    snprintf(tex_cat_path, sizeof(tex_cat_path), "%s/tex_catalog.txt", data_out);
+    FILE *tex_cat = fopen(tex_cat_path, "w");
+    uint32_t tex_cat_n[4] = { 0, 0, 0, 0 };
+    convert_tex_tree(src_tex_a, tex_out, "textures", opts, stats, tex_cat, tex_cat_n);
+    convert_tex_tree(src_tex_b, tex_out, "textures", opts, stats, tex_cat, tex_cat_n);
+    if (tex_cat) fclose(tex_cat);
     char tex_msg[128];
     snprintf(tex_msg, sizeof(tex_msg), "%u converted, %u skipped", stats->tex_converted, stats->tex_skipped);
     fnv_emit_stage("textures", "done", tex_msg);
 
-    /* Stage 3: NIF -> Decimated PSP .pmdl */
+    /* Stage 3: NIF -> Decimated PSP .pmdl (+ data/model_catalog.txt) */
     fnv_emit_progress(55, "Simplifying Gamebryo NIF meshes for 30 FPS PSP budget...");
     fnv_emit_stage("meshes", "active", "Decimating NIF geometry to .pmdl");
-    char mdl_out[2048], src_mdl_a[2048], src_mdl_b[2048];
+    char mdl_out[2048], src_mdl_a[2048], src_mdl_b[2048], mdl_cat_path[2048];
     snprintf(mdl_out, sizeof(mdl_out), "%s/meshes", data_out);
     snprintf(src_mdl_a, sizeof(src_mdl_a), "%s/meshes", data_dir);
     snprintf(src_mdl_b, sizeof(src_mdl_b), "%s/meshes", stage_dir);
-    convert_nif_tree(src_mdl_a, mdl_out, opts, stats);
-    convert_nif_tree(src_mdl_b, mdl_out, opts, stats);
+    snprintf(mdl_cat_path, sizeof(mdl_cat_path), "%s/model_catalog.txt", data_out);
+    FILE *mdl_cat = fopen(mdl_cat_path, "w");
+    uint32_t mdl_cat_n[6] = { 0, 0, 0, 0, 0, 0 };
+    convert_nif_tree(src_mdl_a, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
+    convert_nif_tree(src_mdl_b, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
+    if (mdl_cat) fclose(mdl_cat);
     char mdl_msg[128];
     snprintf(mdl_msg, sizeof(mdl_msg), "%u models (%llu->%llu tris), %u anims",
              stats->nif_converted,
@@ -700,16 +905,19 @@ static void make_synthetic_character_nif(const char *path, const char *emb_tex, 
         add_box_to_nif_arrays(vx, vy, vz, nx, ny, nz, uu, vv, tris, &nverts, &ntris,  0.00f, 1.41f, 0.0f, 0.30f, 0.34f, 0.30f);
     }
 
+    /* Authentic FNV user_ver=11 (NO Skyrim material_crc!) + Gamebryo Z-up + tangents (0x1001) */
     FILE *blk = tmpfile();
     if (!blk) return;
     wr_u32(blk, 0);
     wr_u16(blk, nverts);
     fputc(0, blk); fputc(0, blk); fputc(1, blk);
-    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, vx[i]); wr_f32(blk, vy[i]); wr_f32(blk, vz[i]); }
-    wr_u16(blk, 1); wr_u32(blk, 0);
-    fputc(1, blk);
-    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, nx[i]); wr_f32(blk, ny[i]); wr_f32(blk, nz[i]); }
-    wr_f32(blk, 0.0f); wr_f32(blk, 0.88f); wr_f32(blk, 0.0f); wr_f32(blk, 0.95f);
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, vx[i]); wr_f32(blk, -vz[i]); wr_f32(blk, vy[i]); }
+    wr_u16(blk, 0x1001u); /* FNV BSVectorFlags: Has_UV (1) | Has_Tangents (0x1000) */
+    fputc(1, blk);        /* has_normals */
+    for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, nx[i]); wr_f32(blk, -nz[i]); wr_f32(blk, ny[i]); }
+    /* Tangents + bitangents (6 floats per vertex, standard in retail Fallout: New Vegas!) */
+    for (uint16_t i = 0; i < nverts * 6; i++) wr_f32(blk, 0.0f);
+    wr_f32(blk, 0.0f); wr_f32(blk, 0.0f); wr_f32(blk, 0.88f); wr_f32(blk, 0.95f);
     fputc(0, blk);
     for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, uu[i]); wr_f32(blk, vv[i]); }
     wr_u16(blk, 0); wr_u32(blk, 0);
@@ -760,8 +968,7 @@ static void make_synthetic_nif(const char *path) {
             wr_f32(blk, (float)((x + y) & 1) * 4.0f);
         }
     }
-    wr_u16(blk, 1); /* bs_vector_flags: 1 UV set */
-    wr_u32(blk, 0); /* material_crc */
+    wr_u16(blk, 1); /* bs_vector_flags: 1 UV set (FNV user_ver=11: NO material_crc!) */
     fputc(1, blk);  /* has_normals */
     for (uint16_t i = 0; i < nverts; i++) { wr_f32(blk, 0); wr_f32(blk, 0); wr_f32(blk, 1); }
     wr_f32(blk, 40); wr_f32(blk, 40); wr_f32(blk, 2); wr_f32(blk, 60); /* bounding sphere */
@@ -874,9 +1081,9 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     write_rec(f, "QUST", base_id + 5, buf, (uint32_t)len, 0);
     free(buf); buf = NULL; len = 0;
 
-    /* STAT record linking FormID -> real MODL mesh path */
+    /* STAT record linking FormID -> real FNV MODL path (omitting "meshes\\" just like FalloutNV.esm!) */
     const char *saloon_edid = "GoodspringsSaloon01";
-    const char *saloon_modl = "meshes\\architecture\\goodsprings_saloon.nif";
+    const char *saloon_modl = "Architecture\\goodsprings_saloon.nif";
     write_sub(&buf, &len, "EDID", saloon_edid, (uint16_t)(strlen(saloon_edid) + 1));
     write_sub(&buf, &len, "FULL", "Prospector Saloon", 18);
     write_sub(&buf, &len, "MODL", saloon_modl, (uint16_t)(strlen(saloon_modl) + 1));

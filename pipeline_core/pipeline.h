@@ -5,6 +5,24 @@
 #include <stddef.h>
 #include "../common/fnvpsp_formats.h"
 
+#ifdef _WIN32
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#include <string.h>
+#ifndef strcasecmp
+#define strcasecmp _stricmp
+#endif
+#ifndef strncasecmp
+#define strncasecmp _strnicmp
+#endif
+#ifndef strdup
+#define strdup _strdup
+#endif
+#else
+#include <strings.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -196,8 +214,13 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir);
 int  fs_mkdir_p(const char *path);
 int  fs_copy_file(const char *src, const char *dst);
 int  fs_file_exists(const char *path);
+int  fs_dir_exists(const char *path);
 int  fs_str_ends_with_ci(const char *s, const char *suffix);
 uint64_t fs_file_size(const char *path);
+uint64_t fs_file_mtime(const char *path);
+
+typedef void (*FsDirEntryCb)(const char *name, int is_dir, uint64_t size, uint64_t mtime, void *ctx);
+int  fs_list_dir(const char *dir_path, FsDirEntryCb cb, void *ctx);
 
 #ifdef __cplusplus
 }

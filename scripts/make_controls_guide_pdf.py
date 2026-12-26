@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates docs/FNV_PSP_Controls_Guide.pdf — a 4-page illustrated US Letter
-vector PDF player & controls guide for Fallout: New Vegas PSP (v0.6.0).
+vector PDF player & controls guide for Fallout: New Vegas PSP (v0.7.0).
 Pure Python 3 standard library (zero external dependencies).
 """
 
@@ -210,7 +210,7 @@ def draw_page_chrome(cv: Canvas, page_num: int, total_pages: int, subtitle: str)
     cv.rect(0, PAGE_H - 79, PAGE_W, 3, fill=C_AMBER_L)
     cv.text(44, PAGE_H - 36, "FALLOUT: NEW VEGAS  --  SONY PSP EDITION", size=16.5, font="F2", color=C_AMBER_L)
     cv.text(44, PAGE_H - 56, subtitle, size=10.0, font="F1", color=(0.86, 0.87, 0.89))
-    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.6.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
+    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.7.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
 
     # Bottom footer
     cv.line(44, 40, PAGE_W - 44, 40, stroke=C_BORDER, lw=0.8)
@@ -644,7 +644,7 @@ def build_page_4() -> Canvas:
     # Act I Mojave Storyline Route Banner
     sy = 330.0
     cv.round_rect(44, sy, PAGE_W - 88, 142, r=7, fill=C_CARD, stroke=C_AMBER, lw=1.1)
-    cv.text(56, sy + 122, "ACT I MOJAVE MAIN TRAIL  (OPEN PIP-BOY [SELECT] -> MAP FOR FAST TRAVEL)", size=9.6, font="F2", color=C_DARK)
+    cv.text(56, sy + 122, "OPEN-WORLD MOJAVE TRAIL  (WALK I-15 / US-95 FREELY OR FAST TRAVEL VIA [SELECT] MAP)", size=9.2, font="F2", color=C_DARK)
 
     stops = [
         ("1. DOC MITCHELL", "Wake up, heal, step outside into Goodsprings."),
@@ -671,7 +671,7 @@ def build_page_4() -> Canvas:
         ("Memory Stick Folder",    "ms0:/PSP/GAME/FNVPSP/",
          "Copy the exported FNVPSP folder (containing EBOOT.PBP + data/) here. Launch directly from XMB -> Game -> Memory Stick."),
         ("UMD .CSO / .ZSO / .ISO", "ms0:/ISO/FalloutNewVegas_PSP.{cso,zso,iso}",
-         "Enable .CSO (smallest, zlib), .ZSO (fastest loading, LZ4), or .ISO in FNV PSP Builder.app. Preserves DISC_ID FNVP00001 & MEMSIZE=1!"),
+         "Export .CSO (smallest, zlib), .ZSO (fastest, LZ4), or .ISO on macOS, Windows, or Linux. Preserves DISC_ID FNVP00001 & MEMSIZE=1!"),
         ("Persistent Save Files",  "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav",
          "Created automatically by Pause -> Save Game. Works identically whether you boot from a Folder or a read-only .ISO/.CSO/.ZSO image."),
         ("Best Texture Settings",  "CLUT8 (GU_PSM_T8) + 128px + 3-Level Mips + Sharpen",
@@ -725,7 +725,7 @@ def write_pdf(pages, out_path: Path):
     )
     catalog_id = add_obj(f"<< /Type /Catalog /Pages {pages_placeholder_idx} 0 R >>".encode("ascii"))
     info_id = add_obj(
-        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.6.0) "
+        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.7.0) "
         b"/Author (fnv-psp Open Source Project) "
         b"/Creator (make_controls_guide_pdf.py) >>"
     )

@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "pipeline.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,7 +172,9 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
 
     uint16_t bs_vec_flags = 0;
     if (!br_u16(&r, &bs_vec_flags)) goto fail;
-    if (version >= 0x14020007u && user_ver >= 11u) {
+    /* Note: Material CRC (uint32) was added in Skyrim (user_ver >= 12).
+     * Fallout 3 / Fallout: New Vegas use user_ver == 11 (NO material_crc!). */
+    if (version >= 0x14020007u && user_ver >= 12u) {
         uint32_t material_crc = 0;
         if (!br_u32(&r, &material_crc)) goto fail;
     }
@@ -222,17 +225,18 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
 
     uint32_t base_v = accum->vert_count;
     for (uint32_t i = 0; i < num_verts; i++) {
+        /* Convert Gamebryo Z-up (X=right, Y=fwd, Z=up) -> PSP GU Y-up (X=right, Y=up, Z=-fwd) */
         FnvPspVertex v;
         v.u = uv[i * 2 + 0];
         v.v = uv[i * 2 + 1];
         v.color = col[i];
         v.nx = clamp_s8(nrm[i * 3 + 0]);
-        v.ny = clamp_s8(nrm[i * 3 + 1]);
-        v.nz = clamp_s8(nrm[i * 3 + 2]);
+        v.ny = clamp_s8(nrm[i * 3 + 2]);
+        v.nz = clamp_s8(-nrm[i * 3 + 1]);
         v.pad = 0;
         v.x = pos[i * 3 + 0];
-        v.y = pos[i * 3 + 1];
-        v.z = pos[i * 3 + 2];
+        v.y = pos[i * 3 + 2];
+        v.z = -pos[i * 3 + 1];
         if (accum_add_vert(accum, &v) != 0) goto fail;
     }
 
@@ -330,12 +334,13 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     }
 
     bounds_center[0] = 0.5f * (minp[0] + maxp[0]);
-    bounds_center[1] = 0.5f * (minp[1] + maxp[1]);
+    bounds_center[1] = minp[1]; /* Store base floor Y in bounds_center[1] so engine grounds meshes cleanly! */
     bounds_center[2] = 0.5f * (minp[2] + maxp[2]);
+    float cy = 0.5f * (minp[1] + maxp[1]);
     float max_r2 = 0.0f;
     for (uint32_t i = 0; i < src->vert_count; i++) {
         float dx = src->verts[i].x - bounds_center[0];
-        float dy = src->verts[i].y - bounds_center[1];
+        float dy = src->verts[i].y - cy;
         float dz = src->verts[i].z - bounds_center[2];
         float r2 = dx * dx + dy * dy + dz * dz;
         if (r2 > max_r2) max_r2 = r2;

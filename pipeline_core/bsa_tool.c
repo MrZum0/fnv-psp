@@ -71,6 +71,7 @@ static int matches_ext_filter(const char *filename, const char *filter_csv) {
 static void sanitize_rel_path(char *s) {
     for (char *p = s; *p; p++) {
         if (*p == '\\') *p = '/';
+        else *p = (char)tolower((unsigned char)*p);
     }
 }
 

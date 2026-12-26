@@ -246,20 +246,120 @@ def build_iso(tree, out, vol_id="FNV_PSP"):
         o.truncate(lba * SEC)
 
 
+def lz4_encode_pure(src: bytes) -> bytes:
+    """
+    Pure-Python LZ4 raw-block encoder (compatible with PSP ZISO v1 / PPSSPP / lz4_decode).
+    Used automatically on Windows & Linux when native libcompression / python-lz4 are absent.
+    """
+    n = len(src)
+    if n < 13:
+        out = bytearray()
+        if n >= 15:
+            out.append(0xF0)
+            rem = n - 15
+            while rem >= 255:
+                out.append(255)
+                rem -= 255
+            out.append(rem)
+        else:
+            out.append(n << 4)
+        out.extend(src)
+        return bytes(out)
+
+    out = bytearray()
+    ht = {}
+    anchor = 0
+    pos = 0
+    limit = n - 12
+    mflimit = n - 5
+
+    while pos <= limit:
+        key = src[pos:pos + 4]
+        ref = ht.get(key)
+        ht[key] = pos
+        if ref is not None and pos - ref <= 65535 and src[ref:ref + 4] == key:
+            # Extend match length
+            ml = 4
+            while pos + ml < mflimit and src[ref + ml] == src[pos + ml]:
+                ml += 1
+
+            lit_len = pos - anchor
+            match_extra = ml - 4
+            tok_lit = 15 if lit_len >= 15 else lit_len
+            tok_mat = 15 if match_extra >= 15 else match_extra
+            out.append((tok_lit << 4) | tok_mat)
+            if lit_len >= 15:
+                rem = lit_len - 15
+                while rem >= 255:
+                    out.append(255)
+                    rem -= 255
+                out.append(rem)
+            if lit_len:
+                out.extend(src[anchor:pos])
+
+            dist = pos - ref
+            out.append(dist & 0xFF)
+            out.append((dist >> 8) & 0xFF)
+            if match_extra >= 15:
+                rem = match_extra - 15
+                while rem >= 255:
+                    out.append(255)
+                    rem -= 255
+                out.append(rem)
+
+            pos += ml
+            anchor = pos
+            if pos <= limit:
+                ht[src[pos - 2:pos + 2]] = pos - 2
+        else:
+            pos += 1
+
+    # Emit final literals sequence (LZ4 spec: ends with literals only)
+    lit_len = n - anchor
+    tok_lit = 15 if lit_len >= 15 else lit_len
+    out.append(tok_lit << 4)
+    if lit_len >= 15:
+        rem = lit_len - 15
+        while rem >= 255:
+            out.append(255)
+            rem -= 255
+        out.append(rem)
+    if lit_len:
+        out.extend(src[anchor:n])
+    return bytes(out)
+
+
 def lz4_encoder():
-    lib = ctypes.CDLL("/usr/lib/libcompression.dylib")  # Built into macOS
-    fn = lib.compression_encode_buffer
-    fn.restype = ctypes.c_size_t
-    fn.argtypes = [
-        ctypes.c_char_p, ctypes.c_size_t,
-        ctypes.c_char_p, ctypes.c_size_t,
-        ctypes.c_void_p, ctypes.c_int,
-    ]
-    def encode(block):
-        buf = ctypes.create_string_buffer(len(block) * 2 + 64)
-        n = fn(buf, len(buf), block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
-        return buf.raw[:n] if n else block
-    return encode
+    # 1. macOS built-in native libcompression (fastest)
+    if sys.platform == "darwin" and os.path.exists("/usr/lib/libcompression.dylib"):
+        try:
+            lib = ctypes.CDLL("/usr/lib/libcompression.dylib")
+            fn = lib.compression_encode_buffer
+            fn.restype = ctypes.c_size_t
+            fn.argtypes = [
+                ctypes.c_char_p, ctypes.c_size_t,
+                ctypes.c_char_p, ctypes.c_size_t,
+                ctypes.c_void_p, ctypes.c_int,
+            ]
+            def encode(block):
+                buf = ctypes.create_string_buffer(len(block) * 2 + 64)
+                n = fn(buf, len(buf), block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
+                return buf.raw[:n] if n else block
+            return encode
+        except OSError:
+            pass
+
+    # 2. Optional native python-lz4 package (Windows / Linux fast path)
+    try:
+        import lz4.block as _lz4b  # type: ignore
+        def encode_pylz4(block):
+            return _lz4b.compress(block, store_size=False)
+        return encode_pylz4
+    except ImportError:
+        pass
+
+    # 3. Portable pure-Python LZ4 raw-block encoder (works everywhere with zero deps!)
+    return lz4_encode_pure
 
 
 def lz4_decode(src, size):

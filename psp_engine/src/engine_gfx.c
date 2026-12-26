@@ -149,7 +149,7 @@ static void bind_tex_slot(int slot) {
     sceGuEnable(GU_TEXTURE_2D);
     if (t->has_clut && t->clut_ptr) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        sceGuClutLoad(32, t->clut_ptr); /* 32 * 8 entries = 256 RGBA8888 colors */
+        sceGuClutLoad(32, t->clut_ptr);
     }
     sceGuTexMode(t->format, (t->mip_levels > 1) ? (t->mip_levels - 1) : 0, 0, t->swizzled ? GU_TRUE : GU_FALSE);
     for (int l = 0; l < t->mip_levels; l++) {
@@ -225,26 +225,36 @@ static void draw_textured_box(Vec3 pos, Vec3 scale, float ry, uint32_t tint, int
     sceGuDisable(GU_TEXTURE_2D);
 }
 
-static int sphere_in_front(const EngineState *s, Vec3 center, float radius) {
+static int sphere_in_front(const EngineState *s, Vec3 center, float radius, float max_dist) {
     float fx = sinf(s->cam_yaw), fz = -cosf(s->cam_yaw);
     float dot = (center.x - s->cam_eye.x) * fx + (center.z - s->cam_eye.z) * fz;
-    return (dot + radius > 0.2f && dot - radius < 64.0f);
+    return (dot + radius > 0.2f && dot - radius < max_dist);
 }
 
 static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const LoadedModel *m) {
     if (!m->loaded || !m->verts || !m->indices) return;
-    if (!sphere_in_front(s, p->pos, m->hdr.bounds_radius * 0.1f + 4.0f)) return;
+    if (!sphere_in_front(s, p->pos, p->scale.x + p->scale.z + 6.0f, 110.0f)) return;
 
+    float target_r = (p->scale.x + p->scale.z) * 0.42f;
+    if (target_r < 0.7f) target_r = 0.7f;
+    float norm = (m->hdr.bounds_radius > 0.1f) ? (target_r / m->hdr.bounds_radius) : 1.0f;
+    if (m->hdr.bounds_radius <= 8.0f && m->hdr.bounds_radius >= 0.4f && p->kind == 0 && norm > 2.2f) {
+        norm = 2.2f;
+    }
+
+    /* Ground mesh floor (bounds_center[1] == minp[1]) flush on terrain p->pos.y and center XZ! */
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 t = { p->pos.x, p->pos.y, p->pos.z };
-    float norm = (m->hdr.bounds_radius > 10.0f) ? (p->scale.x / (m->hdr.bounds_radius * 1.4f)) : 1.0f;
     ScePspFVector3 sc = { norm, norm, norm };
+    ScePspFVector3 pivot = { -m->hdr.bounds_center[0], -m->hdr.bounds_center[1], -m->hdr.bounds_center[2] };
     sceGumTranslate(&t);
     sceGumRotateY(p->yaw);
     sceGumScale(&sc);
+    sceGumTranslate(&pivot);
 
     sceGuEnable(GU_LIGHTING);
+    sceGuColor(0xFFFFFFFFu);
     bind_tex_slot(m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
     sceGumDrawArray(GU_TRIANGLES,
                     GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
@@ -257,26 +267,28 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
 static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose,
                                 const LoadedModel *m, uint32_t tint_abgr, int has_gun) {
     if (!m->loaded || !m->verts || !m->indices) return;
-    if (!sphere_in_front(s, pos, 2.2f)) return;
+    if (!sphere_in_front(s, pos, 2.5f, 85.0f)) return;
 
-    /* Normalize Gamebryo humanoid (~128 units) or metric (~1.75m) character bounds to 1.75m */
-    float norm = (m->hdr.bounds_radius > 4.0f) ? (0.95f / m->hdr.bounds_radius) : 1.0f;
+    /* Auto-normalize Gamebryo humanoid (~128u) or metric (~1.75m) bounds cleanly to 1.75m tall */
+    float norm = (m->hdr.bounds_radius > 0.15f) ? (0.94f / m->hdr.bounds_radius) : 1.0f;
     float py = pos.y + pose->pelvis_y;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 t = { pos.x, py, pos.z };
     ScePspFVector3 sc = { norm, norm, norm };
+    ScePspFVector3 pivot = { -m->hdr.bounds_center[0], -m->hdr.bounds_center[1], -m->hdr.bounds_center[2] };
     sceGumTranslate(&t);
     sceGumRotateY(yaw);
     if (fabsf(pose->death_tilt + pose->torso_pitch) > 0.002f) {
         sceGumRotateX(pose->death_tilt + pose->torso_pitch * 0.45f);
     }
     sceGumScale(&sc);
+    sceGumTranslate(&pivot);
 
     sceGuEnable(GU_LIGHTING);
     sceGuColor(tint_abgr);
-    bind_tex_slot(m->tex_slot);
+    bind_tex_slot(m->tex_slot >= 0 ? m->tex_slot : s->char_tex_slot);
     sceGumDrawArray(GU_TRIANGLES,
                     GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                     GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
@@ -294,27 +306,73 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     }
 }
 
+/*
+ * Continuous Rolling Open-World Desert Terrain + Paved I-15 / US-95 Highways!
+ * Grid snaps around player_pos so terrain extends smoothly across the entire 350m Mojave.
+ */
 static void draw_desert_ground(const EngineState *s) {
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
-    const int tiles = 12;
-    const float half = 30.0f;
-    const float step = (half * 2.0f) / (float)tiles;
 
-    if (s->manifest.has_ground_ptex && g_tex_slots[0].used) {
-        bind_tex_slot(0);
-        TexVert *v = (TexVert *)sceGuGetMemory((size_t)tiles * tiles * 6 * sizeof(TexVert));
+    if (s->in_interior) {
+        const int tiles = 8;
+        const float half = 12.0f;
+        const float step = (half * 2.0f) / (float)tiles;
+        ColorVert *v = (ColorVert *)sceGuGetMemory((size_t)tiles * tiles * 6 * sizeof(ColorVert));
         int idx = 0;
-        uint32_t c = s->in_interior ? 0xFF98A0A8u : 0xFFE2D8CEu;
+        uint32_t g1 = s->ground_abgr ? s->ground_abgr : 0xFF3A4C5Cu;
+        uint32_t g2 = mul_color(g1, 0.88f);
         for (int gz = 0; gz < tiles; gz++) {
             for (int gx = 0; gx < tiles; gx++) {
                 float x0 = -half + (float)gx * step, z0 = -half + (float)gz * step;
-                v[idx++] = (TexVert){ 0.0f, 0.0f, c, x0, 0.0f, z0 };
-                v[idx++] = (TexVert){ 0.0f, 1.0f, c, x0, 0.0f, z0 + step };
-                v[idx++] = (TexVert){ 1.0f, 1.0f, c, x0 + step, 0.0f, z0 + step };
-                v[idx++] = (TexVert){ 0.0f, 0.0f, c, x0, 0.0f, z0 };
-                v[idx++] = (TexVert){ 1.0f, 1.0f, c, x0 + step, 0.0f, z0 + step };
-                v[idx++] = (TexVert){ 1.0f, 0.0f, c, x0 + step, 0.0f, z0 };
+                uint32_t c = ((gx + gz) & 1) ? g1 : g2;
+                v[idx++] = (ColorVert){ c, x0, 0.0f, z0 };
+                v[idx++] = (ColorVert){ c, x0, 0.0f, z0 + step };
+                v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 + step };
+                v[idx++] = (ColorVert){ c, x0, 0.0f, z0 };
+                v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 + step };
+                v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 };
+            }
+        }
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, idx, 0, v);
+        return;
+    }
+
+    const int tiles = 16;
+    const float step = 7.5f; /* 16 * 7.5m = 120m x 120m rolling desert around Courier! */
+    float ox = floorf(s->player_pos.x / step) * step - (float)(tiles / 2) * step;
+    float oz = floorf(s->player_pos.z / step) * step - (float)(tiles / 2) * step;
+    int gslot = (s->ground_tex_slot >= 0 && g_tex_slots[s->ground_tex_slot].used) ? s->ground_tex_slot :
+                ((s->manifest.has_ground_ptex && g_tex_slots[0].used) ? 0 : -1);
+
+    if (gslot >= 0) {
+        bind_tex_slot(gslot);
+        TexVert *v = (TexVert *)sceGuGetMemory((size_t)tiles * tiles * 6 * sizeof(TexVert));
+        int idx = 0;
+        for (int gz = 0; gz < tiles; gz++) {
+            for (int gx = 0; gx < tiles; gx++) {
+                float x0 = ox + (float)gx * step, z0 = oz + (float)gz * step;
+                float x1 = x0 + step, z1 = z0 + step;
+                float y00 = world_terrain_height(s, x0, z0);
+                float y01 = world_terrain_height(s, x0, z1);
+                float y11 = world_terrain_height(s, x1, z1);
+                float y10 = world_terrain_height(s, x1, z0);
+                int road = s->open_world_active ? world_road_proximity(x0 + step * 0.5f, z0 + step * 0.5f) : 0;
+                uint32_t c;
+                if (road == 2)      c = 0xFF689CC8u; /* Weathered amber highway stripe */
+                else if (road == 1) c = 0xFF64666Cu; /* Cracked Mojave I-15/US-95 asphalt */
+                else {
+                    float shade = 0.88f + (y00 + y11) * 0.045f;
+                    if (shade < 0.72f) shade = 0.72f;
+                    if (shade > 1.08f) shade = 1.08f;
+                    c = mul_color(0xFFE6DDD2u, shade);
+                }
+                v[idx++] = (TexVert){ 0.0f, 0.0f, c, x0, y00, z0 };
+                v[idx++] = (TexVert){ 0.0f, 1.0f, c, x0, y01, z1 };
+                v[idx++] = (TexVert){ 1.0f, 1.0f, c, x1, y11, z1 };
+                v[idx++] = (TexVert){ 0.0f, 0.0f, c, x0, y00, z0 };
+                v[idx++] = (TexVert){ 1.0f, 1.0f, c, x1, y11, z1 };
+                v[idx++] = (TexVert){ 1.0f, 0.0f, c, x1, y10, z0 };
             }
         }
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, idx, 0, v);
@@ -325,20 +383,70 @@ static void draw_desert_ground(const EngineState *s) {
     ColorVert *v = (ColorVert *)sceGuGetMemory((size_t)tiles * tiles * 6 * sizeof(ColorVert));
     int idx = 0;
     uint32_t g1 = s->ground_abgr ? s->ground_abgr : 0xFF4F82B0u;
-    uint32_t g2 = mul_color(g1, 0.90f);
     for (int gz = 0; gz < tiles; gz++) {
         for (int gx = 0; gx < tiles; gx++) {
-            float x0 = -half + (float)gx * step, z0 = -half + (float)gz * step;
-            uint32_t c = ((gx + gz) & 1) ? g1 : g2;
-            v[idx++] = (ColorVert){ c, x0, 0.0f, z0 };
-            v[idx++] = (ColorVert){ c, x0, 0.0f, z0 + step };
-            v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 + step };
-            v[idx++] = (ColorVert){ c, x0, 0.0f, z0 };
-            v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 + step };
-            v[idx++] = (ColorVert){ c, x0 + step, 0.0f, z0 };
+            float x0 = ox + (float)gx * step, z0 = oz + (float)gz * step;
+            float x1 = x0 + step, z1 = z0 + step;
+            float y00 = world_terrain_height(s, x0, z0);
+            float y01 = world_terrain_height(s, x0, z1);
+            float y11 = world_terrain_height(s, x1, z1);
+            float y10 = world_terrain_height(s, x1, z0);
+            int road = s->open_world_active ? world_road_proximity(x0 + step * 0.5f, z0 + step * 0.5f) : 0;
+            uint32_t c;
+            if (road == 2)      c = 0xFF45A8E8u;
+            else if (road == 1) c = 0xFF44464Au;
+            else {
+                float shade = (((gx + gz) & 1) ? 1.0f : 0.92f) + (y00 + y11) * 0.05f;
+                c = mul_color(g1, shade);
+            }
+            v[idx++] = (ColorVert){ c, x0, y00, z0 };
+            v[idx++] = (ColorVert){ c, x0, y01, z1 };
+            v[idx++] = (ColorVert){ c, x1, y11, z1 };
+            v[idx++] = (ColorVert){ c, x0, y00, z0 };
+            v[idx++] = (ColorVert){ c, x1, y11, z1 };
+            v[idx++] = (ColorVert){ c, x1, y10, z0 };
         }
     }
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, idx, 0, v);
+}
+
+/*
+ * Distant Mojave Skyline Landmarks:
+ * Visible from miles across the desert so players can orient visually toward
+ * New Vegas (Lucky 38), Novac (Dinky), Primm (Bison Steve), Helios One, & Goodsprings!
+ */
+static void draw_mojave_skyline(const EngineState *s) {
+    if (s->in_interior || !s->open_world_active) return;
+
+    /* 1. Lucky 38 Needle & Glowing Crown (10, -134.5) visible all the way from Goodsprings! */
+    float dx = 10.0f - s->player_pos.x, dz = -134.5f - s->player_pos.z;
+    if (dx * dx + dz * dz > 1600.0f) {
+        draw_box_local((Vec3){ 10.0f, 0.0f, -134.5f }, (Vec3){ 5.2f, 24.0f, 5.2f }, 0.0f, 0.0f, 0xFF666A78u);
+        draw_box_local((Vec3){ 10.0f, 20.0f, -134.5f }, (Vec3){ 11.5f, 2.4f, 11.5f }, 0.0f, 0.0f, 0xFF42B6FFu);
+    }
+    /* 2. Dinky the T-Rex silhouette in Novac (92, 49) */
+    dx = 92.0f - s->player_pos.x; dz = 49.0f - s->player_pos.z;
+    if (dx * dx + dz * dz > 1600.0f) {
+        draw_box_local((Vec3){ 92.0f, 0.0f, 49.0f }, (Vec3){ 4.5f, 13.5f, 5.5f }, 0.0f, 0.0f, 0xFF3A883Cu);
+        draw_box_local((Vec3){ 92.0f, 11.5f, 52.0f }, (Vec3){ 3.5f, 2.8f, 5.2f }, 0.0f, 0.0f, 0xFF4AA44Cu);
+    }
+    /* 3. Bison Steve Hotel & Rollercoaster in Primm (-66, 107) */
+    dx = -66.0f - s->player_pos.x; dz = 107.0f - s->player_pos.z;
+    if (dx * dx + dz * dz > 1600.0f) {
+        draw_box_local((Vec3){ -66.0f, 0.0f, 107.0f }, (Vec3){ 9.5f, 9.0f, 7.5f }, 0.0f, 0.0f, 0xFF425A88u);
+        draw_box_local((Vec3){ -70.0f, 8.5f, 112.0f }, (Vec3){ 1.4f, 1.0f, 14.0f }, 0.0f, 0.15f, 0xFF4278A8u);
+    }
+    /* 4. Helios One Solar Reflector Tower (85, 4) */
+    dx = 85.0f - s->player_pos.x; dz = 4.0f - s->player_pos.z;
+    if (dx * dx + dz * dz > 1600.0f) {
+        draw_box_local((Vec3){ 85.0f, 0.0f, 4.0f }, (Vec3){ 4.2f, 16.0f, 4.2f }, 0.0f, 0.0f, 0xFF6A7A88u);
+        draw_box_local((Vec3){ 85.0f, 14.5f, 4.0f }, (Vec3){ 6.4f, 1.8f, 6.4f }, 0.0f, 0.0f, 0xFF66E6FFu);
+    }
+    /* 5. Goodsprings Water Tower (-75, 27) */
+    dx = -75.0f - s->player_pos.x; dz = 27.0f - s->player_pos.z;
+    if (dx * dx + dz * dz > 1600.0f) {
+        draw_box_local((Vec3){ -75.0f, 0.0f, 27.0f }, (Vec3){ 2.8f, 9.5f, 2.8f }, 0.0f, 0.0f, 0xFF5C6C7Eu);
+    }
 }
 
 static void draw_posed_character(Vec3 pos, float yaw, const ActorPose *pose,
@@ -393,14 +501,13 @@ void engine_gfx_init(void) {
     sceGuEnable(GU_CLIP_PLANES);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuEnable(GU_BLEND);
-    sceGuFog(14.0f, 44.0f, 0xFF6B9EC8u);
+    sceGuFog(38.0f, 155.0f, 0xFF6B9EC8u);
     sceGuEnable(GU_FOG);
 
-    /* Configure PSP hardware directional Mojave sunlight (GU_LIGHT0) for .pmdl meshes */
     ScePspFVector3 sun_dir = { 0.45f, 0.78f, 0.42f };
-    sceGuAmbient(0xFF7A7268u);
+    sceGuAmbient(0xFF847A70u);
     sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &sun_dir);
-    sceGuLightColor(0, GU_DIFFUSE, 0xFFEADCCCu);
+    sceGuLightColor(0, GU_DIFFUSE, 0xFFEFE2D2u);
     sceGuEnable(GU_LIGHT0);
     sceGuDisable(GU_LIGHTING);
 
@@ -416,7 +523,9 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuStart(GU_DIRECT, g_gu_list);
 
     uint32_t sky = s->vats.active ? 0xFF3E6340u : (s->sky_abgr ? s->sky_abgr : 0xFF6B9EC8u);
-    sceGuFog(14.0f, 44.0f, s->vats.active ? 0xFF3E6340u : (s->fog_abgr ? s->fog_abgr : sky));
+    float fog_near = s->in_interior ? 12.0f : 42.0f;
+    float fog_far  = s->in_interior ? 32.0f : 165.0f;
+    sceGuFog(fog_near, fog_far, s->vats.active ? 0xFF3E6340u : (s->fog_abgr ? s->fog_abgr : sky));
     sceGuClearColor(sky);
     sceGuClearDepth(0);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
@@ -428,7 +537,7 @@ void engine_gfx_render_frame(const EngineState *s) {
 
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    sceGumPerspective(58.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.4f, 64.0f);
+    sceGumPerspective(58.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.4f, s->in_interior ? 45.0f : 210.0f);
 
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
@@ -438,23 +547,23 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGumLookAt(&eye, &ctr, &up);
 
     draw_desert_ground(s);
+    draw_mojave_skyline(s);
 
     for (int i = 0; i < s->prop_count; i++) {
         const WorldProp *p = &s->props[i];
-        if (!sphere_in_front(s, p->pos, p->scale.x + p->scale.z + 2.0f)) continue;
+        if (!sphere_in_front(s, p->pos, p->scale.x + p->scale.z + 4.0f, 115.0f)) continue;
         if (p->model_idx >= 0 && p->model_idx < s->model_count) {
             draw_pmdl_prop(s, p, &s->models[p->model_idx]);
         } else if (p->kind == 0 && s->world_tex_slot >= 0) {
-            /* Real converted architecture .ptex texture mapped onto building facades */
             draw_textured_box(p->pos, p->scale, p->yaw, p->color, s->world_tex_slot);
         } else {
             uint32_t c = (p->kind == 5 && p->looted) ? 0xFF2E3844u : p->color;
             draw_box_local(p->pos, p->scale, 0.0f, p->yaw, c);
             if (p->kind == 1) {
-                draw_box_local((Vec3){ p->pos.x, p->scale.y * 0.65f, p->pos.z },
+                draw_box_local((Vec3){ p->pos.x, p->pos.y + p->scale.y * 0.65f, p->pos.z },
                                (Vec3){ 3.0f, 2.2f, 3.0f }, 0.0f, p->yaw, 0xFF425E7Du);
             } else if (p->kind == 6) {
-                draw_box_local((Vec3){ p->pos.x, p->scale.y, p->pos.z },
+                draw_box_local((Vec3){ p->pos.x, p->pos.y + p->scale.y, p->pos.z },
                                (Vec3){ p->scale.x + 0.25f, 0.18f, p->scale.z + 0.1f }, 0.0f, p->yaw, 0xFF42B6FFu);
             } else if (p->kind == 7) {
                 draw_box_local((Vec3){ p->pos.x, p->pos.y + p->scale.y + 0.08f, p->pos.z },
@@ -463,7 +572,6 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Render Courier 6 using real converted character .pmdl + CLUT8 .ptex when loaded! */
     if (s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
         s->models[s->player_model_idx].loaded) {
         draw_pmdl_character(s, s->player_pos, s->player_yaw, &s->player_pose,

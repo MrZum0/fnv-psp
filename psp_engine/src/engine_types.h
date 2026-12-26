@@ -5,19 +5,23 @@
 #include "../../common/fnvpsp_formats.h"
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
 
-#define MAX_ENEMIES       20
-#define MAX_PROPS         64
+#define MAX_ENEMIES       24
+#define MAX_PROPS         96
 #define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
 #define MAX_LOADED_QUESTS 10
 #define MAX_WEAPONS       8
-#define MAX_LOADED_MODELS 24
+#define MAX_LOADED_MODELS 48
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS    16
 #define MAX_DLG_CHOICES   4
 #define MAX_VENDOR_STOCK  8
 #define MAX_ZONES         10
+#define MAX_CAT_MODELS    16
+#define MAX_CAT_TEX       12
+
+#define MOJAVE_WORLD_LIMIT 175.0f
 
 typedef enum GameMode {
     MODE_TITLE = 0,
@@ -204,18 +208,29 @@ typedef struct VatsState {
 
 typedef struct LoadedModel {
     int               loaded;
-    char              rel_path[64];
+    char              rel_path[96];
     FnvPspModelHeader hdr;
     FnvPspVertex     *verts;
     uint16_t         *indices;
     int               tex_slot;
 } LoadedModel;
 
+typedef struct RetailCatalog {
+    char char_models[MAX_CAT_MODELS][96]; int char_count;
+    char crea_models[MAX_CAT_MODELS][96]; int crea_count;
+    char arch_models[MAX_CAT_MODELS][96]; int arch_count;
+    char rock_models[MAX_CAT_MODELS][96]; int rock_count;
+    char prop_models[MAX_CAT_MODELS][96]; int prop_count;
+    char tex_ground[MAX_CAT_TEX][96];     int tex_ground_count;
+    char tex_arch[MAX_CAT_TEX][96];       int tex_arch_count;
+    char tex_char[MAX_CAT_TEX][96];       int tex_char_count;
+} RetailCatalog;
+
 typedef struct AssetMapEntryRam {
     uint32_t form_id;
     char     rec_type[4];
     char     name[36];
-    char     model_path[64];
+    char     model_path[96];
     int32_t  stat_a;
 } AssetMapEntryRam;
 
@@ -299,6 +314,7 @@ typedef struct WorldManifestSummary {
     uint32_t custom_pmdl_verts;
     uint32_t custom_pmdl_tris;
     uint32_t char_models_loaded;
+    uint32_t world_models_loaded;
     uint32_t tex_clut8_count;
     uint32_t tex_mipmapped_count;
     int      has_ground_ptex;
@@ -320,6 +336,11 @@ typedef struct EngineState {
     int                  pipboy_cursor;
     int                  radio_station;    /* 0=OFF, 1=RADIO NEW VEGAS, 2=MOJAVE MUSIC */
     int                  in_interior;
+    int                  open_world_active;
+    int                  active_hub_idx;
+    Vec3                 last_stream_pos;
+    Vec3                 ext_return_pos;
+    float                ext_return_yaw;
     ZoneId               current_zone;
     InteriorId           current_interior;
     uint32_t             active_cell_id;
@@ -357,6 +378,8 @@ typedef struct EngineState {
     int                  stimpaks_used;
     int                  player_model_idx; /* -1 = procedural rig, >=0 = loaded Courier .pmdl */
     int                  world_tex_slot;   /* -1 = untextured, >=0 = world building .ptex slot */
+    int                  char_tex_slot;    /* -1 = untextured, >=0 = fallback character .ptex slot */
+    int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain ground .ptex slot */
     ActorPose            player_pose;
     FnvActorStats        player_stats;
     FnvInventory         inventory;
@@ -394,6 +417,7 @@ typedef struct EngineState {
     /* Streaming asset tables */
     LoadedModel          models[MAX_LOADED_MODELS];
     int                  model_count;
+    RetailCatalog        catalog;
     BakedAnimClip        walk_clip;
     FnvPspTexHeader      ground_tex_hdr;
     uint8_t             *ground_tex_data;
@@ -428,6 +452,14 @@ void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interio
 void engine_enter_interior(EngineState *s, const char *interior_name);
 void engine_exit_to_exterior(EngineState *s);
 
+/* Open-world Mojave continuous terrain & seamless streaming (engine_world.c) */
+int   world_is_mojave_zone(ZoneId zone);
+void  world_mojave_zone_anchor(ZoneId zone, float *out_x, float *out_z);
+float world_terrain_height(const EngineState *s, float x, float z);
+int   world_road_proximity(float x, float z);
+void  world_stream_mojave_if_needed(EngineState *s, int force);
+void  world_pos_to_map_uv(float x, float z, int *out_mx, int *out_my);
+
 /* RPG / Barter / Level-Up / Reputation (engine_rpg.c) */
 void rpg_open_barter(EngineState *s, const char *vendor_name);
 int  rpg_barter_buy_selected(EngineState *s);
@@ -452,12 +484,15 @@ void audio_render_block(int16_t *stereo_out, int frames);
 
 /* Asset streamer (engine_assets.c) */
 const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id);
+int  assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntryRam *out);
 int  assets_load_pmdl_cached(EngineState *s, const char *rel_path);
 int  assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **out_data);
+void assets_load_catalogs(EngineState *s);
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name);
 void assets_populate_travel_defaults(EngineState *s);
 int  assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id);
 void assets_bind_character_models(EngineState *s);
+void assets_bind_world_models(EngineState *s);
 
 /* Dialogue (engine_dialogue.c) */
 void dialogue_init(EngineState *s);
@@ -485,6 +520,7 @@ void engine_vats_update(EngineState *s, float dt);
 Aabb3 physics_prop_aabb(const WorldProp *p);
 void  physics_resolve_actor_props(Vec3 *pos, float radius, const WorldProp *props, int prop_count);
 void  physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, float dt);
+void  physics_step_vertical_on_terrain(float *y, float *vy, int *grounded, int jump_req, float ground_y, float dt);
 int   physics_ray_hits_aabb(Vec3 origin, Vec3 dir, float max_t, const Aabb3 *box, float *out_t);
 int   physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count);
 
