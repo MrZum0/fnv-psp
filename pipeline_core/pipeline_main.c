@@ -398,23 +398,41 @@ static void convert_tex_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
         c->stats->tex_converted++;
         c->stats->tex_dst_bytes += ts.dst_bytes;
         if (c->tex_cat) {
-            int bucket = 3;
+            /* Color-verified multi-surface texture cataloging using real decoded RGBA brightness/hue */
+            int bucket = 7;
             const char *tag = "PROP";
             int is_dark_ground = (strstr(rel_ptex, "rock") || strstr(rel_ptex, "asphalt") ||
                                   strstr(rel_ptex, "road") || strstr(rel_ptex, "ash") ||
                                   strstr(rel_ptex, "charred") || strstr(rel_ptex, "cave") ||
                                   strstr(rel_ptex, "rubble") || strstr(rel_ptex, "crater") ||
                                   strstr(rel_ptex, "lava") || strstr(rel_ptex, "water") ||
-                                  strstr(rel_ptex, "black") || strstr(rel_ptex, "burnt"));
-            if (is_char) { bucket = 2; tag = "CHAR"; }
-            else if (!is_dark_ground &&
-                     (strstr(rel_ptex, "mojave_sand") || strstr(rel_ptex, "nv_sand") ||
-                      strstr(rel_ptex, "nv_dirt") || strstr(rel_ptex, "nv_desert") ||
-                      (strstr(rel_ptex, "landscape") && (strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt") || strstr(rel_ptex, "desert"))))) {
+                                  strstr(rel_ptex, "black") || strstr(rel_ptex, "burnt") ||
+                                  strstr(rel_ptex, "mud") || strstr(rel_ptex, "gravel") ||
+                                  strstr(rel_ptex, "slate") || strstr(rel_ptex, "soot"));
+            int is_warm_sand = (ts.avg_r >= 90 && ts.avg_g >= 74 && (int)ts.avg_r >= (int)ts.avg_b + 6);
+            int is_bright_wall = (ts.avg_r >= 88 && ts.avg_g >= 78);
+            int is_warm_wood = (ts.avg_r >= 68 && (int)ts.avg_r >= (int)ts.avg_b + 8);
+            int is_warm_rock = (ts.avg_r >= 80 && ts.avg_g >= 64 && (int)ts.avg_r >= (int)ts.avg_b);
+
+            if (is_char) {
+                bucket = 6; tag = "CHAR";
+            } else if (!is_dark_ground && is_warm_sand &&
+                       (strstr(rel_ptex, "mojave_sand") || strstr(rel_ptex, "nv_sand") ||
+                        strstr(rel_ptex, "nv_dirt") || strstr(rel_ptex, "nv_desert") ||
+                        (strstr(rel_ptex, "landscape") && (strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt") || strstr(rel_ptex, "desert"))))) {
                 bucket = 0; tag = "GROUND";
-            }
-            else if (strstr(rel_ptex, "architecture") || strstr(rel_ptex, "wood") || strstr(rel_ptex, "plaster") || strstr(rel_ptex, "stucco")) {
-                bucket = 1; tag = "ARCH";
+            } else if (is_bright_wall && (strstr(rel_ptex, "plaster") || strstr(rel_ptex, "stucco") || strstr(rel_ptex, "wall") || strstr(rel_ptex, "adobe"))) {
+                bucket = 2; tag = "PLASTER";
+            } else if (strstr(rel_ptex, "floor") || strstr(rel_ptex, "carpet") || strstr(rel_ptex, "plank") || strstr(rel_ptex, "tile")) {
+                if (ts.avg_r >= 58 || ts.avg_g >= 58) { bucket = 3; tag = "FLOOR"; }
+            } else if (is_warm_wood && (strstr(rel_ptex, "wood") || strstr(rel_ptex, "saloon") || strstr(rel_ptex, "siding") || strstr(rel_ptex, "shack"))) {
+                bucket = 1; tag = "WOOD";
+            } else if (is_warm_rock && (strstr(rel_ptex, "rock") || strstr(rel_ptex, "canyon") || strstr(rel_ptex, "cliff") || strstr(rel_ptex, "sandstone"))) {
+                bucket = 4; tag = "ROCK";
+            } else if (strstr(rel_ptex, "roof") || strstr(rel_ptex, "metal") || strstr(rel_ptex, "corrugated") || strstr(rel_ptex, "tin")) {
+                bucket = 5; tag = "METAL";
+            } else if (strstr(rel_ptex, "architecture") && is_warm_wood) {
+                bucket = 1; tag = "WOOD";
             }
             if (c->cat_written[bucket] < 64u) {
                 fprintf(c->tex_cat, "%s %s\n", tag, rel_ptex);
@@ -508,7 +526,13 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                    strstr(rel_pmdl, "hat") || strstr(rel_pmdl, "helmet") ||
                                    strstr(rel_pmdl, "hair") || strstr(rel_pmdl, "eye") ||
                                    strstr(rel_pmdl, "teeth") || strstr(rel_pmdl, "mouth") ||
-                                   strstr(rel_pmdl, "arm.") || strstr(rel_pmdl, "leg."));
+                                   strstr(rel_pmdl, "arm.") || strstr(rel_pmdl, "leg.") ||
+                                   strstr(rel_pmdl, "sleeve") || strstr(rel_pmdl, "pauldron") ||
+                                   strstr(rel_pmdl, "goggle") || strstr(rel_pmdl, "mask") ||
+                                   strstr(rel_pmdl, "scarf") || strstr(rel_pmdl, "pouch") ||
+                                   strstr(rel_pmdl, "holster") || strstr(rel_pmdl, "addon") ||
+                                   strstr(rel_pmdl, "backpack") || strstr(rel_pmdl, "vest") ||
+                                   strstr(rel_pmdl, "skirt") || strstr(rel_pmdl, "belt"));
 
                 if (strstr(rel_pmdl, "headhuman") || (strstr(rel_pmdl, "characters/head/") && strstr(rel_pmdl, "head"))) {
                     bucket = 6; tag = "HEAD";
@@ -663,7 +687,7 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(src_tex_b, sizeof(src_tex_b), "%s/textures", stage_dir);
     snprintf(tex_cat_path, sizeof(tex_cat_path), "%s/tex_catalog.txt", data_out);
     FILE *tex_cat = fopen(tex_cat_path, "w");
-    uint32_t tex_cat_n[4] = { 0, 0, 0, 0 };
+    uint32_t tex_cat_n[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
     convert_tex_tree(src_tex_a, tex_out, "textures", opts, stats, tex_cat, tex_cat_n);
     convert_tex_tree(src_tex_b, tex_out, "textures", opts, stats, tex_cat, tex_cat_n);
     if (tex_cat) fclose(tex_cat);
@@ -823,8 +847,12 @@ static void make_synthetic_dds_dxt1(uint8_t **out_buf, size_t *out_len, uint32_t
     uint8_t *p = b + 128;
     for (uint32_t y = 0; y < bh; y++) {
         for (uint32_t x = 0; x < bw; x++) {
-            uint16_t c0 = (uint16_t)(((x * 31 / bw) << 11) | ((y * 63 / bh) << 5) | 10);
-            uint16_t c1 = 0x4208;
+            /* Warm sunlit Mojave golden sand DXT1 endpoints (R~216, G~176, B~112 .. R~168, G~136, B~88) */
+            uint16_t r0 = (uint16_t)(24 + ((x + y) & 5));
+            uint16_t g0 = (uint16_t)(42 + ((x * 2 + y) & 7));
+            uint16_t b0 = (uint16_t)(13 + (x & 3));
+            uint16_t c0 = (uint16_t)((r0 << 11) | (g0 << 5) | b0);
+            uint16_t c1 = (uint16_t)((20u << 11) | (34u << 5) | 11u);
             p[0] = (uint8_t)(c0 & 0xFF); p[1] = (uint8_t)(c0 >> 8);
             p[2] = (uint8_t)(c1 & 0xFF); p[3] = (uint8_t)(c1 >> 8);
             p[4] = 0xE4; p[5] = 0xE4; p[6] = 0xE4; p[7] = 0xE4;

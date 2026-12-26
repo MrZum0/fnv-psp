@@ -222,11 +222,13 @@ typedef struct LoadedModel {
     char              rel_path[96];
     FnvPspModelHeader hdr;
     FnvPspVertex     *verts;
+    FnvPspVertex     *rest_verts;   /* Pre-baked de-T-posed resting vertices for 0-CPU-overhead idle draw */
     uint16_t         *indices;
     int               tex_slot;
     float             bounds_min[3];
     float             bounds_max[3];
     uint8_t           is_sliver;
+    uint8_t           is_tpose;
 } LoadedModel;
 
 typedef struct RetailCatalog {
@@ -238,6 +240,10 @@ typedef struct RetailCatalog {
     char prop_models[MAX_CAT_MODELS][96]; int prop_count;
     char tex_ground[MAX_CAT_TEX][96];     int tex_ground_count;
     char tex_arch[MAX_CAT_TEX][96];       int tex_arch_count;
+    char tex_plaster[16][96];             int tex_plaster_count;
+    char tex_floor[16][96];               int tex_floor_count;
+    char tex_rock[16][96];                int tex_rock_count;
+    char tex_metal[16][96];               int tex_metal_count;
     char tex_char[MAX_CAT_TEX][96];       int tex_char_count;
 } RetailCatalog;
 
@@ -393,9 +399,26 @@ typedef struct EngineState {
     int                  stimpaks_used;
     int                  player_model_idx; /* -1 = procedural rig, >=0 = loaded Courier .pmdl */
     int                  head_model_idx;   /* -1 = sculpted head, >=0 = retail headhuman .pmdl */
-    int                  world_tex_slot;   /* -1 = untextured, >=0 = world building .ptex slot */
+    int                  world_tex_slot;   /* -1 = untextured, >=0 = wood/western building .ptex slot */
+    int                  plaster_tex_slot; /* Interior plaster/stucco walls & ceiling */
+    int                  floor_tex_slot;   /* Interior floorboards / carpet */
+    int                  roof_tex_slot;    /* Corrugated tin roofing */
+    int                  rock_tex_slot;    /* Mojave sandstone boulder texture */
+    int                  fabric_tex_slot;  /* Woven rug / upholstery / blanket */
+    int                  metal_tex_slot;   /* Vintage RobCo/Vault-Tec metal panels */
+    int                  road_tex_slot;    /* Weathered Mojave asphalt highway */
     int                  char_tex_slot;    /* -1 = untextured, >=0 = fallback character .ptex slot */
     int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain ground .ptex slot */
+    int                  core_models_preloaded;
+    int                  cached_courier_slot;
+    int                  cached_raider_slot;
+    int                  cached_benny_slot;
+    int                  cached_sec_slot;
+    int                  cached_crea_slot;
+    int                  cached_rock_slots[4];
+    int                  cached_rock_count;
+    int                  cached_prop_slots[4];
+    int                  cached_prop_count;
     int                  aim_target_idx;   /* Actor under reticle for FNV top-center HP bar */
     int                  stealth_state;    /* 0=HIDDEN, 1=CAUTION, 2=DANGER */
     ActorPose            player_pose;
@@ -511,6 +534,7 @@ void assets_populate_travel_defaults(EngineState *s);
 int  assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id);
 void assets_bind_character_models(EngineState *s);
 void assets_bind_world_models(EngineState *s);
+void assets_preload_core_models(EngineState *s);
 
 /* Dialogue (engine_dialogue.c) */
 void dialogue_init(EngineState *s);
@@ -568,6 +592,7 @@ void engine_gfx_init(void);
 void engine_gfx_shutdown(void);
 void engine_gfx_render_frame(const EngineState *s);
 int  engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, const uint8_t *pix);
+void engine_gfx_ensure_surface_textures(EngineState *s);
 void engine_gfx_reset_tex_cache(void);
 void engine_ui_draw_hud(const EngineState *s);
 #endif

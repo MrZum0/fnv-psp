@@ -3,7 +3,7 @@
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.8)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.9)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \

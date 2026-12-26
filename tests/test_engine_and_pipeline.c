@@ -320,7 +320,8 @@ static void test_v7_retail_models_catalog_and_streaming(const char *data_dir) {
     FILE *nfp = fopen(skipped_norm, "rb");
     assert(nfp == NULL);
 
-    /* Verify original character .pmdl models + retail headhuman.pmdl loaded & non-sliver! */
+    /* Verify original character .pmdl models + retail headhuman.pmdl loaded, preloaded & symmetric non-sliver! */
+    assert(s.core_models_preloaded == 1);
     assert(s.manifest.char_models_loaded >= 4);
     assert(s.player_model_idx >= 0);
     assert(s.models[s.player_model_idx].is_sliver == 0);

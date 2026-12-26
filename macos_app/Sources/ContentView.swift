@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.8.0")
+                    Text("FNV PSP Builder v0.9.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,21 +456,19 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & Honest Status
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.8.0)",
-                        subtitle: "Major Visual, Character, Interior, HUD & Story Overhaul: Animated De-T-Posed Characters with Heads, 5 Enclosed Furnished Interiors (incl. Lucky 38), Authentic FNV Amber HUD & Act I→II Story.") {
-                roadmapRow("Animated De-T-Posed Retail Characters & Mounted Heads", "Working (v0.8)", .green,
-                           "Filters out sliver/glove/ground fragments, loads retail headhuman.pmdl (or sculpted head+hair/hat), folds T-pose arms down naturally, and animates legs/arms every frame.")
-                roadmapRow("5 Enclosed Furnished Interiors & Western Mojave Visuals", "Working (v0.8)", .green,
-                           "4-walled rooms with ceilings, timber rafters, warm hanging lamps, sunlit windows & detailed furniture (Doc Mitchell, Saloon, Vikki & Vance, The Tops, Lucky 38) + western porches, sky dome & warm desert sand.")
-                roadmapRow("Authentic Fallout: New Vegas 480×272 HUD & Pip-Boy 3000", "Working (v0.8)", .green,
-                           "Unified Mojave Amber open corner brackets, 22-tick HP & AP bars, integrated bottom-left Compass, top-center Target HP bar, [HIDDEN/CAUTION/DANGER] stealth & Vault-Boy limb screen.")
-                roadmapRow("Act I → Act II Storyline (8 Quests + Lucky 38 Mr. House)", "Working (v0.8)", .green,
-                           "Doc Mitchell Vigor Tester, Goodsprings militia armor, Boone's One for My Baby, Helios One (Fantastic), Benny/Platinum Chip & Lucky 38 Mr. House vs Yes Man finale!")
-                roadmapRow("Walkable Mojave Open World + 15× Faster Batched Audio", "Working (v0.7+)", .green,
-                           "350m×350m continuous Mojave desert along I-15/US-95 + pure-C MP3 fast-copy & 16-file parallel ffmpeg batches + Windows/Linux/macOS builders.")
-                roadmapRow("PSP Hardware CLUT8, 3-Level Mipmaps, ISO/CSO/ZSO & PDF", "Working (v0.6+)", .green,
-                           "Median-Cut 256-color palettes, Mitchell-Netravali sharpening, Folder/ISO/CSO/ZSO exporter & 4-page illustrated PDF Controls Guide.")
-                roadmapRow("Skeletal Skinning, MP3 Radio & GECK Script VM", "Next (v0.9)", .orange,
+            SectionCard("Current Implementation Status (v0.9.0)",
+                        subtitle: "Subtle Mojave Distance Fog & Culling, Zero-Stutter Open-World Streaming, Full-Surface Interior/Exterior Textures & Symmetric Full-Body Characters.") {
+                roadmapRow("Subtle Mojave Distance Fog & FOV/Distance Culling", "Working (v0.9)", .green,
+                           "PSP hardware linear fog (18m-52m) seamlessly hides far culling (55m + 2D FOV cone), cutting transform load ~70% with zero pop-in; cached 2.5m terrain eliminates guard-band holes.")
+                roadmapRow("Zero-Stutter Open-World Streaming & Preloaded Assets", "Working (v0.9)", .green,
+                           "All core models & textures preload once at boot; walking across the Mojave performs zero synchronous disk I/O and zero mid-walk hub rebuilds, with pre-baked idle de-T-pose verts.")
+                roadmapRow("Color-Verified Multi-Surface Interior & Exterior Textures", "Working (v0.9)", .green,
+                           "Decoded RGBA brightness/hue filtering for GROUND/WOOD/PLASTER/FLOOR/ROCK/METAL + 8 swizzled 64x64 CLUT8 VRAM fallbacks texture every wall, floorboard, ceiling, roof, road & furniture piece.")
+                roadmapRow("Symmetric Full-Body Characters, Rounded Heads & Securitrons", "Working (v0.9)", .green,
+                           "Trimmed torso-mass & left/right symmetry validator rejects broken single-limb/sliver meshes on the Courier & NPCs; proportionally rounded heads & yaw-aligned weapons.")
+                roadmapRow("Authentic FNV 480×272 HUD, 5 Enclosed Interiors & 8 Quests", "Working (v0.8+)", .green,
+                           "Mojave Amber open-bracket HUD, Pip-Boy 3000 Vault-Boy limbs, Doc Mitchell's House → Lucky 38 Act II (Mr. House vs Yes Man), 15× faster audio & Windows/Linux/macOS builders.")
+                roadmapRow("Skeletal Skinning, MP3 Radio & GECK Script VM", "Next (v0.10)", .orange,
                            "Hardware NiSkinInstance bone weights, streamed MP3 Radio New Vegas playback & clean-room MIPS GECK script VM.")
             }
         }

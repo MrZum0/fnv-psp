@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -452,7 +452,11 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Work In Progress (Open Source / MIT)",
                         "Disclaimer: This is an active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled — you must supply your own legal Fallout: New Vegas installation.")
         txt = (
-            "What's New in v0.8.0:\n"
+            "What's New in v0.9.0:\n"
+            "  • Subtle Mojave distance fog (18m-52m) + 55m far-object & FOV culling (zero pop-in!)\n"
+            "  • Eliminated mid-walk stuttering: zero disk I/O during exploration + cached 2.5m terrain\n"
+            "  • Multi-surface interior & exterior textures (RGBA color-verified + swizzled VRAM fallback)\n"
+            "  • Symmetric full-body character validator (fixes player sliver mesh) + rounded heads\n"
             "  * Fixed Character Models (Heads + De-T-Pose Animation): Filters out sliver/glove/ground fragments,\n"
             "    loads retail headhuman.pmdl (or sculpted head+hair/hat), lowers T-pose arms naturally, and animates\n"
             "    legs, arms & weapons every frame — plus iconic monowheel Securitron rigs for Victor & Yes Man.\n"

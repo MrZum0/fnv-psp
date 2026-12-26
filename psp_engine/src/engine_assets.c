@@ -164,7 +164,62 @@ int assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **
     return 0;
 }
 
-static int upload_ptex_rel(EngineState *s, const char *rel_path, const char *tag) {
+/* Inspect actual CLUT8 / RGB565 / RGBA4444 / RGBA8888 average RGB of a loaded .ptex */
+static void ptex_measure_avg_rgb(const FnvPspTexHeader *th, const uint8_t *px,
+                                 int *out_r, int *out_g, int *out_b) {
+    uint64_t sr = 0, sg = 0, sb = 0, cnt = 0;
+    if (th->format == FNVPSP_PSM_T8 && th->data_size >= 1024u) {
+        /* For CLUT8, sample the actual indexed level-0 pixels (up to 4096) via the 256-color CLUT */
+        uint32_t np = (uint32_t)th->width * (uint32_t)th->height;
+        uint32_t avail = th->data_size - 1024u;
+        if (np > avail) np = avail;
+        uint32_t step = (np > 1024u) ? (np / 1024u) : 1u;
+        const uint8_t *idx_buf = px + 1024u;
+        for (uint32_t i = 0; i < np; i += step) {
+            uint8_t ci = idx_buf[i];
+            sr += px[ci * 4u + 0];
+            sg += px[ci * 4u + 1];
+            sb += px[ci * 4u + 2];
+            cnt++;
+        }
+    } else if (th->format == FNVPSP_PSM_5650 && th->data_size >= 2u) {
+        uint32_t np = th->data_size / 2u;
+        uint32_t step = (np > 1024u) ? (np / 1024u) : 1u;
+        for (uint32_t i = 0; i < np; i += step) {
+            uint16_t p = (uint16_t)(px[i * 2u] | (px[i * 2u + 1u] << 8));
+            sr += (p & 0x1Fu) * 8u;
+            sg += ((p >> 5) & 0x3Fu) * 4u;
+            sb += ((p >> 11) & 0x1Fu) * 8u;
+            cnt++;
+        }
+    } else if (th->format == FNVPSP_PSM_4444 && th->data_size >= 2u) {
+        uint32_t np = th->data_size / 2u;
+        uint32_t step = (np > 1024u) ? (np / 1024u) : 1u;
+        for (uint32_t i = 0; i < np; i += step) {
+            uint16_t p = (uint16_t)(px[i * 2u] | (px[i * 2u + 1u] << 8));
+            sr += (p & 0x0Fu) * 17u;
+            sg += ((p >> 4) & 0x0Fu) * 17u;
+            sb += ((p >> 8) & 0x0Fu) * 17u;
+            cnt++;
+        }
+    } else if (th->format == FNVPSP_PSM_8888 && th->data_size >= 4u) {
+        uint32_t np = th->data_size / 4u;
+        uint32_t step = (np > 1024u) ? (np / 1024u) : 1u;
+        for (uint32_t i = 0; i < np; i += step) {
+            sr += px[i * 4u + 0];
+            sg += px[i * 4u + 1];
+            sb += px[i * 4u + 2];
+            cnt++;
+        }
+    }
+    if (cnt == 0) { *out_r = *out_g = *out_b = 0; return; }
+    *out_r = (int)(sr / cnt);
+    *out_g = (int)(sg / cnt);
+    *out_b = (int)(sb / cnt);
+}
+
+/* quality_mode: 0=any, 1=warm sand ground, 2=bright warm wall/wood/plaster, 3=warm desert rock */
+static int upload_ptex_rel_checked(EngineState *s, const char *rel_path, const char *tag, int quality_mode) {
     if (!rel_path || !rel_path[0] || !s->data_dir[0]) return -1;
     char low[256], tp[640];
     str_lower_copy(rel_path, low, sizeof(low));
@@ -183,6 +238,26 @@ static int upload_ptex_rel(EngineState *s, const char *rel_path, const char *tag
     }
     if (!ok) return -1;
 
+    if (quality_mode > 0) {
+        int ar = 0, ag = 0, ab = 0;
+        ptex_measure_avg_rgb(&th, px, &ar, &ag, &ab);
+        int reject = 0;
+        if (quality_mode == 1) {
+            /* Warm sunlit Mojave sand ONLY — reject dark gray/charcoal/ash ground! */
+            if (ar < 90 || ag < 74 || ar < ab + 6) reject = 1;
+        } else if (quality_mode == 2) {
+            /* Bright warm wood / plaster / interior wall — reject near-black dark soot */
+            if (ar < 62 && ag < 62) reject = 1;
+        } else if (quality_mode == 3) {
+            /* Warm desert ochre sandstone — reject blood-red cave blobs & near-black */
+            if (ar < 78 || ag < 58 || ar < ab || (ar > ag * 2)) reject = 1;
+        }
+        if (reject) {
+            free(px);
+            return -1;
+        }
+    }
+
     if (th.format == FNVPSP_PSM_T8 || (th.flags & FNVPSP_PTEX_FLAG_HAS_CLUT)) {
         s->manifest.tex_clut8_count++;
     }
@@ -198,6 +273,10 @@ static int upload_ptex_rel(EngineState *s, const char *rel_path, const char *tag
 #endif
     free(px);
     return slot;
+}
+
+static int upload_ptex_rel(EngineState *s, const char *rel_path, const char *tag) {
+    return upload_ptex_rel_checked(s, rel_path, tag, 0);
 }
 
 int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
@@ -251,7 +330,7 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->indices = idx;
     m->tex_slot = -1;
 
-    /* Compute exact vertex AABB to detect sliver/flat fragments & drive limb animation */
+    /* Compute exact vertex AABB + robust symmetry & torso-mass check (immune to floating shoe dots!) */
     m->bounds_min[0] = m->bounds_max[0] = v[0].x;
     m->bounds_min[1] = m->bounds_max[1] = v[0].y;
     m->bounds_min[2] = m->bounds_max[2] = v[0].z;
@@ -268,8 +347,77 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     float ez = m->bounds_max[2] - m->bounds_min[2];
     float max_e = ex > ey ? (ex > ez ? ex : ez) : (ey > ez ? ey : ez);
     float min_xz = ex < ez ? ex : ez;
-    /* Reject ultra-thin paper strips, single sleeves, boots, or poles as full character bodies */
     m->is_sliver = (max_e < 1e-4f || ey < max_e * 0.28f || min_xz < max_e * 0.08f) ? 1 : 0;
+
+    int is_head_mesh = str_contains_ci(low, "headhuman") || str_contains_ci(low, "/head/");
+    int is_crea_mesh = str_contains_ci(low, "creatures") || str_contains_ci(low, "securitron") ||
+                       str_contains_ci(low, "gecko") || str_contains_ci(low, "scorp") ||
+                       str_contains_ci(low, "deathclaw");
+    int is_body_mesh = !is_head_mesh && !is_crea_mesh &&
+                       ((mh.flags & FNVPSP_PMDL_FLAG_CHARACTER) ||
+                        str_contains_ci(low, "armor/") || str_contains_ci(low, "characters/") ||
+                        str_contains_ci(low, "outfit"));
+
+    if (!m->is_sliver && is_body_mesh && ey > 1e-4f) {
+        float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
+        float tx_min = 1e9f, tx_max = -1e9f, tz_min = 1e9f, tz_max = -1e9f;
+        uint32_t left_cnt = 0, right_cnt = 0, upper_cnt = 0, lower_cnt = 0;
+        for (uint32_t i = 0; i < mh.vertex_count; i++) {
+            float ny = (v[i].y - m->bounds_min[1]) / ey;
+            if (v[i].x < cx - ey * 0.035f) left_cnt++;
+            if (v[i].x > cx + ey * 0.035f) right_cnt++;
+            if (ny >= 0.52f && ny <= 0.88f) {
+                upper_cnt++;
+                if (v[i].x < tx_min) tx_min = v[i].x;
+                if (v[i].x > tx_max) tx_max = v[i].x;
+                if (v[i].z < tz_min) tz_min = v[i].z;
+                if (v[i].z > tz_max) tz_max = v[i].z;
+            }
+            if (ny >= 0.04f && ny <= 0.46f) lower_cnt++;
+        }
+        float torso_x = (tx_max > tx_min) ? (tx_max - tx_min) : 0.0f;
+        float torso_z = (tz_max > tz_min) ? (tz_max - tz_min) : 0.0f;
+        /* Reject asymmetric single-limb / skinny-tube / floating-dot fragments! */
+        if (torso_x < ey * 0.21f || torso_z < ey * 0.085f ||
+            left_cnt < mh.vertex_count / 9u || right_cnt < mh.vertex_count / 9u ||
+            upper_cnt < mh.vertex_count / 7u || lower_cnt < mh.vertex_count / 10u) {
+            m->is_sliver = 1;
+        }
+    }
+
+    /* Pre-bake static de-T-posed resting vertices ONCE on load for 0-CPU-overhead idle/far draw! */
+    m->is_tpose = (!m->is_sliver && is_body_mesh && ex > ey * 0.72f) ? 1 : 0;
+    if (!m->is_sliver && is_body_mesh && m->is_tpose && mh.vertex_count <= 4096u) {
+        m->rest_verts = (FnvPspVertex *)malloc(mh.vertex_count * sizeof(FnvPspVertex));
+        if (m->rest_verts) {
+            float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
+            float half_x = 0.5f * ex;
+            float sh_y = m->bounds_min[1] + ey * 0.84f;
+            float sh_x = half_x * 0.30f;
+            float c_dtl = cosf(1.15f),  s_dtl = sinf(1.15f);
+            float c_dtr = cosf(-1.12f), s_dtr = sinf(-1.12f);
+            for (uint32_t i = 0; i < mh.vertex_count; i++) {
+                FnvPspVertex rv = v[i];
+                float ny = (rv.y - m->bounds_min[1]) / ey;
+                float dx = rv.x - cx;
+                if (ny > 0.56f && fabsf(dx) > sh_x) {
+                    float w = (fabsf(dx) - sh_x) / (half_x * 0.22f);
+                    if (w > 1.0f) w = 1.0f;
+                    int is_left = (dx < 0.0f);
+                    float px_sh = is_left ? (cx - sh_x) : (cx + sh_x);
+                    float ax = rv.x - px_sh;
+                    float ay = rv.y - sh_y;
+                    float cd = is_left ? c_dtl : c_dtr;
+                    float sd = is_left ? s_dtl : s_dtr;
+                    float rx1 = ax * cd - ay * sd;
+                    float ry1 = ax * sd + ay * cd;
+                    rv.x = rv.x + (px_sh + rx1 - rv.x) * w;
+                    rv.y = rv.y + (sh_y + ry1 - rv.y) * w;
+                }
+                m->rest_verts[i] = rv;
+            }
+        }
+    }
 
     if (mh.texture_name[0]) {
         m->tex_slot = upload_ptex_rel(s, mh.texture_name, mh.texture_name);
@@ -397,15 +545,24 @@ void assets_load_catalogs(EngineState *s) {
             if (strcmp(tag, "GROUND") == 0) {
                 if (str_contains_ci(rel, "rock") || str_contains_ci(rel, "asphalt") ||
                     str_contains_ci(rel, "ash") || str_contains_ci(rel, "charred") ||
-                    str_contains_ci(rel, "cave") || str_contains_ci(rel, "burnt")) continue;
+                    str_contains_ci(rel, "cave") || str_contains_ci(rel, "burnt") ||
+                    str_contains_ci(rel, "mud") || str_contains_ci(rel, "gravel") ||
+                    str_contains_ci(rel, "slate")) continue;
                 int prio = str_contains_ci(rel, "mojave_sand") || str_contains_ci(rel, "nv_sand") ||
                            str_contains_ci(rel, "sand") || str_contains_ci(rel, "nv_dirt");
                 cat_push_str(s->catalog.tex_ground, &s->catalog.tex_ground_count, MAX_CAT_TEX, rel, prio);
-            } else if (strcmp(tag, "ARCH") == 0) {
-                int prio = str_contains_ci(rel, "wood") || str_contains_ci(rel, "saloon") ||
-                           str_contains_ci(rel, "plaster") || str_contains_ci(rel, "wall") ||
-                           str_contains_ci(rel, "concrete");
+            } else if (strcmp(tag, "WOOD") == 0 || strcmp(tag, "ARCH") == 0) {
+                int prio = str_contains_ci(rel, "saloon") || str_contains_ci(rel, "wood") ||
+                           str_contains_ci(rel, "plank") || str_contains_ci(rel, "siding");
                 cat_push_str(s->catalog.tex_arch, &s->catalog.tex_arch_count, MAX_CAT_TEX, rel, prio);
+            } else if (strcmp(tag, "PLASTER") == 0) {
+                cat_push_str(s->catalog.tex_plaster, &s->catalog.tex_plaster_count, 16, rel, str_contains_ci(rel, "plaster") || str_contains_ci(rel, "stucco"));
+            } else if (strcmp(tag, "FLOOR") == 0) {
+                cat_push_str(s->catalog.tex_floor, &s->catalog.tex_floor_count, 16, rel, str_contains_ci(rel, "wood") || str_contains_ci(rel, "plank") || str_contains_ci(rel, "floor"));
+            } else if (strcmp(tag, "ROCK") == 0) {
+                cat_push_str(s->catalog.tex_rock, &s->catalog.tex_rock_count, 16, rel, str_contains_ci(rel, "canyon") || str_contains_ci(rel, "sandstone") || str_contains_ci(rel, "rock"));
+            } else if (strcmp(tag, "METAL") == 0) {
+                cat_push_str(s->catalog.tex_metal, &s->catalog.tex_metal_count, 16, rel, str_contains_ci(rel, "roof") || str_contains_ci(rel, "corrugated") || str_contains_ci(rel, "tin"));
             } else if (strcmp(tag, "CHAR") == 0) {
                 int prio = str_contains_ci(rel, "vault") || str_contains_ci(rel, "outfit") ||
                            str_contains_ci(rel, "armor") || str_contains_ci(rel, "leather") ||
@@ -416,11 +573,31 @@ void assets_load_catalogs(EngineState *s) {
         fclose(ft);
     }
 
-    /* Pre-bind fallback retail world & character textures into VRAM */
+    /* Pre-bind color-verified retail world, interior, rock, roof, ground & character textures into VRAM! */
     if (s->world_tex_slot < 0) {
-        s->world_tex_slot = upload_ptex_rel(s, "textures/architecture/saloon_wood.ptex", "saloon_wood");
+        s->world_tex_slot = upload_ptex_rel_checked(s, "textures/architecture/saloon_wood.ptex", "saloon_wood", 2);
         for (int i = 0; s->world_tex_slot < 0 && i < s->catalog.tex_arch_count; i++) {
-            s->world_tex_slot = upload_ptex_rel(s, s->catalog.tex_arch[i], "retail_arch");
+            s->world_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_arch[i], "retail_wood", 2);
+        }
+    }
+    if (s->plaster_tex_slot < 0) {
+        for (int i = 0; s->plaster_tex_slot < 0 && i < s->catalog.tex_plaster_count; i++) {
+            s->plaster_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_plaster[i], "retail_plaster", 2);
+        }
+    }
+    if (s->floor_tex_slot < 0) {
+        for (int i = 0; s->floor_tex_slot < 0 && i < s->catalog.tex_floor_count; i++) {
+            s->floor_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_floor[i], "retail_floor", 2);
+        }
+    }
+    if (s->rock_tex_slot < 0) {
+        for (int i = 0; s->rock_tex_slot < 0 && i < s->catalog.tex_rock_count; i++) {
+            s->rock_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_rock[i], "retail_rock", 3);
+        }
+    }
+    if (s->roof_tex_slot < 0) {
+        for (int i = 0; s->roof_tex_slot < 0 && i < s->catalog.tex_metal_count; i++) {
+            s->roof_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_metal[i], "retail_roof", 2);
         }
     }
     if (s->char_tex_slot < 0) {
@@ -432,10 +609,25 @@ void assets_load_catalogs(EngineState *s) {
         const char *gpath = "textures/landscape/mojave_sand.ptex";
         char gp[512];
         snprintf(gp, sizeof(gp), "%s/%s", s->data_dir, gpath);
-        int loaded_g = (assets_load_ptex_file(gp, &s->ground_tex_hdr, &s->ground_tex_data) == 0);
+        int loaded_g = 0;
+        if (assets_load_ptex_file(gp, &s->ground_tex_hdr, &s->ground_tex_data) == 0) {
+            int ar = 0, ag = 0, ab = 0;
+            ptex_measure_avg_rgb(&s->ground_tex_hdr, s->ground_tex_data, &ar, &ag, &ab);
+            if (ar >= 90 && ag >= 74 && ar >= ab + 6) loaded_g = 1;
+            else { free(s->ground_tex_data); s->ground_tex_data = NULL; }
+        }
         for (int i = 0; !loaded_g && i < s->catalog.tex_ground_count; i++) {
             snprintf(gp, sizeof(gp), "%s/%s", s->data_dir, s->catalog.tex_ground[i]);
-            loaded_g = (assets_load_ptex_file(gp, &s->ground_tex_hdr, &s->ground_tex_data) == 0);
+            if (assets_load_ptex_file(gp, &s->ground_tex_hdr, &s->ground_tex_data) == 0) {
+                int ar = 0, ag = 0, ab = 0;
+                ptex_measure_avg_rgb(&s->ground_tex_hdr, s->ground_tex_data, &ar, &ag, &ab);
+                if (ar >= 90 && ag >= 74 && ar >= ab + 6) {
+                    loaded_g = 1;
+                } else {
+                    free(s->ground_tex_data);
+                    s->ground_tex_data = NULL;
+                }
+            }
         }
         if (loaded_g) {
             s->manifest.has_ground_ptex = 1;
@@ -453,6 +645,11 @@ void assets_load_catalogs(EngineState *s) {
 #endif
         }
     }
+
+    /* Guarantee EVERY interior & exterior surface slot has a crisp swizzled VRAM texture! */
+#ifdef TARGET_PSP
+    engine_gfx_ensure_surface_textures(s);
+#endif
 }
 
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name) {
@@ -731,10 +928,11 @@ static int load_catalog_match(EngineState *s, char arr[][96], int count,
     return -1;
 }
 
-void assets_bind_character_models(EngineState *s) {
-    if (!s->data_dir[0]) return;
+void assets_preload_core_models(EngineState *s) {
+    if (!s || !s->data_dir[0] || s->core_models_preloaded) return;
+    s->core_models_preloaded = 1;
 
-    /* Load real retail Fallout: New Vegas human head mesh if converted! */
+    /* Load real retail Fallout: New Vegas human head mesh ONCE at startup! */
     if (s->head_model_idx < 0) {
         static const char *const kHeadPaths[] = {
             "meshes/characters/head/headhuman.pmdl",
@@ -742,19 +940,23 @@ void assets_bind_character_models(EngineState *s) {
             "meshes/characters/_male/headhuman.pmdl"
         };
         for (int i = 0; i < 3 && s->head_model_idx < 0; i++) {
-            s->head_model_idx = assets_load_pmdl_cached(s, kHeadPaths[i]);
+            int hs = assets_load_pmdl_cached(s, kHeadPaths[i]);
+            if (hs >= 0 && !s->models[hs].is_sliver) s->head_model_idx = hs;
         }
         for (int i = 0; i < s->catalog.head_count && s->head_model_idx < 0; i++) {
-            s->head_model_idx = assets_load_pmdl_cached(s, s->catalog.head_models[i]);
+            int hs = assets_load_pmdl_cached(s, s->catalog.head_models[i]);
+            if (hs >= 0 && !s->models[hs].is_sliver) s->head_model_idx = hs;
         }
     }
 
     static const char *const kCourierPaths[] = {
         "meshes/armor/vault21/vault21m.pmdl",
+        "meshes/armor/vault21/outfitm.pmdl",
         "meshes/armor/vaultsuit/vault21m.pmdl",
+        "meshes/armor/vaultsuit/outfitm.pmdl",
         "meshes/armor/vault01/outfitm.pmdl",
         "meshes/characters/courier_vault21.pmdl",
-        "meshes/characters/_male/upperbody.pmdl"
+        "meshes/armor/wastelandclothing/outfitm.pmdl"
     };
     static const char *const kRaiderPaths[] = {
         "meshes/armor/powderganger/outfitm.pmdl",
@@ -773,17 +975,18 @@ void assets_bind_character_models(EngineState *s) {
         "meshes/armor/prewar/suitm.pmdl",
         "meshes/characters/benny_suit.pmdl"
     };
-    static const char *const kCourierKw[] = { "vault21", "vault01", "vault", "courier", "outfitm" };
+    static const char *const kCourierKw[] = { "vault21", "vaultsuit", "courier", "outfitm", "wasteland" };
     static const char *const kRaiderKw[]  = { "powder", "raider", "leather", "prisoner", "khan", "mercenary" };
     static const char *const kSecKw[]     = { "securitron", "robot", "protectron" };
     static const char *const kBennyKw[]   = { "benny", "suit", "formal", "gambler" };
     static const char *const kCreaKw[]    = { "gecko", "scorp", "nightkin", "deathclaw" };
 
-    int m_courier = try_load_valid_body_pmdl(s, kCourierPaths, 5);
-    if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0, 1);
-
     int m_raider = try_load_valid_body_pmdl(s, kRaiderPaths, 5);
-    if (m_raider < 0) m_raider = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, 1, 1);
+    if (m_raider < 0) m_raider = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, 0, 1);
+
+    int m_courier = try_load_valid_body_pmdl(s, kCourierPaths, 7);
+    if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0, 1);
+    if (m_courier < 0) m_courier = m_raider; /* Fall back to verified full-body outfit rather than sliver! */
 
     int m_sec = try_load_valid_body_pmdl(s, kSecuritronPaths, 3);
     if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 3, 0, 1);
@@ -793,66 +996,64 @@ void assets_bind_character_models(EngineState *s) {
 
     int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 4, 1, 1);
 
-    if (m_courier >= 0) s->player_model_idx = m_courier;
+    s->cached_courier_slot = m_courier;
+    s->cached_raider_slot  = (m_raider >= 0) ? m_raider : m_courier;
+    s->cached_benny_slot   = (m_benny >= 0) ? m_benny : m_courier;
+    s->cached_sec_slot     = m_sec;
+    s->cached_crea_slot    = (m_crea >= 0) ? m_crea : s->cached_raider_slot;
+
+    s->cached_rock_count = 0;
+    for (int i = 0; i < s->catalog.rock_count && s->cached_rock_count < 3; i++) {
+        int sl = assets_load_pmdl_cached(s, s->catalog.rock_models[i]);
+        if (sl >= 0 && !s->models[sl].is_sliver) {
+            /* Override dark/blood-red rock textures with verified warm sandstone slot! */
+            if (s->rock_tex_slot >= 0) s->models[sl].tex_slot = s->rock_tex_slot;
+            s->cached_rock_slots[s->cached_rock_count++] = sl;
+        }
+    }
+    s->cached_prop_count = 0;
+    for (int i = 0; i < s->catalog.prop_count && s->cached_prop_count < 3; i++) {
+        int sl = assets_load_pmdl_cached(s, s->catalog.prop_models[i]);
+        if (sl >= 0 && !s->models[sl].is_sliver) {
+            s->cached_prop_slots[s->cached_prop_count++] = sl;
+        }
+    }
+}
+
+/* Zero-disk-I/O character binding after initial preload! */
+void assets_bind_character_models(EngineState *s) {
+    if (!s->data_dir[0]) return;
+    if (!s->core_models_preloaded) assets_preload_core_models(s);
+
+    if (s->cached_courier_slot >= 0) s->player_model_idx = s->cached_courier_slot;
 
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
         if (!e->active) continue;
         if (e->model_idx >= 0 && s->models[e->model_idx].is_sliver) e->model_idx = -1;
+        if (e->model_idx >= 0) continue;
 
-        if (e->model_idx < 0) {
-            for (int mi = 0; mi < s->asset_map_count; mi++) {
-                if ((memcmp(s->asset_map[mi].rec_type, "NPC_", 4) == 0 ||
-                     memcmp(s->asset_map[mi].rec_type, "CREA", 4) == 0) &&
-                    s->asset_map[mi].model_path[0] &&
-                    s->asset_map[mi].name[0] &&
-                    strcasecmp(s->asset_map[mi].name, e->name) == 0) {
-                    int mslot = assets_load_pmdl_cached(s, s->asset_map[mi].model_path);
-                    if (mslot >= 0 && !s->models[mslot].is_sliver) { e->model_idx = mslot; break; }
-                }
-            }
-        }
-        if (e->model_idx < 0) {
-            if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") ||
-                strstr(e->name, "SECURITRON") || strstr(e->name, "SLIMM") ||
-                strstr(e->name, "VENDORTRON") || strstr(e->name, "ED-E")) {
-                e->model_idx = m_sec; /* Keep procedural robot rig if no real Securitron mesh */
-            } else if (strstr(e->name, "GECKO") || strstr(e->name, "SCORP") ||
-                       strstr(e->name, "NIGHTKIN") || strstr(e->name, "DEATHCLAW")) {
-                e->model_idx = (m_crea >= 0) ? m_crea : m_raider;
-            } else if (strstr(e->name, "BENNY")) {
-                e->model_idx = (m_benny >= 0) ? m_benny : m_courier;
-            } else if (e->is_hostile) {
-                e->model_idx = (m_raider >= 0) ? m_raider : m_courier;
-            } else {
-                /* Use verified full-body outfit mesh (NEVER a paper-thin sleeve/boot!) */
-                int alt = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kRaiderKw, 6, i, 1);
-                e->model_idx = (alt >= 0) ? alt : m_courier;
-            }
+        if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") ||
+            strstr(e->name, "SECURITRON") || strstr(e->name, "SLIMM") ||
+            strstr(e->name, "VENDORTRON") || strstr(e->name, "ED-E")) {
+            e->model_idx = s->cached_sec_slot;
+        } else if (strstr(e->name, "GECKO") || strstr(e->name, "SCORP") ||
+                   strstr(e->name, "NIGHTKIN") || strstr(e->name, "DEATHCLAW")) {
+            e->model_idx = s->cached_crea_slot;
+        } else if (strstr(e->name, "BENNY")) {
+            e->model_idx = s->cached_benny_slot;
+        } else if (e->is_hostile) {
+            e->model_idx = s->cached_raider_slot;
+        } else {
+            e->model_idx = (s->cached_raider_slot >= 0) ? s->cached_raider_slot : s->cached_courier_slot;
         }
     }
 }
 
-/*
- * Bind verified non-sliver retail .pmdl meshes onto perimeter crates & rocks ONLY.
- * Keep town buildings (kind==0) rendered with our detailed multi-part western/Mojave
- * architecture + real converted retail building textures (saloon_wood / stucco) so
- * random thin poles or giant mis-scaled boulders NEVER wreck Goodsprings or interiors!
- */
+/* Zero-disk-I/O world boulder/crate model binding after initial preload! */
 void assets_bind_world_models(EngineState *s) {
     if (!s->data_dir[0] || s->in_interior) return;
-
-    int rock_slots[4]; int rock_n = 0;
-    int prop_slots[4]; int prop_n = 0;
-
-    for (int i = 0; i < s->catalog.rock_count && rock_n < 4; i++) {
-        int sl = assets_load_pmdl_cached(s, s->catalog.rock_models[i]);
-        if (sl >= 0 && !s->models[sl].is_sliver) rock_slots[rock_n++] = sl;
-    }
-    for (int i = 0; i < s->catalog.prop_count && prop_n < 4; i++) {
-        int sl = assets_load_pmdl_cached(s, s->catalog.prop_models[i]);
-        if (sl >= 0 && !s->models[sl].is_sliver) prop_slots[prop_n++] = sl;
-    }
+    if (!s->core_models_preloaded) assets_preload_core_models(s);
 
     int ri = 0, pi = 0;
     for (int i = 0; i < s->prop_count; i++) {
@@ -861,11 +1062,10 @@ void assets_bind_world_models(EngineState *s) {
             if (s->models[p->model_idx].is_sliver) p->model_idx = -1;
             continue;
         }
-        /* Only bind verified retail rock/crate meshes to natural boulders (kind==2) & loot crates (kind==5) */
-        if (p->kind == 2 && p->label[0] == '\0' && rock_n > 0) {
-            p->model_idx = rock_slots[ri++ % rock_n];
-        } else if (p->kind == 5 && prop_n > 0) {
-            p->model_idx = prop_slots[pi++ % prop_n];
+        if (p->kind == 2 && p->label[0] == '\0' && s->cached_rock_count > 0) {
+            p->model_idx = s->cached_rock_slots[ri++ % s->cached_rock_count];
+        } else if (p->kind == 5 && s->cached_prop_count > 0) {
+            p->model_idx = s->cached_prop_slots[pi++ % s->cached_prop_count];
         }
     }
 }

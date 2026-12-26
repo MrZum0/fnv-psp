@@ -551,6 +551,19 @@ int tex_convert_dds_to_ptex_ex(const char *dds_path,
     if (!mip_rgba[0]) { free(rgba); return -1; }
     resample_rgba_mitchell(rgba, sw, sh, mip_rgba[0], dw, dh);
     free(rgba);
+
+    /* Measure actual decoded RGB average so tex_catalog.txt selects true warm sand/wood/plaster */
+    uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+    size_t np0 = (size_t)dw * dh;
+    for (size_t i = 0; i < np0; i++) {
+        sum_r += mip_rgba[0][i * 4 + 0];
+        sum_g += mip_rgba[0][i * 4 + 1];
+        sum_b += mip_rgba[0][i * 4 + 2];
+    }
+    uint8_t avg_r = np0 ? (uint8_t)(sum_r / np0) : 0;
+    uint8_t avg_g = np0 ? (uint8_t)(sum_g / np0) : 0;
+    uint8_t avg_b = np0 ? (uint8_t)(sum_b / np0) : 0;
+
     if (enable_sharpen && (dw < sw || dh < sh)) {
         sharpen_rgba_unsharp(mip_rgba[0], dw, dh, is_ui_sprite ? 0.25f : 0.38f);
     }
@@ -640,6 +653,9 @@ int tex_convert_dds_to_ptex_ex(const char *dds_path,
         out_stats->fourcc = hdr.src_fourcc;
         out_stats->mip_levels = (uint8_t)mip_count;
         out_stats->dst_format = (uint8_t)fmt;
+        out_stats->avg_r = avg_r;
+        out_stats->avg_g = avg_g;
+        out_stats->avg_b = avg_b;
     }
     return 0;
 }

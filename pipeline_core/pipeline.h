@@ -136,6 +136,7 @@ typedef struct TexConvertStats {
     uint32_t fourcc;
     uint8_t  mip_levels;
     uint8_t  dst_format;
+    uint8_t  avg_r, avg_g, avg_b;
 } TexConvertStats;
 
 int tex_is_non_diffuse_map(const char *path);
