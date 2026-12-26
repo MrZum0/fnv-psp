@@ -9,7 +9,7 @@
 #define MAX_PROPS         64
 #define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
-#define MAX_LOADED_QUESTS 8
+#define MAX_LOADED_QUESTS 10
 #define MAX_WEAPONS       8
 #define MAX_LOADED_MODELS 24
 #define MAX_CELL_REFS     512
@@ -17,11 +17,45 @@
 #define MAX_FAST_CELLS    16
 #define MAX_DLG_CHOICES   4
 #define MAX_VENDOR_STOCK  8
+#define MAX_ZONES         10
 
 typedef enum GameMode {
     MODE_TITLE = 0,
     MODE_PLAY  = 1
 } GameMode;
+
+typedef enum ZoneId {
+    ZONE_GOODSPRINGS  = 0,
+    ZONE_PRIMM        = 1,
+    ZONE_NOVAC        = 2,
+    ZONE_BOULDER_CITY = 3,
+    ZONE_STRIP        = 4,
+    ZONE_SIERRA_MADRE = 5,
+    ZONE_ZION         = 6,
+    ZONE_BIG_MT       = 7,
+    ZONE_DIVIDE       = 8,
+    ZONE_GUN_RUNNERS  = 9
+} ZoneId;
+
+typedef enum InteriorId {
+    INT_NONE         = 0,
+    INT_DOC_MITCHELL = 1,
+    INT_SALOON       = 2,
+    INT_VIKKI_VANCE  = 3,
+    INT_THE_TOPS     = 4
+} InteriorId;
+
+/* Story progression bitmask (Act I Main Quest + Side Quests) */
+#define STORY_TALKED_DOC     (1u << 0)
+#define STORY_LEFT_DOC       (1u << 1)
+#define STORY_LEAD_PRIMM     (1u << 2)
+#define STORY_LEAD_NOVAC     (1u << 3)
+#define STORY_LEAD_BOULDER   (1u << 4)
+#define STORY_LEAD_STRIP     (1u << 5)
+#define STORY_GOT_CHIP       (1u << 6)
+#define STORY_PRIMM_SHERIFF  (1u << 7)
+#define STORY_BOULDER_TRUCE  (1u << 8)
+#define STORY_BENNY_DEFEATED (1u << 9)
 
 typedef enum SfxId {
     SFX_GUNSHOT  = 0,
@@ -108,10 +142,11 @@ typedef struct WorldProp {
     Vec3     scale;
     float    yaw;
     uint32_t color;
-    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door */
+    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door, 7=neon/sign */
     int      model_idx;     /* -1 = procedural box, >=0 = loaded .pmdl */
     int      looted;
     uint32_t dest_cell_id;  /* for kind == 6 doors */
+    uint8_t  interior_id;   /* InteriorId for kind == 6 doors */
     char     label[32];     /* door / container display label */
 } WorldProp;
 
@@ -191,6 +226,10 @@ typedef struct FastTravelCell {
     int16_t  grid_x, grid_y;
     uint16_t refr_count;
     uint8_t  is_interior;
+    uint8_t  zone_id;     /* ZoneId */
+    uint8_t  map_x;       /* 0..100 normalized Mojave tactical map X */
+    uint8_t  map_y;       /* 0..100 normalized Mojave tactical map Y */
+    uint8_t  on_mojave;   /* 1 = plotted on Mojave highway map, 0 = DLC zone */
     uint32_t sky_abgr;
     uint32_t fog_abgr;
     uint32_t ground_abgr;
@@ -202,7 +241,8 @@ typedef struct DlgOptionRam {
     uint8_t skill_id;   /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
     uint8_t skill_req;
     uint8_t closes;
-    uint8_t action;     /* 0=none, 1=open_barter, 2=doctor_heal, 3=xp_reward */
+    uint8_t action;     /* 0=none, 1=barter, 2=doc_heal, 3=reward, 4=story_beat, 5=attack_actor, 6=benny_chip */
+    uint8_t story_beat; /* STORY_* bit index (0..9) to trigger when action==4 */
 } DlgOptionRam;
 
 typedef struct DialogueState {
@@ -276,7 +316,13 @@ typedef struct EngineState {
     int                  pipboy_cursor;
     int                  radio_station;    /* 0=OFF, 1=RADIO NEW VEGAS, 2=MOJAVE MUSIC */
     int                  in_interior;
+    ZoneId               current_zone;
+    InteriorId           current_interior;
     uint32_t             active_cell_id;
+    uint32_t             story_mask;       /* STORY_* progression flags */
+    uint32_t             discovered_mask;  /* Bitmask of discovered ZoneIds */
+    int                  has_platinum_chip;
+    int                  zone_kills[MAX_ZONES];
     float                time_sec;
     float                fps_smoothed;
     int                  frame_count;
@@ -359,15 +405,20 @@ typedef struct EngineState {
 /* Core engine API */
 void engine_init_defaults(EngineState *s);
 int  engine_load_data_assets(EngineState *s, const char *data_dir);
+int  engine_resolve_and_load_assets(EngineState *s);
 void engine_free_assets(EngineState *s);
 void engine_step_simulation(EngineState *s, const InputState *in, float dt);
 void engine_swap_weapon(EngineState *s);
+void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                          int dmg, int ap, int clip, float range, float interval, int crit);
 int  engine_use_stimpak(EngineState *s);
 int  engine_use_radaway(EngineState *s);
 int  engine_use_doctors_bag(EngineState *s);
 int  engine_repair_active_weapon(EngineState *s);
 int  engine_try_interact(EngineState *s);
 int  engine_travel_to_cell(EngineState *s, int travel_idx);
+void engine_load_zone(EngineState *s, ZoneId zone);
+void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name);
 void engine_enter_interior(EngineState *s, const char *interior_name);
 void engine_exit_to_exterior(EngineState *s);
 
@@ -439,9 +490,12 @@ void anim_eval_pose(ActorPose *out, AnimState st, float phase, float recoil,
 
 /* Quest State Machine */
 void quest_init_defaults(EngineState *s);
+void quest_on_story_beat(EngineState *s, uint32_t story_bit);
 void quest_on_enemy_killed(EngineState *s);
+void quest_on_named_kill(EngineState *s, const char *enemy_name);
 void quest_on_looted_crate(EngineState *s);
 void quest_sync_active(EngineState *s);
+int  quest_target_zone(const EngineState *s);
 
 /* Math helpers */
 float engine_dist3(Vec3 a, Vec3 b);

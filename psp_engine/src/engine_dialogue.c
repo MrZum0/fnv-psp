@@ -4,10 +4,11 @@
 #include <string.h>
 
 /*
- * Interactive FNV Story & Multi-Character Dialogue Engine (v0.4.0).
- * Supports real dialogue.pdlg topic/line/CTDA injection plus authentic
- * Goodsprings characters: Victor, Doc Mitchell (Doctor), Chet (Barter),
- * Trudy (Barter), and Sunny Smiles (Guns skill check).
+ * Interactive FNV Act I Story & Multi-Character Dialogue Engine (v0.5.0).
+ * Covers the original Mojave cast (Doc Mitchell, Victor, Sunny Smiles, Chet,
+ * Ringo, Trudy, Easy Pete, Johnson Nash, Lt. Hayes, Primm Slimm, Layla,
+ * Manny Vargas, Craig Boone, Cliff Briscoe, Lt. Monroe, Jessup, Swank,
+ * Benny, Yes Man, Vendortron + DLC icons) plus real dialogue.pdlg injection.
  */
 
 static DlgOptionRam g_pdlg_saved[MAX_DLG_CHOICES];
@@ -80,43 +81,29 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
         if (txt && txt[0]) {
             DlgOptionRam *opt = &g_pdlg_saved[g_pdlg_saved_count++];
             memset(opt, 0, sizeof(*opt));
-            snprintf(opt->prompt, sizeof(opt->prompt), "%s", (prm && prm[0]) ? prm : "Tell me about this area.");
-            snprintf(opt->response, sizeof(opt->response), "%s", txt);
+            snprintf(opt->prompt, sizeof(opt->prompt), "%.63s", (prm && prm[0]) ? prm : "Tell me about this area.");
+            snprintf(opt->response, sizeof(opt->response), "%.119s", txt);
             opt->skill_id = ln.skill_id;
             opt->skill_req = ln.skill_req;
             opt->action = 3;
-        }
-    }
-    if (dh.line_count > scan) {
-        fseek(fp, (long)((dh.line_count - scan) * sizeof(FnvPspDlgLine)), SEEK_CUR);
-    }
-    uint32_t qscan = dh.quest_log_count > 64u ? 64u : dh.quest_log_count;
-    for (uint32_t i = 0; i < qscan; i++) {
-        FnvPspQuestLogEntry ql;
-        if (fread(&ql, 1, sizeof(ql), fp) != sizeof(ql)) break;
-        if (ql.is_objective) {
-            const char *ot = ptxt_get(str_blob, str_offsets, str_count, str_blob_sz, ql.text_str_id);
-            if (ot && ot[0] && s->quest_count > 0) {
-                snprintf(s->quests[0].objective, sizeof(s->quests[0].objective), "%.47s", ot);
-                quest_sync_active(s);
-                break;
-            }
         }
     }
     fclose(fp);
 }
 
 static void add_opt(DialogueState *d, const char *prompt, const char *resp,
-                    uint8_t skill_id, uint8_t skill_req, uint8_t closes, uint8_t action) {
+                    uint8_t skill_id, uint8_t skill_req, uint8_t closes,
+                    uint8_t action, uint8_t story_beat) {
     if (d->option_count >= MAX_DLG_CHOICES) return;
     DlgOptionRam *o = &d->options[d->option_count++];
     memset(o, 0, sizeof(*o));
-    snprintf(o->prompt, sizeof(o->prompt), "%s", prompt);
-    snprintf(o->response, sizeof(o->response), "%s", resp);
+    snprintf(o->prompt, sizeof(o->prompt), "%.63s", prompt);
+    snprintf(o->response, sizeof(o->response), "%.119s", resp);
     o->skill_id = skill_id;
     o->skill_req = skill_req;
     o->closes = closes;
     o->action = action;
+    o->story_beat = story_beat;
 }
 
 void dialogue_open_for_actor(EngineState *s, int actor_idx) {
@@ -128,54 +115,214 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     d->selected = 0;
     d->reveal_chars = 0.0f;
     d->option_count = 0;
-    snprintf(d->speaker, sizeof(d->speaker), "%s", a->name);
+    snprintf(d->speaker, sizeof(d->speaker), "%.27s", a->name);
     audio_play_sfx(SFX_UI_TICK);
 
-    if (a->is_doctor) {
+    /* 1. DOC MITCHELL (True FNV opening + Medical Care) */
+    if (a->is_doctor || strstr(a->name, "DOC MITCHELL")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Whoa, easy there. You're still healing up from that Mojave sun. Need patchin' up?");
-        add_opt(d, "Doc, can you patch my wounds, limbs, and rads?",
-                "All patched up! Health, limbs, and radiation cleared.", 0, 0, 0, 2);
-        add_opt(d, "Can you spare extra Stimpaks for the road?",
-                "Good eye for field medicine. Take a Stimpak and stay safe.", 3, 30, 0, 3);
-        add_opt(d, "Thanks Doc. I'll head back out.", "Take care out there, Courier.", 0, 0, 1, 0);
+                 "Whoa, easy there! You're awake! Took two rounds near Goodsprings Cemetery. Here's your Pip-Boy 3000.");
+        add_opt(d, "Who shot me? I'm ready to step outside.",
+                "Victor pulled you out. Head out the front door into Goodsprings and ask around!", 0, 0, 0, 4, 0);
+        add_opt(d, "Doc, can you patch my HP, limbs, and rads?",
+                "All patched up! Health, limbs, and radiation cleared.", 0, 0, 0, 2, 0);
+        add_opt(d, "I know field medicine - spare extra Stimpaks?",
+                "Sharp eye! Take a Stimpak and stay safe on the I-15.", 3, 30, 0, 3, 0);
+        add_opt(d, "Thanks Doc. I'm heading out.", "Take care out there, Courier.", 0, 0, 1, 0, 0);
         return;
     }
 
+    /* 2. BENNY (The Tops Casino — Act I Climax!) */
+    if (strstr(a->name, "BENNY")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "What in the goddamn...?! You're that Courier I popped in Goodsprings! Easy, baby, let's talk.");
+        add_opt(d, "Hand over the Platinum Chip and nobody gets hurt.",
+                "Ring-a-ding, baby... You win. Take the Platinum Chip and Maria. I'm out!", 1, 35, 1, 6, 6);
+        add_opt(d, "You shot me in the head. Time to settle this!",
+                "Guess the game really was rigged from the start! Boys, light 'em up!", 0, 0, 1, 5, 0);
+        add_opt(d, "I'll be right back, Benny.", "Don't keep the Chairmen waiting, pal.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 3. YES MAN (The Tops — Act II Hook) */
+    if (strstr(a->name, "YES MAN")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 s->has_platinum_chip
+                 ? "Hi there! You got the Platinum Chip! With that we can take New Vegas independent!"
+                 : "Hi there! I'm Yes Man! Benny's right over on the casino floor with your Platinum Chip!");
+        add_opt(d, "Tell me about Mr. House and the Lucky 38.",
+                "Mr. House wants the Chip back, OR you can plug it in for an independent Vegas!", 0, 0, 0, 0, 0);
+        add_opt(d, "Got it. Thanks, Yes Man.", "Always happy to help! Literally programmed to!", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 4. JESSUP (Boulder City — Crucial Main Story Lead + Truce!) */
+    if (strstr(a->name, "JESSUP")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Whoa! You're the courier from Goodsprings! Benny stiffed us and ran to The Tops on the Strip!");
+        add_opt(d, "Release the NCR hostages peacefully. Walk away alive.",
+                "Deal! Tell Lt. Monroe we're letting them go. Benny's at The Tops Casino on the Strip!", 1, 35, 0, 4, 8);
+        add_opt(d, "Where exactly did Benny go?",
+                "The Tops Casino on the New Vegas Strip! Go make him pay for double-crossing us!", 0, 0, 0, 4, 5);
+        add_opt(d, "You helped Benny shoot me. Draw your weapon!",
+                "Big mistake, Courier! Khans, open fire!", 0, 0, 1, 5, 0);
+        add_opt(d, "I'll head to the Strip.", "Watch your back around Benny's Chairmen.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 5. LT. MONROE (Boulder City NCR) */
+    if (strstr(a->name, "MONROE")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Great Khans are holed up with two NCR troopers. Talk Jessup down or clear the ruins.");
+        add_opt(d, "I'll negotiate a peaceful truce with Jessup.",
+                "If you pull that off, the NCR owes you big time, Courier.", 0, 0, 1, 0, 0);
+        add_opt(d, "Any spare NCR rations?",
+                "Take a Stimpak and stay behind the sandbags.", 1, 25, 0, 3, 0);
+        return;
+    }
+
+    /* 6. MANNY VARGAS (Novac — Main Story Lead to Boulder City!) */
+    if (strstr(a->name, "MANNY")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Looking for a guy in a checkered suit? He passed through Novac with Great Khans heading to Boulder City!");
+        add_opt(d, "Boulder City? I'll track them north on Highway 95.",
+                "Watch out - NCR's got the Khans pinned down at Boulder City Memorial.", 0, 0, 0, 4, 4);
+        add_opt(d, "Any advice on the Mojave roads?",
+                "Check Cliff Briscoe's gift shop inside Dinky - he's got a sweet 5.56 pistol.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 7. CRAIG BOONE (Novac 1st Recon) */
+    if (strstr(a->name, "BOONE")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Keep your head down around Novac at night. I'm 1st Recon - watching the highway from Dinky's mouth.");
+        add_opt(d, "Clean sightlines from up there. Swap rifle tips?",
+                "You know ballistics. Take these extra rounds and keep aim steady.", 2, 45, 0, 3, 0);
+        add_opt(d, "Stay sharp, Boone.", "Always.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 8. JOHNSON NASH (Primm Mojave Express — Main Story Lead to Novac!) */
+    if (strstr(a->name, "NASH")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Courier Six! You're alive! The checkered-suit fella who jumped you headed east toward Novac!");
+        add_opt(d, "Novac it is. What was I carrying?",
+                "A Platinum Chip bound for the New Vegas Strip. Follow the road east to Novac!", 0, 0, 0, 4, 3);
+        add_opt(d, "What happened to Primm?",
+                "Escaped Convicts took the Bison Steve. Check Vikki & Vance - maybe Primm Slimm can be Sheriff.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 9. PRIMM SLIMM (Vikki & Vance — Science Check for My Kind of Town!) */
+    if (strstr(a->name, "SLIMM")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Howdy, partner! Welcome to the Vikki and Vance Casino! Yee-haw!");
+        add_opt(d, "Reprogram Primm Slimm as Primm's new Sheriff.",
+                "SHERIFF PROTOCOL LOADED! Yee-haw! Primm is back under the law, partner!", 5, 25, 0, 4, 7);
+        add_opt(d, "Keep up the good work, Slimm.", "Have a rootin' tootin' day!", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 10. SWANK (New Vegas Strip — Tops Entrance) */
+    if (strstr(a->name, "SWANK")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Welcome to The Tops, pal. Looking for Benny? He's right through those neon doors.");
+        add_opt(d, "Benny double-crossed me in Goodsprings and Boulder City.",
+                "Well ain't that a kick... Go right inside The Tops and handle your business!", 1, 30, 0, 3, 0);
+        add_opt(d, "I'm going inside now.", "Ring-a-ding-ding.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 11. EASY PETE (Prospector Saloon) */
+    if (strstr(a->name, "EASY PETE")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Yup. Got some old dynamite stashed away, if you actually know what you're doing.");
+        add_opt(d, "I know safe priming and wiring. Help Goodsprings?",
+                "Alright, you know your stuff. Take these caps and supplies for the fight!", 6, 25, 0, 3, 0);
+        add_opt(d, "Take it easy, Pete.", "Yup.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 12. RINGO (Goodsprings) */
+    if (strstr(a->name, "RINGO")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Joe Cobb and his Powder Gangers are hunting me down. Clear all 3 out and Goodsprings will owe you!");
+        add_opt(d, "I'll take care of Joe Cobb and his crew.",
+                "Thanks, Courier! Talk to Chet and Trudy if you need ammo or Stimpaks.", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 13. VENDORS (Chet, Trudy, Cliff Briscoe, Layla, Vendortron) */
     if (a->is_vendor) {
-        snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Need ammo, Stimpaks, or RadAway? Got plenty of stock if you've got the caps.");
+        if (strstr(a->name, "CLIFF")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Welcome to Dino Bite Gift Shop! Got T-Rex toys - plus a rare 5.56 'That Gun' in the back!");
+        } else if (strstr(a->name, "VENDORTRON")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "WELCOME TO GUN RUNNERS. FINEST FIREARMS AND AMMUNITION IN THE MOJAVE.");
+        } else {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Need ammo, Sunset Sarsaparilla, Stimpaks, or RadAway? Got plenty of stock.");
+        }
         add_opt(d, "Show me what you have for sale. (BARTER)",
-                "Take a look at my supplies.", 0, 0, 1, 1);
-        add_opt(d, "Help out Goodsprings with a few free supplies?",
-                "Fair point. Here's a little extra ammo and caps for the fight.", 4, 25, 0, 3);
-        add_opt(d, "Maybe later.", "Watch yourself around those Powder Gangers.", 0, 0, 1, 0);
+                "Take a look at my inventory.", 0, 0, 1, 1, 0);
+        add_opt(d, "Help a Courier out with a discount/supply?",
+                "Fair point. Take a Stimpak and a few caps on the house.", 4, 25, 0, 3, 0);
+        add_opt(d, "Maybe later.", "Watch yourself out in the Mojave.", 0, 0, 1, 0, 0);
         return;
     }
 
-    if (strstr(a->name, "SUNNY") != NULL) {
+    /* 14. SUNNY SMILES */
+    if (strstr(a->name, "SUNNY")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Hey Courier. Keep your weapon CND high and use V.A.T.S. [L] on headshots.");
+                 "Hey Courier. Keep weapon CND high, use [L] V.A.T.S., and watch out for Joe Cobb's crew.");
         add_opt(d, "I know my way around a gun. Got spare ammo?",
-                "Impressive stance. Take these extra rounds and watch the Saloon.", 2, 40, 0, 3);
-        add_opt(d, "I'll help protect Goodsprings.", "Goodsprings owes you one.", 0, 0, 1, 0);
+                "Impressive stance. Take these extra supplies for Goodsprings.", 2, 40, 0, 3, 0);
+        add_opt(d, "Where did the men who ambushed me head?",
+                "South down I-15 toward Primm. Talk to Johnson Nash at Mojave Express!", 0, 0, 0, 4, 2);
+        add_opt(d, "I'll protect Goodsprings.", "Goodsprings owes you one.", 0, 0, 1, 0, 0);
         return;
     }
 
-    /* Victor / Generic NPC: inject real ESM PDLG options first when extracted */
-    snprintf(d->subtitle, sizeof(d->subtitle),
-             "Well howdy, partner! Powder Gangers are circlin' Goodsprings. Watch your back.");
-    for (int i = 0; i < g_pdlg_saved_count && d->option_count < 2; i++) {
-        d->options[d->option_count++] = g_pdlg_saved[i];
+    /* 15. VICTOR (Goodsprings & Strip) */
+    if (strstr(a->name, "VICTOR")) {
+        if (s->current_zone == ZONE_STRIP) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Well howdy, partner! You made it to the New Vegas Strip! Mr. House & Benny await!");
+            add_opt(d, "Time to pay Benny a visit at The Tops.",
+                    "Head right through the neon Tops doors, friend!", 0, 0, 1, 4, 5);
+            return;
+        }
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Well howdy, partner! Pulled you out of that grave myself! Heard them fellas headed south to Primm.");
+        for (int i = 0; i < g_pdlg_saved_count && d->option_count < 1; i++) {
+            d->options[d->option_count++] = g_pdlg_saved[i];
+        }
+        add_opt(d, "Primm? I'll track the checkered-suit man south!",
+                "Open your Pip-Boy [SELECT] -> MAP to head to Primm and talk to Johnson Nash!", 0, 0, 0, 4, 2);
+        add_opt(d, "Got any supplies for the road?",
+                "Take a Stimpak and some caps, friend. Aim sharp with that 9mm!", 4, 20, 0, 3, 0);
+        add_opt(d, "See you down the road, Victor.", "Happy trails, partner!", 0, 0, 1, 0, 0);
+        return;
     }
-    if (d->option_count == 0) {
-        add_opt(d, "Who pulled me out of that grave?",
-                "That was me, partner. Dragged you straight to Doc Mitchell inside the Saloon.", 1, 25, 0, 3);
+
+    /* 16. DLC Icons & Generic Mojave NPCs */
+    if (strstr(a->name, "JOSHUA")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "I survived because the fire inside burned brighter than the fire around me. Welcome to Zion.");
+    } else if (strstr(a->name, "KLEIN")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "AHA! A LOBOTOMITE WITH FUNCTIONING HAND-PENISES! WELCOME TO THE BIG EMPTY!");
+    } else if (strstr(a->name, "DEAN")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Finding the Sierra Madre isn't the hard part, partner. It's letting go.");
+    } else {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Patrolling the Mojave almost makes you wish for a nuclear winter.");
     }
-    add_opt(d, "Got any extra supplies for the fight?",
-            "Take a Stimpak and some caps. Aim sharp with that 9mm, friend.", 4, 20, 0, 3);
-    add_opt(d, "I'll clear out the Powder Gangers.",
-            "Appreciate it! Use [L] for V.A.T.S. and [R] to fire.", 0, 0, 1, 0);
+    add_opt(d, "Share any supplies for the road?",
+            "Here's a Stimpak and a few caps. Stay sharp out there.", 1, 25, 0, 3, 0);
+    add_opt(d, "Farewell.", "Safe travels, Courier.", 0, 0, 1, 0, 0);
 }
 
 void dialogue_select_option(EngineState *s, int choice_idx) {
@@ -194,37 +341,65 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         s->player_stats.rads = 0;
         fnv_heal_all_limbs(&s->player_stats);
         audio_play_sfx(SFX_STIMPAK);
+        quest_on_story_beat(s, STORY_TALKED_DOC);
         snprintf(d->subtitle, sizeof(d->subtitle), "%.120s", opt.response);
         d->reveal_chars = 0.0f;
         return;
     }
+    if (opt.action == 5) {
+        /* Turn speaker (and nearby guards like Benny's Bodyguard / Khan Guards) hostile! */
+        if (d->actor_idx >= 0 && d->actor_idx < s->enemy_count) {
+            s->enemies[d->actor_idx].is_hostile = 1;
+        }
+        for (int i = 0; i < s->enemy_count; i++) {
+            if (strstr(s->enemies[i].name, "BODYGUARD") || strstr(s->enemies[i].name, "KHAN")) {
+                s->enemies[i].is_hostile = 1;
+            }
+        }
+        d->active = 0;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s IS NOW HOSTILE!", d->speaker);
+        s->vats.banner_timer = 1.6f;
+        return;
+    }
 
+    int passed = 1;
     if (opt.skill_id > 0 && opt.skill_req > 0) {
         int val = dialogue_player_skill_value(&s->player_stats, opt.skill_id);
         if (val >= (int)opt.skill_req) {
             snprintf(d->subtitle, sizeof(d->subtitle), "[PASSED] %.116s", opt.response);
-            if (!d->has_spoken_intro) {
-                d->has_spoken_intro = 1;
-                fnv_award_xp(&s->player_stats, 40);
-                s->player_stats.caps += 20;
-                FnvInventoryItem stim;
-                memset(&stim, 0, sizeof(stim));
-                snprintf(stim.name, sizeof(stim.name), "STIMPAK");
-                stim.kind = FNV_ITEM_AID; stim.quantity = 1; stim.value = 75;
-                fnv_inv_add(&s->inventory, &stim);
-                rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 15, 0);
-            }
         } else {
+            passed = 0;
             snprintf(d->subtitle, sizeof(d->subtitle),
-                     "[FAILED %s %d/%d] Afraid I can't spare that right now, partner.",
+                     "[FAILED %s %d/%d] Afraid I can't do that right now, partner.",
                      dialogue_skill_name(opt.skill_id), val, (int)opt.skill_req);
         }
     } else {
         snprintf(d->subtitle, sizeof(d->subtitle), "%.120s", opt.response);
     }
 
+    if (passed) {
+        if (opt.action == 6) {
+            /* Benny peaceful Speech surrender -> Platinum Chip + Maria! */
+            quest_on_story_beat(s, STORY_GOT_CHIP);
+        } else if (opt.action == 4) {
+            uint32_t bit = (1u << opt.story_beat);
+            quest_on_story_beat(s, bit);
+            if (bit == STORY_BOULDER_TRUCE) quest_on_story_beat(s, STORY_LEAD_STRIP);
+        } else if (opt.action == 3 && !d->has_spoken_intro) {
+            d->has_spoken_intro = 1;
+            fnv_award_xp(&s->player_stats, 40);
+            s->player_stats.caps += 20;
+            FnvInventoryItem stim;
+            memset(&stim, 0, sizeof(stim));
+            snprintf(stim.name, sizeof(stim.name), "STIMPAK");
+            stim.kind = FNV_ITEM_AID; stim.quantity = 1; stim.value = 75;
+            fnv_inv_add(&s->inventory, &stim);
+            rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 15, 0);
+        }
+    }
+
     d->reveal_chars = 0.0f;
-    if (opt.closes) d->active = 0;
+    if (opt.closes && passed) d->active = 0;
 }
 
 void dialogue_update(EngineState *s, const InputState *in, float dt) {

@@ -7,7 +7,7 @@
 #include <pspdisplay.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 1);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 5);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-1024); /* Reserve all available user RAM (64 MB on PSP-2000/3000 w/ MEMSIZE=1) */
 
@@ -43,7 +43,7 @@ int main(void) {
     engine_init_defaults(&g_state);
     engine_audio_init();
     engine_gfx_init(); /* Init GU & VRAM texture cache before loading .ptex assets */
-    engine_load_data_assets(&g_state, "ms0:/PSP/GAME/FNVPSP/data");
+    engine_resolve_and_load_assets(&g_state);
 
     const uint64_t target_us = 33333ull; /* 30 FPS target frame pacing */
     uint64_t prev_us = sceKernelGetSystemTimeWide();

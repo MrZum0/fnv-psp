@@ -99,28 +99,59 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
 
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name) {
     if (s->in_interior) {
-        s->sky_abgr    = 0xFF182234u; /* Warm dimly lit Saloon wood interior */
-        s->fog_abgr    = 0xFF182234u;
-        s->ground_abgr = 0xFF283A52u;
+        if (s->current_interior == INT_THE_TOPS) {
+            s->sky_abgr    = 0xFF38281Eu; /* Art-deco warm casino lounge */
+            s->fog_abgr    = 0xFF38281Eu;
+            s->ground_abgr = 0xFF3A4424u; /* Checkered teal/olive carpet */
+        } else if (s->current_interior == INT_VIKKI_VANCE) {
+            s->sky_abgr    = 0xFF1F1C36u; /* Vintage crimson parlor */
+            s->fog_abgr    = 0xFF1F1C36u;
+            s->ground_abgr = 0xFF282E4Cu;
+        } else if (s->current_interior == INT_DOC_MITCHELL) {
+            s->sky_abgr    = 0xFF28343Eu; /* Warm lamp-lit clinic */
+            s->fog_abgr    = 0xFF28343Eu;
+            s->ground_abgr = 0xFF3A4C5Cu;
+        } else {
+            s->sky_abgr    = 0xFF182234u; /* Warm dimly lit Saloon wood interior */
+            s->fog_abgr    = 0xFF182234u;
+            s->ground_abgr = 0xFF283A52u;
+        }
         return;
     }
+
     s->sky_abgr    = 0xFF6B9EC8u; /* Mojave Afternoon Amber Sky */
     s->fog_abgr    = 0xFF6B9EC8u;
     s->ground_abgr = 0xFF4F82B0u;
 
-    if ((world_name && strstr(world_name, "Sierra")) || (cell_name && strstr(cell_name, "Villa"))) {
+    if (s->current_zone == ZONE_STRIP || (cell_name && strstr(cell_name, "Strip"))) {
+        s->sky_abgr    = 0xFF3A1B2Au; /* Neon Vegas Twilight Violet */
+        s->fog_abgr    = 0xFF361D30u;
+        s->ground_abgr = 0xFF38363Cu; /* Strip Asphalt Boulevard */
+    } else if (s->current_zone == ZONE_PRIMM || (cell_name && strstr(cell_name, "Primm"))) {
+        s->sky_abgr    = 0xFF5D92C4u; /* I-15 Sun-Baked Haze */
+        s->fog_abgr    = 0xFF588ABAu;
+        s->ground_abgr = 0xFF4B759Cu;
+    } else if (s->current_zone == ZONE_NOVAC || (cell_name && strstr(cell_name, "Novac"))) {
+        s->sky_abgr    = 0xFF75A8CEu; /* Bright Mojave Noon */
+        s->fog_abgr    = 0xFF6B9AC0u;
+        s->ground_abgr = 0xFF5684A8u;
+    } else if (s->current_zone == ZONE_BOULDER_CITY || (cell_name && strstr(cell_name, "Boulder"))) {
+        s->sky_abgr    = 0xFF58758Eu; /* Smoky Boulder Ruins */
+        s->fog_abgr    = 0xFF4F6A82u;
+        s->ground_abgr = 0xFF485A6Au;
+    } else if (s->current_zone == ZONE_SIERRA_MADRE || (world_name && strstr(world_name, "Sierra")) || (cell_name && strstr(cell_name, "Villa"))) {
         s->sky_abgr    = 0xFF282068u;
         s->fog_abgr    = 0xFF282068u;
         s->ground_abgr = 0xFF323244u;
-    } else if ((world_name && strstr(world_name, "Zion")) || (cell_name && strstr(cell_name, "Sorrows"))) {
+    } else if (s->current_zone == ZONE_ZION || (world_name && strstr(world_name, "Zion")) || (cell_name && strstr(cell_name, "Sorrows"))) {
         s->sky_abgr    = 0xFFD49E5Au;
         s->fog_abgr    = 0xFFC29C6Cu;
         s->ground_abgr = 0xFF4B70A2u;
-    } else if ((world_name && strstr(world_name, "Big MT")) || (cell_name && strstr(cell_name, "Think Tank"))) {
+    } else if (s->current_zone == ZONE_BIG_MT || (world_name && strstr(world_name, "Big MT")) || (cell_name && strstr(cell_name, "Think Tank"))) {
         s->sky_abgr    = 0xFF5A2A1Au;
         s->fog_abgr    = 0xFF4A251Au;
         s->ground_abgr = 0xFF4A4A52u;
-    } else if ((world_name && strstr(world_name, "Divide")) || (cell_name && strstr(cell_name, "Hopeville"))) {
+    } else if (s->current_zone == ZONE_DIVIDE || (world_name && strstr(world_name, "Divide")) || (cell_name && strstr(cell_name, "Hopeville"))) {
         s->sky_abgr    = 0xFF303846u;
         s->fog_abgr    = 0xFF2D3644u;
         s->ground_abgr = 0xFF3C4048u;
@@ -129,15 +160,26 @@ void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const 
 
 void assets_populate_travel_defaults(EngineState *s) {
     if (s->travel_cell_count > 0) return;
-    struct { const char *cell; const char *world; int gx, gy; } defs[6] = {
-        { "Goodsprings",       "Mojave Wasteland", -17,  1 },
-        { "Villa Piazza",      "Sierra Madre",       0,  0 },
-        { "Sorrows Camp",      "Zion Canyon",        2, -1 },
-        { "The Think Tank",    "Big MT",             4,  3 },
-        { "Hopeville Silo",    "The Divide",        -6, -2 },
-        { "Gun Runners Kiosk", "Mojave Arsenal",     3,  7 },
+    struct {
+        const char *cell;
+        const char *world;
+        int gx, gy;
+        ZoneId zone;
+        uint8_t mx, my;
+        uint8_t on_mojave;
+    } defs[10] = {
+        { "Goodsprings",       "Mojave Wasteland", -17,   1, ZONE_GOODSPRINGS,  20, 64, 1 },
+        { "Primm (I-15)",      "Mojave Wasteland", -14, -12, ZONE_PRIMM,        24, 86, 1 },
+        { "Novac (Dinky)",     "Mojave Wasteland",  12, -10, ZONE_NOVAC,        74, 72, 1 },
+        { "Boulder City",      "Mojave Wasteland",  16,   4, ZONE_BOULDER_CITY, 78, 42, 1 },
+        { "New Vegas Strip",   "Mojave Wasteland",   4,  15, ZONE_STRIP,        54, 22, 1 },
+        { "Gun Runners Kiosk", "Mojave Wasteland",   7,  13, ZONE_GUN_RUNNERS,  64, 28, 1 },
+        { "Villa Piazza",      "Sierra Madre",       0,   0, ZONE_SIERRA_MADRE, 12, 18, 0 },
+        { "Sorrows Camp",      "Zion Canyon",        2,  -1, ZONE_ZION,         88, 14, 0 },
+        { "The Think Tank",    "Big MT",             4,   3, ZONE_BIG_MT,       14, 90, 0 },
+        { "Hopeville Silo",    "The Divide",        -6,  -2, ZONE_DIVIDE,       10, 44, 0 },
     };
-    for (int i = 0; i < 6 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
+    for (int i = 0; i < 10 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
         FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
         memset(tc, 0, sizeof(*tc));
         tc->form_id = (uint32_t)(0x00010000u + i);
@@ -145,6 +187,10 @@ void assets_populate_travel_defaults(EngineState *s) {
         snprintf(tc->world_name, sizeof(tc->world_name), "%s", defs[i].world);
         tc->grid_x = (int16_t)defs[i].gx;
         tc->grid_y = (int16_t)defs[i].gy;
+        tc->zone_id = (uint8_t)defs[i].zone;
+        tc->map_x = defs[i].mx;
+        tc->map_y = defs[i].my;
+        tc->on_mojave = defs[i].on_mojave;
     }
 }
 

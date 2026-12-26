@@ -32,6 +32,20 @@ final class PipelineRunner: ObservableObject {
     @Published var cameraSensitivity: Double = 1.0
     @Published var invertY: Bool = false
 
+    // Multi-format export options (Folder + UMD ISO / CSO / ZSO)
+    @Published var exportFolder: Bool = true
+    @Published var exportISO: Bool = false
+    @Published var exportCSO: Bool = true
+    @Published var exportZSO: Bool = false
+    @Published var verifyDiscImages: Bool = true
+    @Published var exportBaseName: String = "FalloutNewVegas_PSP"
+
+    // Standalone Folder / ISO / CSO / ZSO converter state (integrated from PSP Converter.app)
+    @Published var converterSourcePath: String = ""
+    @Published var converterTargetFormat: DiscImageFormat = .cso
+    @Published var isConverting: Bool = false
+    @Published var converterStatus: String = "Select a PSP game folder (with EBOOT.PBP or PSP_GAME) or an .iso/.cso/.zso file."
+
     @Published var scanReport: ScanReport?
     @Published var isRunning: Bool = false
     @Published var progress: Double = 0.0
@@ -50,7 +64,8 @@ final class PipelineRunner: ObservableObject {
             PipelineStage(id: "meshes",   title: "Decimate Gamebryo NIF → .pmdl"),
             PipelineStage(id: "world",    title: "Index Cells, NPCs & Quests → .pidx"),
             PipelineStage(id: "audio",    title: "Optimize Audio Streams"),
-            PipelineStage(id: "package",  title: "Pack 480×272 UI, Controls & EBOOT.PBP")
+            PipelineStage(id: "package",  title: "Pack 480×272 UI, Controls & EBOOT.PBP"),
+            PipelineStage(id: "export",   title: "Export Format(s): Folder / ISO / CSO / ZSO")
         ]
     }
 
@@ -64,6 +79,14 @@ final class PipelineRunner: ObservableObject {
 
     var bundledEbootURL: URL? {
         Bundle.main.url(forResource: "EBOOT", withExtension: "PBP")
+    }
+
+    var bundledExporterURL: URL? {
+        Bundle.main.url(forResource: "psp_image_export", withExtension: "py")
+    }
+
+    var hasAnyExportFormatSelected: Bool {
+        exportFolder || exportISO || exportCSO || exportZSO
     }
 
     var steamCmdPath: String? {
@@ -125,6 +148,101 @@ final class PipelineRunner: ObservableObject {
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
             assign(url.path)
+        }
+    }
+
+    func pickConverterSource() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose PSP Game Folder or .iso / .cso / .zso File"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            converterSourcePath = url.path
+            converterStatus = "Selected: \(url.lastPathComponent)"
+        }
+    }
+
+    func runStandaloneConversion() {
+        guard !isConverting else { return }
+        guard let exporter = bundledExporterURL else {
+            lastError = "Embedded psp_image_export.py missing from .app bundle."
+            return
+        }
+        let srcPath = converterSourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !srcPath.isEmpty else {
+            converterStatus = "Choose a PSP folder or .iso/.cso/.zso file first."
+            return
+        }
+        let srcURL = URL(fileURLWithPath: srcPath)
+        let baseName = srcURL.deletingPathExtension().lastPathComponent
+        let ext = converterTargetFormat.rawValue
+
+        let savePanel = NSSavePanel()
+        savePanel.title = "Save Converted PSP Image (.\(ext.uppercased()))"
+        savePanel.nameFieldStringValue = "\(baseName).\(ext)"
+        savePanel.canCreateDirectories = true
+        guard savePanel.runModal() == .OK, let destURL = savePanel.url else { return }
+
+        var destPath = destURL.path
+        if !destPath.lowercased().hasSuffix(".\(ext)") {
+            destPath += ".\(ext)"
+        }
+
+        isConverting = true
+        lastError = nil
+        converterStatus = "Converting \(srcURL.lastPathComponent) → .\(ext.uppercased())..."
+        appendLog("Converter: \(srcPath) → \(destPath)")
+
+        var args = [exporter.path, srcPath, destPath]
+        if verifyDiscImages { args.append("--verify") }
+
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = args
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        let handle = pipe.fileHandleForReading
+        let lineBuf = LineAccumulator()
+
+        handle.readabilityHandler = { [weak self] fh in
+            let chunk = fh.availableData
+            guard !chunk.isEmpty else { fh.readabilityHandler = nil; return }
+            for line in lineBuf.appendAndDrain(chunk) {
+                Task { @MainActor [weak self] in
+                    self?.handleExportLine(line, standalone: true)
+                }
+            }
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                handle.readabilityHandler = nil
+                let tail = lineBuf.flushRemaining()
+                let code = proc.terminationStatus
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    for line in tail { self.handleExportLine(line, standalone: true) }
+                    self.isConverting = false
+                    if code == 0 {
+                        self.converterStatus = "Done! Saved \(URL(fileURLWithPath: destPath).lastPathComponent)"
+                        self.appendLog("Standalone conversion succeeded: \(destPath)")
+                    } else {
+                        self.converterStatus = "Conversion failed (exit \(code)). See Build Log."
+                        self.lastError = self.converterStatus
+                    }
+                }
+            } catch {
+                handle.readabilityHandler = nil
+                await MainActor.run { [weak self] in
+                    self?.isConverting = false
+                    self?.converterStatus = "Error: \(error.localizedDescription)"
+                    self?.lastError = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -218,6 +336,10 @@ final class PipelineRunner: ObservableObject {
             lastError = "Select a Fallout: New Vegas Data folder (or run Self-Test Fixture)."
             return
         }
+        guard hasAnyExportFormatSelected else {
+            lastError = "Select at least one output format (PSP Folder, .ISO, .CSO, or .ZSO)."
+            return
+        }
 
         lastError = nil
         summary = nil
@@ -292,15 +414,14 @@ final class PipelineRunner: ObservableObject {
                         self.handlePipelineLine(line)
                     }
                     self.activeProcess = nil
-                    self.isRunning = false
                     if exitCode == 0 {
-                        self.progress = 1.0
-                        self.progressLabel = "PSP package ready!"
-                        self.appendLog("Completed successfully (exit 0). Output: \(self.outputDir)/PSP/GAME/FNVPSP")
+                        self.runPostBuildExportIfNeeded()
                     } else if exitCode == 130 {
+                        self.isRunning = false
                         self.progressLabel = "Build cancelled."
                         self.appendLog("Build cancelled cleanly.")
                     } else {
+                        self.isRunning = false
                         self.lastError = "Pipeline exited with status \(exitCode)."
                         self.appendLog("ERROR: Pipeline exited with status \(exitCode).")
                     }
@@ -317,9 +438,137 @@ final class PipelineRunner: ObservableObject {
         }
     }
 
+    private func setStage(_ id: String, status: StageStatus, detail: String) {
+        if let idx = stages.firstIndex(where: { $0.id == id }) {
+            stages[idx].status = status
+            stages[idx].detail = detail
+        }
+    }
+
+    private func runPostBuildExportIfNeeded() {
+        let wantsDisc = exportISO || exportCSO || exportZSO
+        let gameFolder = (outputDir as NSString).appendingPathComponent("PSP/GAME/FNVPSP")
+
+        if !wantsDisc {
+            setStage("export", status: .done, detail: "Folder only (PSP/GAME/FNVPSP)")
+            isRunning = false
+            progress = 1.0
+            progressLabel = "PSP folder package ready!"
+            appendLog("Completed successfully (Folder format): \(gameFolder)")
+            return
+        }
+
+        guard let exporter = bundledExporterURL else {
+            setStage("export", status: .error, detail: "psp_image_export.py missing")
+            isRunning = false
+            lastError = "Embedded psp_image_export.py missing from .app bundle."
+            return
+        }
+
+        let cleanBase = exportBaseName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "FalloutNewVegas_PSP"
+            : exportBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isoDir = (outputDir as NSString).appendingPathComponent("ISO")
+        try? FileManager.default.createDirectory(atPath: isoDir, withIntermediateDirectories: true)
+
+        var targetPaths: [String] = []
+        var labels: [String] = []
+        if exportISO { targetPaths.append((isoDir as NSString).appendingPathComponent("\(cleanBase).iso")); labels.append("ISO") }
+        if exportCSO { targetPaths.append((isoDir as NSString).appendingPathComponent("\(cleanBase).cso")); labels.append("CSO") }
+        if exportZSO { targetPaths.append((isoDir as NSString).appendingPathComponent("\(cleanBase).zso")); labels.append("ZSO") }
+        let labelSummary = (exportFolder ? ["Folder"] : []) + labels
+
+        setStage("export", status: .active, detail: "Building \(labels.joined(separator: " + "))...")
+        progress = 0.92
+        progressLabel = "Exporting PSP disc image(s): \(labels.joined(separator: ", "))..."
+        appendLog("Exporting disc image(s) from \(gameFolder) → \(isoDir) [\(labels.joined(separator: ", "))]")
+
+        var args = [exporter.path, gameFolder] + targetPaths
+        if verifyDiscImages { args.append("--verify") }
+
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = args
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        activeProcess = proc
+
+        let handle = pipe.fileHandleForReading
+        let lineBuf = LineAccumulator()
+        handle.readabilityHandler = { [weak self] fh in
+            let chunk = fh.availableData
+            guard !chunk.isEmpty else { fh.readabilityHandler = nil; return }
+            for line in lineBuf.appendAndDrain(chunk) {
+                Task { @MainActor [weak self] in
+                    self?.handleExportLine(line, standalone: false)
+                }
+            }
+        }
+
+        let keepFolder = exportFolder
+        let pspRoot = (outputDir as NSString).appendingPathComponent("PSP")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                handle.readabilityHandler = nil
+                let tail = lineBuf.flushRemaining()
+                let code = proc.terminationStatus
+                if code == 0 && !keepFolder {
+                    try? FileManager.default.removeItem(atPath: pspRoot)
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    for line in tail { self.handleExportLine(line, standalone: false) }
+                    self.activeProcess = nil
+                    self.isRunning = false
+                    if code == 0 {
+                        self.setStage("export", status: .done, detail: labelSummary.joined(separator: " + "))
+                        self.progress = 1.0
+                        self.progressLabel = "Export complete (\(labelSummary.joined(separator: " + ")))!"
+                        self.appendLog("All requested outputs ready in \(self.outputDir)")
+                    } else {
+                        self.setStage("export", status: .error, detail: "Export failed (\(code))")
+                        self.lastError = "Disc image export failed with status \(code)."
+                        self.appendLog("ERROR: Disc image export failed with status \(code).")
+                    }
+                }
+            } catch {
+                handle.readabilityHandler = nil
+                await MainActor.run { [weak self] in
+                    self?.activeProcess = nil
+                    self?.isRunning = false
+                    self?.setStage("export", status: .error, detail: error.localizedDescription)
+                    self?.lastError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func handleExportLine(_ line: String, standalone: Bool) {
+        if line.hasPrefix("[EXPORT] ") {
+            let body = String(line.dropFirst(9))
+            let parts = body.split(separator: "|", maxSplits: 1).map(String.init)
+            let pct = Double(parts.first ?? "0") ?? 0
+            let msg = parts.count > 1 ? parts[1] : body
+            if standalone {
+                converterStatus = "\(Int(pct))% — \(msg)"
+            } else {
+                progress = 0.90 + (pct / 100.0) * 0.10
+                progressLabel = msg
+                setStage("export", status: .active, detail: msg)
+            }
+        } else if line.hasPrefix("[LOG] ") {
+            appendLog(String(line.dropFirst(6)))
+        } else if !line.isEmpty {
+            appendLog(line)
+        }
+    }
+
     func cancelBuild() {
         guard let proc = activeProcess, proc.isRunning else { return }
-        appendLog("Cancelling build (stopping active ffmpeg workers)...")
+        appendLog("Cancelling build (stopping active workers)...")
         progressLabel = "Cancelling..."
         proc.terminate()
     }
@@ -329,7 +578,8 @@ final class PipelineRunner: ObservableObject {
             let body = String(line.dropFirst(11))
             let parts = body.split(separator: "|", maxSplits: 1).map(String.init)
             if let pct = Double(parts.first ?? "0") {
-                progress = pct / 100.0
+                let scale = (exportISO || exportCSO || exportZSO) ? 0.90 : 1.0
+                progress = (pct / 100.0) * scale
             }
             if parts.count > 1 {
                 progressLabel = parts[1]

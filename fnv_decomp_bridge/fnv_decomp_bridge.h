@@ -19,7 +19,7 @@ extern "C" {
  */
 
 #define FNV_MAX_INVENTORY 20
-#define FNV_FACTION_COUNT 6
+#define FNV_FACTION_COUNT 7
 #define FNV_PERK_COUNT    8
 
 typedef enum FnvBodyPart {
@@ -38,7 +38,8 @@ typedef enum FnvFactionId {
     FNV_FAC_NCR           = 2,
     FNV_FAC_LEGION        = 3,
     FNV_FAC_STRIP         = 4,
-    FNV_FAC_BOOMERS       = 5
+    FNV_FAC_BOOMERS       = 5,
+    FNV_FAC_KHANS         = 6
 } FnvFactionId;
 
 typedef enum FnvPerkId {

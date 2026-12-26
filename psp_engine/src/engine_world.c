@@ -16,9 +16,9 @@ float engine_wrap_angle(float a) {
     return a;
 }
 
-static void add_prop(EngineState *s, float x, float y, float z,
-                     float sx, float sy, float sz, float yaw,
-                     uint32_t abgr, int kind, const char *label) {
+static void add_prop_ex(EngineState *s, float x, float y, float z,
+                        float sx, float sy, float sz, float yaw,
+                        uint32_t abgr, int kind, InteriorId iid, const char *label) {
     if (s->prop_count >= MAX_PROPS) return;
     WorldProp *p = &s->props[s->prop_count++];
     memset(p, 0, sizeof(*p));
@@ -27,8 +27,15 @@ static void add_prop(EngineState *s, float x, float y, float z,
     p->yaw = yaw;
     p->color = abgr;
     p->kind = kind;
+    p->interior_id = (uint8_t)iid;
     p->model_idx = -1;
-    if (label) snprintf(p->label, sizeof(p->label), "%s", label);
+    if (label) snprintf(p->label, sizeof(p->label), "%.31s", label);
+}
+
+static void add_prop(EngineState *s, float x, float y, float z,
+                     float sx, float sy, float sz, float yaw,
+                     uint32_t abgr, int kind, const char *label) {
+    add_prop_ex(s, x, y, z, sx, sy, sz, yaw, abgr, kind, INT_NONE, label);
 }
 
 static void add_actor(EngineState *s, const char *name, int hostile, int vendor, int doctor,
@@ -40,7 +47,7 @@ static void add_actor(EngineState *s, const char *name, int hostile, int vendor,
     e->is_hostile = hostile;
     e->is_vendor = vendor;
     e->is_doctor = doctor;
-    snprintf(e->name, sizeof(e->name), "%s", name);
+    snprintf(e->name, sizeof(e->name), "%.23s", name);
     e->pos.x = x; e->pos.y = 0.0f; e->pos.z = z;
     e->home_x = x; e->home_z = z;
     e->patrol_angle = (float)s->enemy_count * 1.1f;
@@ -59,8 +66,8 @@ static void add_weapon(EngineState *s, uint32_t form_id, const char *name, const
     FnvWeaponDef *w = &s->weapons[s->weapon_count++];
     memset(w, 0, sizeof(*w));
     w->form_id = form_id;
-    snprintf(w->name, sizeof(w->name), "%s", name);
-    snprintf(w->ammo_name, sizeof(w->ammo_name), "%s", ammo_name);
+    snprintf(w->name, sizeof(w->name), "%.31s", name);
+    snprintf(w->ammo_name, sizeof(w->ammo_name), "%.23s", ammo_name);
     w->base_damage = dmg;
     w->ap_cost = ap;
     w->clip_size = clip;
@@ -68,82 +75,365 @@ static void add_weapon(EngineState *s, uint32_t form_id, const char *name, const
     w->fire_interval_sec = interval;
     w->spread_deg = 2.0f;
     w->crit_bonus_pct = crit;
-    w->condition = 88.0f;
+    w->condition = 92.0f;
 }
 
+void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                          int dmg, int ap, int clip, float range, float interval, int crit) {
+    for (int i = 0; i < s->weapon_count; i++) {
+        if (strcasecmp(s->weapons[i].name, name) == 0) return;
+    }
+    add_weapon(s, form_id, name, ammo_name, dmg, ap, clip, range, interval, crit);
+}
+
+/* ============================================================================
+ * 10 DISTINCT MOJAVE & DLC EXTERIOR ZONES
+ * ============================================================================ */
+
 static void build_goodsprings_exterior(EngineState *s) {
-    s->prop_count = 0;
-    s->enemy_count = 0;
-    s->in_interior = 0;
+    /* Doc Mitchell's House (West hill) + Door */
+    add_prop(s, -13.0f, 0.0f,  7.5f, 5.6f, 3.1f, 4.6f, 0.25f, 0xFF55708Au, 0, "DOC MITCHELL HOUSE");
+    add_prop_ex(s, -10.2f, 0.0f, 6.8f, 1.2f, 2.2f, 0.35f, 0.25f, 0xFF284870u, 6, INT_DOC_MITCHELL, "DOC MITCHELL HOUSE");
 
-    /* Prospector Saloon + interactive front door (kind == 6) */
+    /* Prospector Saloon + interactive front door */
     add_prop(s, -9.5f, 0.0f, -9.0f,  7.0f, 3.8f, 5.2f, 0.08f, 0xFF426A99u, 0, "PROSPECTOR SALOON");
-    add_prop(s, -6.0f, 0.0f, -6.2f,  1.2f, 2.2f, 0.35f, 0.08f, 0xFF284870u, 6, "PROSPECTOR SALOON");
+    add_prop_ex(s, -6.0f, 0.0f, -6.2f, 1.2f, 2.2f, 0.35f, 0.08f, 0xFF284870u, 6, INT_SALOON, "PROSPECTOR SALOON");
 
-    /* General Store + Chet */
+    /* General Store, Water Tower, Cacti, Highway Sign & Crates */
     add_prop(s,  9.5f, 0.0f, -10.5f, 6.2f, 3.2f, 4.8f, -0.06f, 0xFF4D6B8Au, 0, "GENERAL STORE");
     add_prop(s,  0.0f, 0.0f, -18.0f, 2.2f, 6.8f, 2.2f, 0.0f,   0xFF5C6C7Eu, 1, "WATER TOWER");
-    add_prop(s, -13.0f, 0.0f, 3.5f,  2.8f, 1.4f, 2.4f, 0.4f,   0xFF516375u, 2, NULL);
-    add_prop(s,  14.0f, 0.0f, 4.0f,  3.0f, 1.6f, 2.2f, -0.3f,  0xFF54687Du, 2, NULL);
-    add_prop(s, -5.0f, 0.0f, 1.5f,   0.45f, 2.2f, 0.45f, 0.0f, 0xFF3E6F45u, 3, NULL);
+    add_prop(s, -14.0f, 0.0f, -1.0f, 2.8f, 1.4f, 2.4f, 0.4f,   0xFF516375u, 2, NULL);
+    add_prop(s,  14.0f, 0.0f,  4.0f, 3.0f, 1.6f, 2.2f, -0.3f,  0xFF54687Du, 2, NULL);
+    add_prop(s, -5.0f, 0.0f,  1.5f,  0.45f, 2.2f, 0.45f, 0.0f, 0xFF3E6F45u, 3, NULL);
     add_prop(s,  6.2f, 0.0f, -2.5f,  0.45f, 2.0f, 0.45f, 0.3f, 0xFF3B6B42u, 3, NULL);
-    add_prop(s, -15.5f, 0.0f, -4.0f, 0.45f, 2.4f, 0.45f, 0.0f, 0xFF3E6F45u, 3, NULL);
-    add_prop(s,  4.5f, 0.0f, -15.0f, 3.6f, 2.2f, 0.28f, -0.25f, 0xFF425468u, 4, NULL);
+    add_prop(s,  4.5f, 0.0f, -15.0f, 3.6f, 2.2f, 0.28f, -0.25f, 0xFF425468u, 4, "ROUTE 160 SIGN");
     add_prop(s, -2.5f, 0.0f, -4.5f,  1.1f, 0.9f, 1.1f, 0.1f,   0xFF3C5C7Du, 5, "SUPPLY CRATE");
     add_prop(s,  2.8f, 0.0f, -6.2f,  1.1f, 0.9f, 1.1f, -0.2f,  0xFF3C5C7Du, 5, "AMMO BOX");
 
-    /* Hostiles + Iconic Goodsprings Friendly Cast */
-    add_actor(s, "POWDER GANGER", 1, 0, 0, -4.0f, -6.5f,  65, 2, 0.05f, 2);
-    add_actor(s, "RAID SCOUT",    1, 0, 0,  3.8f, -7.8f,  55, 1, 0.05f, 2);
-    add_actor(s, "FIEND LOOKOUT", 1, 0, 0,  0.5f, -12.2f, 75, 4, 0.08f, 3);
-    add_actor(s, "VICTOR",        0, 0, 0, -2.2f,  4.5f, 220, 12, 0.20f, 5);
-    add_actor(s, "SUNNY SMILES",  0, 0, 0, -4.5f, -3.5f, 140, 4, 0.10f, 4);
+    /* Iconic Goodsprings Cast + Joe Cobb's Powder Gangers */
+    add_actor(s, "JOE COBB",      1, 0, 0, -4.0f, -7.0f,  75, 3, 0.06f, 3);
+    add_actor(s, "POWDER GANGER", 1, 0, 0,  3.8f, -8.2f,  60, 2, 0.05f, 2);
+    add_actor(s, "POWDER SCOUT",  1, 0, 0,  0.5f, -12.6f, 65, 2, 0.06f, 2);
+    add_actor(s, "VICTOR",        0, 0, 0, -2.2f,  4.5f, 240, 12, 0.20f, 5);
+    add_actor(s, "SUNNY SMILES",  0, 0, 0, -4.5f, -3.2f, 140, 4, 0.10f, 4);
     add_actor(s, "CHET (STORE)",  0, 1, 0,  5.5f, -5.0f, 110, 2, 0.05f, 3);
+    add_actor(s, "RINGO",         0, 0, 0,  8.0f,  2.5f, 115, 2, 0.05f, 3);
+}
+
+static void build_primm_exterior(EngineState *s) {
+    /* Bison Steve Hotel + Rollercoaster Pylons & Track Beams */
+    add_prop(s, -11.0f, 0.0f, -11.0f, 8.2f, 5.4f, 6.2f, 0.04f, 0xFF425A88u, 0, "BISON STEVE HOTEL");
+    add_prop(s, -15.5f, 0.0f, -4.5f,  0.7f, 6.5f, 0.7f, 0.0f,  0xFF607080u, 1, "COASTER PYLON");
+    add_prop(s, -13.0f, 5.2f, -6.5f,  0.8f, 0.4f, 9.5f, 0.15f, 0xFF4278A8u, 7, "COASTER TRACK");
+    add_prop(s, -10.5f, 0.0f, -1.0f,  0.7f, 5.5f, 0.7f, 0.0f,  0xFF607080u, 1, "COASTER PYLON");
+
+    /* Vikki & Vance Casino + interactive door */
+    add_prop(s,  10.0f, 0.0f, -8.5f,  7.4f, 4.0f, 5.6f, -0.05f, 0xFF3E4C7Cu, 0, "VIKKI AND VANCE");
+    add_prop_ex(s, 6.5f, 0.0f, -5.6f, 1.3f, 2.3f, 0.35f, -0.05f, 0xFF2E5490u, 6, INT_VIKKI_VANCE, "VIKKI AND VANCE");
+
+    /* Mojave Express Office & I-15 NCR Barricade */
+    add_prop(s,  9.5f, 0.0f,  3.5f,   5.2f, 2.9f, 4.2f, -0.10f, 0xFF566E84u, 0, "MOJAVE EXPRESS");
+    add_prop(s,  0.0f, 0.0f,  1.2f,   6.0f, 1.1f, 0.9f,  0.0f,  0xFF4A5866u, 2, "NCR BARRICADE");
+    add_prop(s, -1.5f, 0.0f, -15.5f,  5.0f, 2.5f, 0.35f, 0.0f,  0xFF3864A8u, 7, "PRIMM CASINO SIGN");
+    add_prop(s, -3.5f, 0.0f, -3.5f,   1.1f, 0.9f, 1.1f,  0.1f,  0xFF3C5C7Du, 5, "NCR SUPPLY CRATE");
+    add_prop(s,  4.2f, 0.0f, -11.0f,  1.1f, 0.9f, 1.1f, -0.2f,  0xFF3C5C7Du, 5, "CONVICT STASH");
+
+    /* Hostile Escaped Convicts + Johnson Nash (Mojave Express) & Lt. Hayes (NCR) */
+    add_actor(s, "CONVICT LEADER",  1, 0, 0, -5.0f, -9.0f,  85, 4, 0.08f, 4);
+    add_actor(s, "ESCAPED CONVICT", 1, 0, 0, -1.0f, -12.5f, 68, 2, 0.05f, 3);
+    add_actor(s, "BISON RAIDER",    1, 0, 0,  3.0f, -10.0f, 70, 3, 0.06f, 3);
+    add_actor(s, "JOHNSON NASH",    0, 0, 0,  5.5f,  3.2f, 120, 2, 0.05f, 3);
+    add_actor(s, "LT. HAYES (NCR)", 0, 0, 0, -3.2f,  4.0f, 160, 6, 0.12f, 5);
+}
+
+static void build_novac_exterior(EngineState *s) {
+    /* Towering Multi-Part DINKY THE T-REX (Emerald Green Iconic Landmark!) */
+    add_prop(s, -1.5f, 0.0f, -13.5f,  1.6f, 3.8f, 1.8f, 0.0f, 0xFF327834u, 0, "DINKY LEG L");
+    add_prop(s,  1.5f, 0.0f, -13.5f,  1.6f, 3.8f, 1.8f, 0.0f, 0xFF327834u, 0, "DINKY LEG R");
+    add_prop(s,  0.0f, 3.6f, -13.0f,  4.2f, 3.6f, 5.2f, 0.0f, 0xFF3A883Cu, 0, "DINKY THE T-REX");
+    add_prop(s,  0.0f, 7.0f, -11.2f,  2.4f, 3.8f, 2.4f, 0.0f, 0xFF429644u, 0, "DINKY NECK");
+    add_prop(s,  0.0f, 9.6f, -9.6f,   3.0f, 2.2f, 4.0f, 0.0f, 0xFF4AA44Cu, 7, "DINKY MOUTH");
+    add_prop(s,  0.0f, 2.2f, -17.2f,  1.8f, 1.8f, 5.0f, 0.0f, 0xFF307232u, 0, "DINKY TAIL");
+
+    /* Dino Dee-lite Motel Wing & Highway 95 Fence */
+    add_prop(s, -11.5f, 0.0f, -4.0f,  4.6f, 3.2f, 13.0f, 0.0f, 0xFF567494u, 0, "DINO DEE-LITE MOTEL");
+    add_prop(s,  11.5f, 0.0f, -6.5f,  5.2f, 2.8f, 4.8f, -0.1f, 0xFF4A6882u, 0, "DINO BITE GIFT SHOP");
+    add_prop(s,  11.5f, 3.0f, -6.5f,  4.4f, 0.9f, 0.4f, -0.1f, 0xFF40C0FFu, 7, "NO VACANCY SIGN");
+    add_prop(s,  -4.0f, 0.0f,  2.5f,  1.1f, 0.9f, 1.1f,  0.2f, 0xFF3C5C7Du, 5, "MOTEL LOCKBOX");
+    add_prop(s,   7.5f, 0.0f, -12.0f, 1.1f, 0.9f, 1.1f, -0.1f, 0xFF3C5C7Du, 5, "RECON AMMO CRATE");
+
+    /* Iconic Novac Cast (Manny Vargas, Craig Boone, Cliff Briscoe) + Perimeter Hostiles */
+    add_actor(s, "MANNY VARGAS",    0, 0, 0, -5.5f,  1.2f, 150, 6, 0.12f, 5);
+    add_actor(s, "CRAIG BOONE",     0, 0, 0, -2.5f, -5.0f, 180, 8, 0.15f, 6);
+    add_actor(s, "CLIFF BRISCOE",   0, 1, 0,  6.5f, -3.2f, 110, 2, 0.05f, 3);
+    add_actor(s, "VIPER GUNSLINGER",1, 0, 0,  8.5f, -14.0f, 80, 4, 0.08f, 4);
+    add_actor(s, "NIGHTKIN STALKER",1, 0, 0, -8.5f, -15.5f, 105, 6, 0.10f, 5);
+    add_actor(s, "MOJAVE GECKO",    1, 0, 0,  3.5f, -17.0f, 55, 1, 0.04f, 3);
+}
+
+static void build_boulder_city_exterior(EngineState *s) {
+    /* Boulder City Memorial & Ruined Concrete Walls */
+    add_prop(s,  0.0f, 0.0f,  1.5f,   2.2f, 4.6f, 2.2f, 0.0f,  0xFF687480u, 1, "BOULDER MEMORIAL");
+    add_prop(s, -9.5f, 0.0f, -10.5f,  7.5f, 3.6f, 5.0f, 0.12f, 0xFF505A66u, 0, "KHAN RUIN NORTH");
+    add_prop(s,  9.5f, 0.0f, -10.0f,  6.8f, 3.2f, 5.2f, -0.1f, 0xFF4A5460u, 0, "KHAN RUIN EAST");
+    add_prop(s, -5.0f, 0.0f, -2.5f,   5.2f, 1.2f, 0.9f, 0.08f, 0xFF4B6070u, 2, "NCR SANDBAGS");
+    add_prop(s,  5.0f, 0.0f, -2.5f,   5.2f, 1.2f, 0.9f, -0.08f,0xFF4B6070u, 2, "NCR SANDBAGS");
+    add_prop(s,  0.0f, 0.0f, -16.5f,  9.0f, 2.8f, 1.2f, 0.0f,  0xFF464E58u, 0, "SHATTERED WALL");
+    add_prop(s, -2.0f, 0.0f, -6.5f,   1.1f, 0.9f, 1.1f, 0.1f,  0xFF3C5C7Du, 5, "NCR AMMO CRATE");
+    add_prop(s,  3.5f, 0.0f, -13.0f,  1.1f, 0.9f, 1.1f, -0.2f, 0xFF3C5C7Du, 5, "KHAN FOOTLOCKER");
+
+    /* Lt. Monroe (NCR), Jessup (Great Khans — Crucial Main Story Lead!), Khan Guards */
+    int khans_hostile = (s->story_mask & STORY_BOULDER_TRUCE) ? 0 : 1;
+    add_actor(s, "LT. MONROE (NCR)", 0, 0, 0, -3.5f,  4.2f, 165, 6, 0.12f, 5);
+    add_actor(s, "JESSUP (KHANS)",   0, 0, 0,  0.5f, -7.2f, 145, 5, 0.10f, 5);
+    add_actor(s, "KHAN GUARD",       khans_hostile, 0, 0, -5.5f, -11.5f, 85, 4, 0.08f, 4);
+    add_actor(s, "KHAN RIFLEMAN",    khans_hostile, 0, 0,  6.0f, -11.0f, 90, 5, 0.08f, 5);
+}
+
+static void build_strip_exterior(EngineState *s) {
+    /* Towering LUCKY 38 Needle & Saucer Crown! */
+    add_prop(s,  0.0f, 0.0f, -19.5f,  4.2f, 14.5f, 4.2f, 0.0f, 0xFF666A78u, 1, "LUCKY 38 TOWER");
+    add_prop(s,  0.0f, 11.5f,-19.5f,  8.8f,  1.8f, 8.8f, 0.0f, 0xFF42B6FFu, 7, "LUCKY 38 CROWN");
+
+    /* THE TOPS CASINO + Neon Marquee + Interactive Entrance Door! */
+    add_prop(s, -11.0f, 0.0f, -8.5f,  8.0f, 6.2f, 6.4f, 0.05f, 0xFF564838u, 0, "THE TOPS CASINO");
+    add_prop(s, -7.0f,  4.2f, -5.2f,  4.6f, 1.4f, 0.5f, 0.05f, 0xFF40D8FFu, 7, "THE TOPS NEON");
+    add_prop_ex(s, -7.0f, 0.0f, -5.2f, 1.6f, 2.5f, 0.4f, 0.05f, 0xFF42B6FFu, 6, INT_THE_TOPS, "THE TOPS CASINO");
+
+    /* GOMORRAH Neon Facade & Strip Lampposts */
+    add_prop(s,  11.0f, 0.0f, -8.5f,  8.0f, 5.8f, 6.2f, -0.05f, 0xFF3E2656u, 0, "GOMORRAH CASINO");
+    add_prop(s,  7.2f,  3.8f, -5.4f,  4.2f, 1.3f, 0.5f, -0.05f, 0xFF5050FFu, 7, "GOMORRAH NEON");
+    add_prop(s, -5.5f,  0.0f,  3.5f,  0.4f, 4.2f, 0.4f,  0.0f,  0xFF60E0FFu, 7, "STRIP LAMP");
+    add_prop(s,  5.5f,  0.0f,  3.5f,  0.4f, 4.2f, 0.4f,  0.0f,  0xFF60E0FFu, 7, "STRIP LAMP");
+    add_prop(s,  2.8f,  0.0f, -11.5f, 1.1f, 0.9f, 1.1f,  0.0f,  0xFF3C5C7Du, 5, "STRIP SUPPLY CASE");
+
+    /* Iconic Strip Cast: Victor (Strip), Swank (Tops), Securitron + Chairmen Ambush */
+    add_actor(s, "VICTOR (STRIP)",  0, 0, 0,  0.0f,  3.2f, 260, 14, 0.20f, 7);
+    add_actor(s, "SWANK (TOPS)",    0, 0, 0, -4.5f, -2.5f, 140, 4, 0.08f, 5);
+    add_actor(s, "SECURITRON MK I", 0, 0, 0,  4.8f, -3.5f, 240, 14, 0.22f, 7);
+    add_actor(s, "CHAIRMEN THUG",   1, 0, 0,  4.5f, -12.5f, 95, 5, 0.08f, 5);
+}
+
+static void build_dlc_zone(EngineState *s, ZoneId zone) {
+    if (zone == ZONE_GUN_RUNNERS) {
+        add_prop(s,  0.0f, 0.0f, -8.5f,  5.0f, 3.4f, 4.5f, 0.0f, 0xFF485A68u, 0, "GUN RUNNERS KIOSK");
+        add_prop(s,  0.0f, 3.4f, -6.2f,  4.2f, 1.0f, 0.35f,0.0f, 0xFF40C0FFu, 7, "GUN RUNNERS SIGN");
+        add_prop(s, -9.5f, 0.0f, -12.0f, 7.0f, 4.0f, 5.5f, 0.0f, 0xFF404850u, 0, "FACTORY WALL");
+        add_prop(s,  3.5f, 0.0f, -4.5f,  1.2f, 0.9f, 1.2f, 0.1f, 0xFF3C5C7Du, 5, "ARSENAL CRATE");
+        add_actor(s, "VENDORTRON",    0, 1, 0,  0.0f, -5.2f, 300, 15, 0.25f, 8);
+        add_actor(s, "FIEND RAIDER",  1, 0, 0, -8.0f, -5.0f, 90, 4, 0.08f, 5);
+    } else if (zone == ZONE_SIERRA_MADRE) {
+        add_prop(s,  0.0f, 0.0f, -9.0f,  3.5f, 1.4f, 3.5f, 0.0f, 0xFF48384Cu, 0, "VILLA FOUNTAIN");
+        add_prop(s, -9.5f, 0.0f, -14.0f, 5.0f, 9.5f, 5.0f, 0.0f, 0xFF38283Eu, 1, "SIERRA BELL TOWER");
+        add_prop(s,  9.5f, 0.0f, -10.0f, 6.2f, 4.5f, 5.0f, 0.0f, 0xFF402C3Au, 0, "VILLA ARCHADE");
+        add_prop(s,  2.5f, 0.0f, -5.0f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "DEAN STASH");
+        add_actor(s, "GHOST HARVESTER", 1, 0, 0, -4.0f, -11.0f, 110, 5, 0.10f, 6);
+        add_actor(s, "GHOST TRAPPER",   1, 0, 0,  5.5f, -12.0f, 100, 4, 0.08f, 6);
+        add_actor(s, "DEAN DOMINO",     0, 0, 0, -3.5f,  3.0f,  150, 5, 0.10f, 6);
+    } else if (zone == ZONE_ZION) {
+        add_prop(s, -11.0f, 0.0f, -10.0f, 6.5f, 8.5f, 7.0f, 0.2f, 0xFF3A5288u, 2, "ZION RED BUTTE");
+        add_prop(s,  11.5f, 0.0f, -11.0f, 6.8f, 7.8f, 6.5f,-0.2f, 0xFF3A5288u, 2, "CANYON CLIFF");
+        add_prop(s,   0.0f, 0.0f, -14.0f, 4.2f, 3.0f, 4.0f, 0.0f, 0xFF5C6B74u, 0, "SORROWS CAMP");
+        add_prop(s,   3.0f, 0.0f, -5.5f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "SURVIVALIST CACHE");
+        add_actor(s, "JOSHUA GRAHAM",     0, 0, 0, -2.8f,  2.8f, 250, 12, 0.20f, 9);
+        add_actor(s, "WHITE LEGS SCOUT",  1, 0, 0, -4.5f, -10.5f, 95, 4, 0.08f, 6);
+        add_actor(s, "WHITE LEGS HUNTER", 1, 0, 0,  5.0f, -11.5f, 105, 5, 0.10f, 6);
+    } else if (zone == ZONE_BIG_MT) {
+        add_prop(s,  0.0f, 0.0f, -14.5f,  9.0f, 6.5f, 7.5f, 0.0f, 0xFF6A5648u, 0, "THE THINK TANK DOME");
+        add_prop(s, -10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
+        add_prop(s,  10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
+        add_prop(s,  3.0f, 0.0f, -4.5f,   1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "BIG MT FOOTLOCKER");
+        add_actor(s, "DR. KLEIN",      0, 0, 0, -2.5f,  3.2f, 200, 10, 0.18f, 8);
+        add_actor(s, "LOBOTOMITE",     1, 0, 0, -4.5f, -9.5f, 105, 5, 0.10f, 6);
+        add_actor(s, "ROBOSCORPION",   1, 0, 0,  5.2f, -10.5f, 120, 8, 0.15f, 7);
+    } else {
+        /* ZONE_DIVIDE */
+        add_prop(s,  0.0f, 0.0f, -15.0f,  5.5f, 11.0f, 5.5f, 0.0f, 0xFF424852u, 1, "HOPEVILLE SILO");
+        add_prop(s, -9.5f, 0.0f, -8.5f,   6.0f, 3.2f, 5.0f, 0.15f, 0xFF3B404Au, 2, "COLLAPSED OVERPASS");
+        add_prop(s,  9.5f, 0.0f, -9.0f,   5.8f, 3.6f, 4.8f,-0.15f, 0xFF3B404Au, 2, "RUINED BUNKER");
+        add_prop(s, -2.8f, 0.0f, -5.0f,   1.1f, 0.9f, 1.1f, 0.0f,  0xFF3C5C7Du, 5, "COMMISSARY CACHE");
+        add_actor(s, "ED-E (DIVIDE)",   0, 0, 0, -2.2f,  3.5f, 190, 10, 0.15f, 7);
+        add_actor(s, "MARKED TROOPER",  1, 0, 0, -4.2f, -10.0f, 120, 7, 0.12f, 7);
+        add_actor(s, "MARKED SCOUT",    1, 0, 0,  5.0f, -11.5f, 110, 6, 0.10f, 7);
+    }
+}
+
+void engine_load_zone(EngineState *s, ZoneId zone) {
+    s->prop_count = 0;
+    s->enemy_count = 0;
+    s->in_interior = 0;
+    s->current_interior = INT_NONE;
+    s->current_zone = zone;
+    s->discovered_mask |= (1u << (unsigned)zone);
+
+    switch (zone) {
+        case ZONE_GOODSPRINGS:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Goodsprings");
+            build_goodsprings_exterior(s);
+            break;
+        case ZONE_PRIMM:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Primm (I-15)");
+            build_primm_exterior(s);
+            break;
+        case ZONE_NOVAC:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Novac (Dinky)");
+            build_novac_exterior(s);
+            break;
+        case ZONE_BOULDER_CITY:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Boulder City");
+            build_boulder_city_exterior(s);
+            break;
+        case ZONE_STRIP:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "New Vegas Strip");
+            build_strip_exterior(s);
+            break;
+        case ZONE_SIERRA_MADRE:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Sierra Madre");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Villa Piazza");
+            build_dlc_zone(s, zone);
+            break;
+        case ZONE_ZION:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Zion Canyon");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Sorrows Camp");
+            build_dlc_zone(s, zone);
+            break;
+        case ZONE_BIG_MT:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Big MT");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "The Think Tank");
+            build_dlc_zone(s, zone);
+            break;
+        case ZONE_DIVIDE:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "The Divide");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Hopeville Silo");
+            build_dlc_zone(s, zone);
+            break;
+        case ZONE_GUN_RUNNERS:
+            snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
+            snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Gun Runners Kiosk");
+            build_dlc_zone(s, zone);
+            break;
+    }
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
 }
 
-static void build_saloon_interior(EngineState *s, const char *interior_name) {
+/* ============================================================================
+ * 4 DISTINCT ENTERABLE INTERIORS
+ * ============================================================================ */
+
+static void build_interior_room(EngineState *s, InteriorId id, const char *interior_name) {
     s->prop_count = 0;
     s->enemy_count = 0;
     s->in_interior = 1;
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s",
-             interior_name && interior_name[0] ? interior_name : "Prospector Saloon");
+    s->current_interior = id;
 
-    /* Interior walls, wooden bar counter, tables, supply box & exit door */
-    add_prop(s,  0.0f, 0.0f, -9.5f, 16.0f, 4.0f, 0.8f, 0.0f, 0xFF283E5Au, 0, "BACK WALL");
-    add_prop(s, -8.0f, 0.0f, -2.0f,  0.8f, 4.0f, 15.0f, 0.0f, 0xFF283E5Au, 0, "WEST WALL");
-    add_prop(s,  8.0f, 0.0f, -2.0f,  0.8f, 4.0f, 15.0f, 0.0f, 0xFF283E5Au, 0, "EAST WALL");
-    add_prop(s,  0.0f, 0.0f, -5.5f,  7.0f, 1.1f, 1.0f, 0.0f, 0xFF2B4B72u, 0, "SALOON BAR");
-    add_prop(s, -4.2f, 0.0f, -1.5f,  1.6f, 0.9f, 1.6f, 0.0f, 0xFF345276u, 0, "TABLE");
-    add_prop(s,  4.2f, 0.0f, -1.5f,  1.6f, 0.9f, 1.6f, 0.0f, 0xFF345276u, 0, "TABLE");
-    add_prop(s,  5.5f, 0.0f, -7.0f,  1.0f, 0.9f, 1.0f, 0.1f, 0xFF3C5C7Du, 5, "SALOON FOOTLOCKER");
-    add_prop(s,  0.0f, 0.0f,  5.2f,  1.4f, 2.3f, 0.35f, 0.0f, 0xFF284870u, 6, "MOJAVE WASTELAND");
+    /* Common room perimeter walls */
+    uint32_t wall_c = (id == INT_THE_TOPS) ? 0xFF3E3428u :
+                      (id == INT_VIKKI_VANCE) ? 0xFF2E2242u :
+                      (id == INT_DOC_MITCHELL) ? 0xFF425464u : 0xFF283E5Au;
+    add_prop(s,  0.0f, 0.0f, -9.5f, 16.0f, 4.0f, 0.8f, 0.0f, wall_c, 0, "NORTH WALL");
+    add_prop(s, -8.0f, 0.0f, -2.0f,  0.8f, 4.0f, 15.0f, 0.0f, wall_c, 0, "WEST WALL");
+    add_prop(s,  8.0f, 0.0f, -2.0f,  0.8f, 4.0f, 15.0f, 0.0f, wall_c, 0, "EAST WALL");
 
-    /* Inside Saloon: Trudy (Barter) and Doc Mitchell (Doctor / Medical Care) */
-    add_actor(s, "TRUDY (BAR)",  0, 1, 0,  0.0f, -6.8f, 130, 3, 0.05f, 4);
-    add_actor(s, "DOC MITCHELL", 0, 0, 1, -4.5f, -5.5f, 160, 4, 0.05f, 6);
+    if (id == INT_DOC_MITCHELL) {
+        snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Doc Mitchell's House");
+        add_prop(s, -4.2f, 0.0f, -5.5f,  2.8f, 0.9f, 1.5f, 0.0f, 0xFF566E84u, 0, "EXAM BED");
+        add_prop(s,  4.8f, 0.0f, -5.0f,  1.2f, 2.3f, 0.9f, 0.0f, 0xFF42A858u, 7, "VIGOR TESTER");
+        add_prop(s,  0.0f, 0.0f, -2.2f,  2.2f, 0.9f, 1.3f, 0.0f, 0xFF3B5268u, 0, "COUCH TABLE");
+        add_prop(s,  5.5f, 0.0f, -7.2f,  1.0f, 0.9f, 1.0f, 0.0f, 0xFF3C5C7Du, 5, "MEDICAL FOOTLOCKER");
+        add_prop_ex(s, 0.0f, 0.0f, 5.2f, 1.4f, 2.3f, 0.35f, 0.0f, 0xFF284870u, 6, INT_NONE, "GOODSPRINGS");
+        add_actor(s, "DOC MITCHELL", 0, 0, 1, 0.0f, -4.5f, 160, 4, 0.05f, 6);
+        s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = -1.2f;
+        s->cam_yaw = 0.0f;
+    } else if (id == INT_VIKKI_VANCE) {
+        snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Vikki & Vance Casino");
+        add_prop(s,  0.0f, 0.0f, -3.2f,  4.2f, 1.3f, 2.2f, 0.1f, 0xFF3A448Au, 7, "VIKKI & VANCE CAR");
+        add_prop(s, -5.2f, 0.0f, -6.5f,  1.4f, 2.0f, 4.0f, 0.0f, 0xFF4C5E7Au, 0, "SLOT MACHINES");
+        add_prop(s,  5.2f, 0.0f, -6.5f,  1.4f, 2.0f, 4.0f, 0.0f, 0xFF4C5E7Au, 0, "SLOT MACHINES");
+        add_prop(s,  5.5f, 0.0f,  0.5f,  1.0f, 0.9f, 1.0f, 0.0f, 0xFF3C5C7Du, 5, "CASINO SAFE");
+        add_prop_ex(s, 0.0f, 0.0f, 5.2f, 1.4f, 2.3f, 0.35f, 0.0f, 0xFF2E5490u, 6, INT_NONE, "PRIMM (I-15)");
+        add_actor(s, "PRIMM SLIMM",   0, 0, 0, -2.5f, -6.5f, 220, 10, 0.20f, 5);
+        add_actor(s, "LAYLA (BARTER)",0, 1, 0,  3.2f, -6.2f, 120, 3, 0.05f, 4);
+        s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 3.2f;
+        s->cam_yaw = 0.0f;
+    } else if (id == INT_THE_TOPS) {
+        snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "The Tops Casino");
+        add_prop(s, -4.8f, 0.0f, -4.0f,  1.2f, 3.8f, 1.2f, 0.0f, 0xFF42A8E8u, 7, "TOPS PILLAR L");
+        add_prop(s,  4.8f, 0.0f, -4.0f,  1.2f, 3.8f, 1.2f, 0.0f, 0xFF42A8E8u, 7, "TOPS PILLAR R");
+        add_prop(s,  0.0f, 0.0f, -7.8f,  8.5f, 0.8f, 2.6f, 0.0f, 0xFF4A3868u, 0, "THE ACES STAGE");
+        add_prop(s,  5.5f, 0.0f, -1.0f,  1.0f, 0.9f, 1.0f, 0.0f, 0xFF3C5C7Du, 5, "BENNY SUITE CASE");
+        add_prop_ex(s, 0.0f, 0.0f, 5.2f, 1.6f, 2.4f, 0.35f, 0.0f, 0xFF42B6FFu, 6, INT_NONE, "NEW VEGAS STRIP");
+        int benny_dead = (s->story_mask & STORY_BENNY_DEFEATED) ? 1 : 0;
+        if (!benny_dead) {
+            add_actor(s, "BENNY",          0, 0, 0,  0.0f, -5.2f, 135, 6, 0.12f, 7);
+            add_actor(s, "TOPS BODYGUARD", 0, 0, 0, -3.2f, -6.2f, 110, 5, 0.10f, 6);
+        }
+        add_actor(s, "YES MAN", 0, 0, 0, 4.2f, -6.5f, 260, 14, 0.22f, 8);
+        s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 3.2f;
+        s->cam_yaw = 0.0f;
+    } else {
+        snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s",
+                 (interior_name && interior_name[0]) ? interior_name : "Prospector Saloon");
+        add_prop(s,  0.0f, 0.0f, -5.5f,  7.0f, 1.1f, 1.0f, 0.0f, 0xFF2B4B72u, 0, "SALOON BAR");
+        add_prop(s, -4.2f, 0.0f, -1.5f,  1.6f, 0.9f, 1.6f, 0.0f, 0xFF345276u, 0, "POKER TABLE");
+        add_prop(s,  4.2f, 0.0f, -1.5f,  1.6f, 0.9f, 1.6f, 0.0f, 0xFF345276u, 0, "POKER TABLE");
+        add_prop(s,  5.5f, 0.0f, -7.0f,  1.0f, 0.9f, 1.0f, 0.1f, 0xFF3C5C7Du, 5, "SALOON FOOTLOCKER");
+        add_prop_ex(s, 0.0f, 0.0f, 5.2f, 1.4f, 2.3f, 0.35f, 0.0f, 0xFF284870u, 6, INT_NONE, "GOODSPRINGS");
+        add_actor(s, "TRUDY (BAR)",  0, 1, 0,  0.0f, -6.8f, 130, 3, 0.05f, 4);
+        add_actor(s, "EASY PETE",    0, 0, 0, -4.5f, -5.0f, 125, 3, 0.05f, 4);
+        s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 3.2f;
+        s->cam_yaw = 0.0f;
+    }
 
-    s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 3.2f;
-    s->cam_yaw = 0.0f;
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
 }
 
-void engine_enter_interior(EngineState *s, const char *interior_name) {
+void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name) {
     audio_play_sfx(SFX_DOOR);
-    build_saloon_interior(s, interior_name);
+    build_interior_room(s, id, interior_name);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "ENTERED: %.24s", s->manifest.active_cell);
     s->vats.banner_timer = 1.4f;
 }
 
+void engine_enter_interior(EngineState *s, const char *interior_name) {
+    InteriorId id = INT_SALOON;
+    if (interior_name) {
+        if (strstr(interior_name, "DOC")) id = INT_DOC_MITCHELL;
+        else if (strstr(interior_name, "VIKKI")) id = INT_VIKKI_VANCE;
+        else if (strstr(interior_name, "TOPS")) id = INT_THE_TOPS;
+    }
+    engine_enter_interior_id(s, id, interior_name);
+}
+
 void engine_exit_to_exterior(EngineState *s) {
+    InteriorId prev_int = s->current_interior;
+    ZoneId z = s->current_zone;
     audio_play_sfx(SFX_DOOR);
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Goodsprings");
-    build_goodsprings_exterior(s);
-    if (s->cell_ref_count > 0) assets_populate_cell_from_pref(s, s->active_cell_id);
-    s->player_pos.x = -5.0f; s->player_pos.y = 0.0f; s->player_pos.z = -3.8f;
-    s->cam_yaw = 3.14f;
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EXITED TO GOODSPRINGS");
+    engine_load_zone(s, z);
+    if (s->cell_ref_count > 0 && z == ZONE_GOODSPRINGS) {
+        assets_populate_cell_from_pref(s, s->active_cell_id);
+    }
+
+    if (prev_int == INT_DOC_MITCHELL) {
+        s->player_pos.x = -8.2f; s->player_pos.y = 0.0f; s->player_pos.z = 6.2f;
+        s->cam_yaw = 1.2f;
+        quest_on_story_beat(s, STORY_LEFT_DOC);
+    } else if (prev_int == INT_VIKKI_VANCE) {
+        s->player_pos.x = 4.6f; s->player_pos.y = 0.0f; s->player_pos.z = -3.8f;
+        s->cam_yaw = 3.14f;
+    } else if (prev_int == INT_THE_TOPS) {
+        s->player_pos.x = -5.0f; s->player_pos.y = 0.0f; s->player_pos.z = -3.2f;
+        s->cam_yaw = 3.14f;
+    } else {
+        s->player_pos.x = -5.0f; s->player_pos.y = 0.0f; s->player_pos.z = -3.8f;
+        s->cam_yaw = 3.14f;
+    }
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EXITED TO %.22s", s->manifest.active_cell);
     s->vats.banner_timer = 1.4f;
 }
 
@@ -153,7 +443,8 @@ void engine_init_defaults(EngineState *s) {
     s->mode = MODE_TITLE;
     s->player_grounded = 1;
     s->enemy_prompt_idx = -1;
-    snprintf(s->save_path, sizeof(s->save_path), "ms0:/PSP/GAME/FNVPSP/saves/slot0.fnvsav");
+    /* Memory Stick save path works from BOTH ms0:/ Folder and disc0:/ ISO/CSO/ZSO! */
+    snprintf(s->save_path, sizeof(s->save_path), "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav");
     engine_input_poll_defaults(&s->cfg);
 
     /* Player stats (Courier 6 starter profile) */
@@ -166,9 +457,9 @@ void engine_init_defaults(EngineState *s) {
     s->player_stats.special[6] = 6; /* L */
     s->player_stats.guns_skill = 48;
     s->player_stats.medicine_skill = 35;
-    s->player_stats.speech_skill = 30;
-    s->player_stats.barter_skill = 25;
-    s->player_stats.science_skill = 20;
+    s->player_stats.speech_skill = 35;
+    s->player_stats.barter_skill = 28;
+    s->player_stats.science_skill = 25;
     s->player_stats.repair_skill = 30;
     s->player_stats.level = 1;
     s->player_stats.xp = 0;
@@ -188,6 +479,9 @@ void engine_init_defaults(EngineState *s) {
     item.form_id = 0x00015169u; snprintf(item.name, sizeof(item.name), "STIMPAK");
     item.kind = FNV_ITEM_AID; item.quantity = 3; item.weight = 0.0f; item.value = 50;
     fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "SUNSET SARSAPARILLA");
+    item.kind = FNV_ITEM_AID; item.quantity = 2; item.weight = 0.5f; item.value = 15;
+    fnv_inv_add(&s->inventory, &item);
     snprintf(item.name, sizeof(item.name), "RADAWAY");
     item.kind = FNV_ITEM_AID; item.quantity = 2; item.weight = 0.5f; item.value = 40;
     fnv_inv_add(&s->inventory, &item);
@@ -195,10 +489,10 @@ void engine_init_defaults(EngineState *s) {
     item.kind = FNV_ITEM_AID; item.quantity = 1; item.weight = 1.0f; item.value = 65;
     fnv_inv_add(&s->inventory, &item);
     snprintf(item.name, sizeof(item.name), "9MM ROUNDS");
-    item.kind = FNV_ITEM_AMMO; item.quantity = 52; item.weight = 0.02f; item.value = 2;
+    item.kind = FNV_ITEM_AMMO; item.quantity = 60; item.weight = 0.02f; item.value = 2;
     fnv_inv_add(&s->inventory, &item);
     snprintf(item.name, sizeof(item.name), "5.56MM ROUNDS");
-    item.kind = FNV_ITEM_AMMO; item.quantity = 20; item.weight = 0.03f; item.value = 3;
+    item.kind = FNV_ITEM_AMMO; item.quantity = 24; item.weight = 0.03f; item.value = 3;
     fnv_inv_add(&s->inventory, &item);
     snprintf(item.name, sizeof(item.name), "20 GAUGE SHELL");
     item.kind = FNV_ITEM_AMMO; item.quantity = 12; item.weight = 0.05f; item.value = 3;
@@ -211,18 +505,18 @@ void engine_init_defaults(EngineState *s) {
     s->weapon = s->weapons[0];
     s->player_ammo = s->weapon.clip_size;
 
-    s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 8.0f;
-    s->player_yaw = 0.0f;
-    s->cam_yaw = 0.0f;
     s->cam_pitch = 0.16f;
     s->cam_dist = 4.6f;
 
     snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Goodsprings");
+    s->current_zone = ZONE_GOODSPRINGS;
+    s->discovered_mask = (1u << ZONE_GOODSPRINGS);
     quest_init_defaults(s);
     dialogue_init(s);
     assets_populate_travel_defaults(s);
-    build_goodsprings_exterior(s);
+
+    /* Authentic Fallout: New Vegas opening — wake up inside Doc Mitchell's House! */
+    build_interior_room(s, INT_DOC_MITCHELL, "Doc Mitchell's House");
     s->has_save_slot = save_slot_exists(s->save_path);
 }
 
@@ -233,7 +527,7 @@ void engine_swap_weapon(EngineState *s) {
     s->weapon = s->weapons[s->active_weapon_idx];
     int avail = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
     s->player_ammo = (avail >= s->weapon.clip_size) ? s->weapon.clip_size : avail;
-    if (s->player_ammo == 0) s->player_ammo = s->weapon.clip_size; /* chambered starter rounds */
+    if (s->player_ammo == 0) s->player_ammo = s->weapon.clip_size;
     s->reload_timer = 0.0f;
     audio_play_sfx(SFX_UI_TICK);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED: %s", s->weapon.name);
@@ -244,9 +538,20 @@ int engine_use_stimpak(EngineState *s) {
     if (s->player_stats.hp >= s->player_stats.hp_max) return 0;
     int idx = fnv_inv_find_kind(&s->inventory, FNV_ITEM_AID, "STIMPAK");
     if (idx < 0) {
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "NO STIMPAKS LEFT");
-        s->vats.banner_timer = 0.9f;
-        return 0;
+        idx = fnv_inv_find_kind(&s->inventory, FNV_ITEM_AID, "SUNSET SARSAPARILLA");
+        if (idx < 0) {
+            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "NO STIMPAKS LEFT");
+            s->vats.banner_timer = 0.9f;
+            return 0;
+        }
+        fnv_inv_consume(&s->inventory, idx, 1);
+        s->player_stats.hp += 25;
+        if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
+        s->player_stats.caps += 1;
+        audio_play_sfx(SFX_STIMPAK);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "SARSAPARILLA +25 HP +1 CAP");
+        s->vats.banner_timer = 1.0f;
+        return 1;
     }
     fnv_inv_consume(&s->inventory, idx, 1);
     int heal = fnv_calc_stimpak_heal(&s->player_stats);
@@ -304,17 +609,18 @@ int engine_repair_active_weapon(EngineState *s) {
 }
 
 int engine_try_interact(EngineState *s) {
-    /* 1. Interactive Doors (Exterior <-> Interior cell transition) */
+    /* 1. Interactive Doors (Exterior <-> Interior cell transitions) */
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->kind != 6) continue;
         if (engine_dist3(s->player_pos, p->pos) <= 2.6f) {
             if (s->in_interior) engine_exit_to_exterior(s);
+            else if (p->interior_id != INT_NONE) engine_enter_interior_id(s, (InteriorId)p->interior_id, p->label);
             else engine_enter_interior(s, p->label);
             return 1;
         }
     }
-    /* 2. Friendly NPCs (Victor, Doc Mitchell, Chet, Trudy, Sunny Smiles) */
+    /* 2. Friendly NPCs */
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
         if (!e->active || e->is_hostile || e->dying) continue;
@@ -359,10 +665,14 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
     s->active_travel_idx = travel_idx;
     FastTravelCell *tc = &s->travel_cells[travel_idx];
     s->active_cell_id = tc->form_id;
+
+    ZoneId z = (tc->zone_id < MAX_ZONES) ? (ZoneId)tc->zone_id : ZONE_GOODSPRINGS;
+    engine_load_zone(s, z);
     snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", tc->name);
     snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "%s", tc->world_name);
-    build_goodsprings_exterior(s);
-    assets_populate_cell_from_pref(s, tc->form_id);
+    if (s->cell_ref_count > 0 && tc->form_id != 0) {
+        assets_populate_cell_from_pref(s, tc->form_id);
+    }
     assets_apply_cell_atmosphere(s, tc->world_name, tc->name);
 
     s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 8.0f;
@@ -380,6 +690,42 @@ static const char *read_ptxt_string(const uint8_t *blob, const uint32_t *offsets
     uint32_t off = offsets[id];
     if (off >= blob_size) return NULL;
     return (const char *)(blob + off);
+}
+
+static ZoneId classify_zone_name(const char *name) {
+    if (!name) return ZONE_GOODSPRINGS;
+    if (strstr(name, "Primm") || strstr(name, "Vikki") || strstr(name, "Bison")) return ZONE_PRIMM;
+    if (strstr(name, "Novac") || strstr(name, "Dinky")) return ZONE_NOVAC;
+    if (strstr(name, "Boulder")) return ZONE_BOULDER_CITY;
+    if (strstr(name, "Strip") || strstr(name, "Vegas") || strstr(name, "Tops") || strstr(name, "Lucky")) return ZONE_STRIP;
+    if (strstr(name, "Sierra") || strstr(name, "Villa")) return ZONE_SIERRA_MADRE;
+    if (strstr(name, "Zion") || strstr(name, "Sorrows")) return ZONE_ZION;
+    if (strstr(name, "Big MT") || strstr(name, "Think Tank")) return ZONE_BIG_MT;
+    if (strstr(name, "Divide") || strstr(name, "Hopeville")) return ZONE_DIVIDE;
+    if (strstr(name, "Gun Runners") || strstr(name, "Arsenal")) return ZONE_GUN_RUNNERS;
+    return ZONE_GOODSPRINGS;
+}
+
+int engine_resolve_and_load_assets(EngineState *s) {
+    /*
+     * Support BOTH Memory Stick homebrew folder (ms0:/PSP/GAME/FNVPSP/data)
+     * AND UMD / ISO / CSO / ZSO disc images (disc0:/PSP_GAME/SYSDIR/data + relative "data").
+     */
+    const char *roots[3] = {
+        "data",
+        "disc0:/PSP_GAME/SYSDIR/data",
+        "ms0:/PSP/GAME/FNVPSP/data"
+    };
+    for (int i = 0; i < 3; i++) {
+        char probe[300];
+        snprintf(probe, sizeof(probe), "%s/world_index.pidx", roots[i]);
+        FILE *fp = fopen(probe, "rb");
+        if (fp) {
+            fclose(fp);
+            return engine_load_data_assets(s, roots[i]);
+        }
+    }
+    return engine_load_data_assets(s, "ms0:/PSP/GAME/FNVPSP/data");
 }
 
 int engine_load_data_assets(EngineState *s, const char *data_dir) {
@@ -434,26 +780,40 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
 
             if (h.plugin_count > 0) fseek(fi, (long)(h.plugin_count * sizeof(FnvPspPidxPlugin)), SEEK_CUR);
 
+            /* Merge extracted ESM cells onto iconic Mojave/DLC fast-travel entries */
             if (h.cell_count > 0) {
-                s->travel_cell_count = 0;
                 for (uint32_t ci = 0; ci < h.cell_count; ci++) {
                     FnvPspPidxCell c;
                     if (fread(&c, 1, sizeof(c), fi) != sizeof(c)) break;
                     const char *cn = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, c.name_str_id);
-                    if (ci == 0 && cn && cn[0]) {
-                        s->active_cell_id = c.form_id;
-                        snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", cn);
+                    if (ci == 0) s->active_cell_id = c.form_id;
+                    if (!cn || !cn[0]) continue;
+                    ZoneId cz = classify_zone_name(cn);
+                    int matched = 0;
+                    for (int ti = 0; ti < s->travel_cell_count; ti++) {
+                        if (s->travel_cells[ti].zone_id == (uint8_t)cz &&
+                            (strstr(s->travel_cells[ti].name, cn) || strstr(cn, "Goodsprings") || strstr(cn, "Primm") ||
+                             strstr(cn, "Novac") || strstr(cn, "Boulder") || strstr(cn, "Strip") ||
+                             strstr(cn, "Villa") || strstr(cn, "Sorrows") || strstr(cn, "Think Tank") ||
+                             strstr(cn, "Hopeville") || strstr(cn, "Gun Runners"))) {
+                            s->travel_cells[ti].form_id = c.form_id;
+                            s->travel_cells[ti].world_form_id = c.world_form_id;
+                            s->travel_cells[ti].refr_count = c.refr_count;
+                            matched = 1;
+                            break;
+                        }
                     }
-                    if (s->travel_cell_count < MAX_FAST_CELLS && cn && cn[0]) {
+                    if (!matched && s->travel_cell_count < MAX_FAST_CELLS) {
                         FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
                         memset(tc, 0, sizeof(*tc));
                         tc->form_id = c.form_id;
                         tc->world_form_id = c.world_form_id;
-                        snprintf(tc->name, sizeof(tc->name), "%s", cn);
+                        snprintf(tc->name, sizeof(tc->name), "%.35s", cn);
                         snprintf(tc->world_name, sizeof(tc->world_name), "Mojave / DLC");
                         tc->grid_x = c.grid_x;
                         tc->grid_y = c.grid_y;
                         tc->refr_count = c.refr_count;
+                        tc->zone_id = (uint8_t)cz;
                         tc->is_interior = (c.flags & FNVPSP_CELL_FLAG_INTERIOR) ? 1 : 0;
                     }
                 }
@@ -464,37 +824,32 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 FnvPspPidxEntity e;
                 if (fread(&e, 1, sizeof(e), fi) != sizeof(e)) break;
                 const char *en = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, e.name_str_id);
-                if (memcmp(e.rec_type, "WRLD", 4) == 0 && en && en[0]) {
-                    if (i < 4) snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "%s", en);
-                    for (int ti = 0; ti < s->travel_cell_count; ti++) {
-                        if (s->travel_cells[ti].world_form_id == e.form_id) {
-                            snprintf(s->travel_cells[ti].world_name, 28, "%s", en);
+                if (memcmp(e.rec_type, "QUST", 4) == 0 && en && en[0]) {
+                    if (s->manifest.quest_title_count < MAX_LOADED_QUESTS) {
+                        snprintf(s->manifest.quest_titles[s->manifest.quest_title_count++], 40, "%.39s", en);
+                    }
+                    int exists = 0;
+                    for (int qi = 0; qi < s->quest_count; qi++) {
+                        if (strcasecmp(s->quests[qi].title, en) == 0) {
+                            s->quests[qi].form_id = e.form_id;
+                            exists = 1;
+                            break;
                         }
                     }
-                } else if (memcmp(e.rec_type, "QUST", 4) == 0 && en && en[0]) {
-                    if (s->manifest.quest_title_count < MAX_LOADED_QUESTS) {
-                        uint32_t qi = s->manifest.quest_title_count;
-                        snprintf(s->manifest.quest_titles[qi], 40, "%s", en);
-                        FnvQuestState *q = &s->quests[qi];
+                    if (!exists && s->quest_count < MAX_LOADED_QUESTS) {
+                        FnvQuestState *q = &s->quests[s->quest_count++];
+                        memset(q, 0, sizeof(*q));
                         q->form_id = e.form_id;
-                        snprintf(q->title, sizeof(q->title), "%s", en);
-                        snprintf(q->objective, sizeof(q->objective), "Clear Powder Gangers (0/3)");
+                        snprintf(q->title, sizeof(q->title), "%.39s", en);
+                        snprintf(q->objective, sizeof(q->objective), "Explore the Mojave Wasteland");
                         q->stage = 10;
                         q->total_stages = (uint16_t)(e.metric_a > 0 ? e.metric_a : 2);
-                        q->active = (qi == 0) ? 1 : 0;
-                        q->completed = 0;
-                        s->manifest.quest_title_count++;
-                        s->quest_count = (int)s->manifest.quest_title_count;
                     }
                 } else if (memcmp(e.rec_type, "WEAP", 4) == 0 && en && en[0] && e.metric_a > 0) {
-                    int dup = 0;
-                    for (int wi = 0; wi < s->weapon_count; wi++) {
-                        if (strcasecmp(s->weapons[wi].name, en) == 0) { dup = 1; break; }
-                    }
-                    if (!dup) add_weapon(s, e.form_id, en, "9MM ROUNDS", e.metric_a, 18, 12, 34.0f, 0.28f, 8);
+                    engine_unlock_weapon(s, e.form_id, en, "9MM ROUNDS", e.metric_a, 18, 12, 34.0f, 0.28f, 8);
                 }
             }
-            if (s->quest_count > 0) quest_sync_active(s);
+            quest_sync_active(s);
         }
         fclose(fi);
     }
@@ -518,8 +873,8 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 dst->stat_a = ent.stat_a;
                 const char *nm = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, ent.name_str_id);
                 const char *mp = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, ent.model_str_id);
-                if (nm) snprintf(dst->name, sizeof(dst->name), "%s", nm);
-                if (mp) snprintf(dst->model_path, sizeof(dst->model_path), "%s", mp);
+                if (nm) snprintf(dst->name, sizeof(dst->name), "%.35s", nm);
+                if (mp) snprintf(dst->model_path, sizeof(dst->model_path), "%.63s", mp);
             }
         }
         fclose(fm);
@@ -542,11 +897,8 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     snprintf(path, sizeof(path), "%s/dialogue.pdlg", data_dir);
     dialogue_load_pdlg(s, path, str_blob, str_offsets, str_count, str_blob_sz);
 
-    /* Populate active cell props, XTEL doors, and NPCs directly from cell_refs.pref */
-    if (assets_populate_cell_from_pref(s, s->active_cell_id) == 0) {
-        int fallback_m = assets_load_pmdl_cached(s, "meshes/architecture/goodsprings_saloon.pmdl");
-        if (fallback_m >= 0 && s->prop_count > 0) s->props[0].model_idx = fallback_m;
-    }
+    /* Preload primary custom .pmdl so exterior streaming binds immediately */
+    assets_load_pmdl_cached(s, "meshes/architecture/goodsprings_saloon.pmdl");
 
     snprintf(path, sizeof(path), "%s/textures/landscape/mojave_sand.ptex", data_dir);
     if (assets_load_ptex_file(path, &s->ground_tex_hdr, &s->ground_tex_data) == 0) {
@@ -648,7 +1000,7 @@ static void fire_hipfire_shot(EngineState *s) {
             s->score_kills++;
             snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s ELIMINATED +75XP", e->name);
             s->vats.banner_timer = 1.2f;
-            quest_on_enemy_killed(s);
+            quest_on_named_kill(s, e->name);
         }
     }
 
@@ -671,7 +1023,6 @@ static void enemy_fire_at_player(EngineState *s, ActorEntity *e) {
     if (!physics_has_los(from, to, s->props, s->prop_count)) return;
 
     audio_play_sfx(SFX_GUNSHOT);
-    /* Every ~3rd enemy shot lands on target; alternates limbs so crippled-limb care matters */
     int hit = ((s->frame_count + e->stats.level) % 3 == 0);
     if (!hit) { to.x += 0.85f; to.y += 0.25f; }
     else {
@@ -780,6 +1131,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->swap_weapon_pressed) engine_swap_weapon(s);
             if (in->reload_pressed) engine_repair_active_weapon(s);
             if (in->interact_pressed) engine_use_radaway(s);
+        } else if (s->pipboy_tab == 2) {
+            /* DATA: Scroll & switch active tracked quest! */
+            if (in->part_next && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
+            if (in->part_prev && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->quest_count - 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
+            if ((in->interact_pressed || in->fire_pressed) && s->pipboy_cursor < s->quest_count) {
+                s->active_quest_idx = s->pipboy_cursor;
+                quest_sync_active(s);
+                audio_play_sfx(SFX_UI_TICK);
+            }
         } else if (s->pipboy_tab == 3) {
             if (in->part_next && s->travel_cell_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->travel_cell_count; audio_play_sfx(SFX_UI_TICK); }
             if (in->part_prev && s->travel_cell_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->travel_cell_count - 1) % s->travel_cell_count; audio_play_sfx(SFX_UI_TICK); }
@@ -941,7 +1301,6 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             e->walk_phase += dt * 5.2f;
             e->yaw = atan2f(s->player_pos.x - e->pos.x, -(s->player_pos.z - e->pos.z));
 
-            /* Active enemy return fire when within combat engagement range */
             float d_player = engine_dist3(e->pos, s->player_pos);
             if (d_player < 19.0f && !s->vats.executing) {
                 e->attack_cooldown -= dt;

@@ -177,7 +177,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text(74, 54, 3, acc, "FALLOUT");
     hud_text(82, 78, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 HYBRID PORT  V0.4.0");
+    hud_text(82, 98, 1, 0xFF78FF4Au, "PSP-2000/3000 HYBRID PORT  V0.5.0");
 
     hud_rect(60, 114, 360, 44, 0xC40A0806u);
     hud_frame(60, 114, 360, 44, acc);
@@ -197,7 +197,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
         if (s->title_cursor == 0) hud_rect(128, y0 - 3, 224, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
         else                      hud_rect(128, y1 - 3, 224, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
         hud_text(152, y0, 1, s->title_cursor == 0 ? 0xFFFFFFFFu : acc, "> CONTINUE SAVED GAME");
-        hud_text(152, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, "> NEW GAME (GOODSPRINGS)");
+        hud_text(152, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, "> NEW GAME (DOC MITCHELL)");
     } else {
         if (((int)(s->time_sec * 2.5f) & 1) == 0) {
             hud_text(132, 182, 1, 0xFFFFFFFFu, "PRESS [START] OR [R] TO PLAY");
@@ -533,30 +533,79 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(46, 186, 1, 0xFF78FF4Au, "[UP] STIM  [SQ] REPAIR(15C)  [ACT] RADAWAY  [TRI] SWAP");
         } else if (s->pipboy_tab == 2) {
-            snprintf(buf, sizeof(buf), "WORLD: %.26s  DOORS:%u", s->manifest.active_world, (unsigned)s->manifest.pref_door_count);
-            hud_text(46, 64, 1, 0xFFFFFFFFu, buf);
-            snprintf(buf, sizeof(buf), "CELLS:%u NPCS:%u WEAPS:%u Q:%u",
-                     (unsigned)s->manifest.cell_count, (unsigned)s->manifest.npc_count,
-                     (unsigned)s->manifest.weap_count, (unsigned)s->manifest.quest_count);
-            hud_text(46, 80, 1, acc, buf);
-            int qshow = s->quest_count < 5 ? s->quest_count : 5;
+            snprintf(buf, sizeof(buf), "QUESTS  CHIP:%s  DOORS:%u",
+                     s->has_platinum_chip ? "RECOVERED" : "STOLEN",
+                     (unsigned)s->manifest.pref_door_count);
+            hud_text(46, 63, 1, 0xFFFFFFFFu, buf);
+            snprintf(buf, sizeof(buf), "ACTIVE: %.36s", s->quest.objective);
+            hud_text(46, 76, 1, 0xFF78FF4Au, buf);
+            int qshow = s->quest_count < 6 ? s->quest_count : 6;
             for (int qi = 0; qi < qshow; qi++) {
-                snprintf(buf, sizeof(buf), "%c %.34s (STG %u)",
-                         (qi == s->active_quest_idx) ? '*' : '-', s->quests[qi].title, s->quests[qi].stage);
-                hud_text(46, 100 + qi * 14, 1, s->quests[qi].completed ? 0xFF78FF4Au : 0xFFFFFFFFu, buf);
+                int qy = 94 + qi * 14;
+                int sel = (qi == s->pipboy_cursor);
+                if (sel) hud_rect(42, qy - 2, 392, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+                snprintf(buf, sizeof(buf), "%c%c %-28s [%s]",
+                         sel ? '>' : ' ',
+                         (qi == s->active_quest_idx) ? '*' : ' ',
+                         s->quests[qi].title,
+                         s->quests[qi].completed ? "DONE" : "OPEN");
+                hud_text(46, qy, 1, s->quests[qi].completed ? 0xFF78FF4Au : (sel ? 0xFFFFFFFFu : acc), buf);
             }
+            hud_text(46, 188, 1, 0xFF78FF4Au, "[UP/DN] PICK   [R/ACT] TRACK QUEST");
         } else if (s->pipboy_tab == 3) {
-            hud_text(46, 64, 1, acc, "MOJAVE & DLC FAST TRAVEL");
-            int mshow = s->travel_cell_count < 7 ? s->travel_cell_count : 7;
-            for (int ci = 0; ci < mshow; ci++) {
-                int cy = 82 + ci * 14;
-                int sel = (ci == s->pipboy_cursor);
-                if (sel) hud_rect(42, cy - 2, 392, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
-                snprintf(buf, sizeof(buf), "%c %-20s [%.16s]",
-                         sel ? '>' : ' ', s->travel_cells[ci].name, s->travel_cells[ci].world_name);
-                hud_text(46, cy, 1, sel ? 0xFFFFFFFFu : acc, buf);
+            /* Interactive 2D Mojave Tactical Map (Left) + Fast Travel List (Right) */
+            int mx0 = 44, my0 = 64, mw = 166, mh = 120;
+            hud_rect(mx0, my0, mw, mh, 0xCC060C08u);
+            hud_frame(mx0, my0, mw, mh, dim);
+            hud_text(mx0 + 6, my0 + 4, 1, acc, "MOJAVE WASTELAND MAP");
+            /* Tactical grid lines */
+            for (int gx = 1; gx < 4; gx++) hud_rect(mx0 + (mw * gx) / 4, my0 + 14, 1, mh - 16, 0x3040A050u);
+            for (int gy = 1; gy < 4; gy++) hud_rect(mx0 + 2, my0 + 14 + ((mh - 16) * gy) / 4, mw - 4, 1, 0x3040A050u);
+
+            /* Plot Mojave Highway I-15 / US-95 route segments */
+            const int route_pts[5][2] = { {20, 64}, {24, 86}, {74, 72}, {78, 42}, {54, 22} };
+            for (int r = 0; r < 4; r++) {
+                int x1 = mx0 + 8 + (route_pts[r][0] * (mw - 16)) / 100;
+                int y1 = my0 + 16 + (route_pts[r][1] * (mh - 24)) / 100;
+                int x2 = mx0 + 8 + (route_pts[r + 1][0] * (mw - 16)) / 100;
+                int y2 = my0 + 16 + (route_pts[r + 1][1] * (mh - 24)) / 100;
+                for (int st = 0; st <= 12; st++) {
+                    int px = x1 + ((x2 - x1) * st) / 12;
+                    int py = y1 + ((y2 - y1) * st) / 12;
+                    hud_rect(px, py, 2, 2, 0x8042B6FFu);
+                }
             }
-            hud_text(46, 188, 1, 0xFF78FF4Au, "[UP/DN] PICK   [R/ACT] FAST TRAVEL");
+            /* Plot Mojave markers */
+            int qzone = quest_target_zone(s);
+            const char *short_lbl[6] = { "GS", "PRM", "NOV", "BC", "STRIP", "GRA" };
+            for (int ci = 0; ci < s->travel_cell_count; ci++) {
+                const FastTravelCell *tc = &s->travel_cells[ci];
+                if (!tc->on_mojave) continue;
+                int px = mx0 + 8 + ((int)tc->map_x * (mw - 16)) / 100;
+                int py = my0 + 16 + ((int)tc->map_y * (mh - 24)) / 100;
+                int is_here = ((int)tc->zone_id == (int)s->current_zone);
+                int is_q    = ((int)tc->zone_id == qzone);
+                int is_sel  = (ci == s->pipboy_cursor);
+                uint32_t mc = is_here ? 0xFFFFFFFFu : (is_q ? 0xFF78FF4Au : acc);
+                hud_rect(px - 3, py - 3, 7, 7, mc);
+                if (is_sel) hud_frame(px - 5, py - 5, 11, 11, 0xFFFFFFFFu);
+                if (tc->zone_id < 6) hud_text(px + 6, py - 3, 1, mc, short_lbl[tc->zone_id]);
+            }
+
+            /* Right-side Fast Travel List (Mojave + 5 DLC Worldspaces) */
+            hud_text(218, 64, 1, acc, "FAST TRAVEL (MOJAVE + DLC)");
+            int start = (s->pipboy_cursor >= 7) ? (s->pipboy_cursor - 6) : 0;
+            int shown = 0;
+            for (int ci = start; ci < s->travel_cell_count && shown < 8; ci++, shown++) {
+                int cy = 78 + shown * 13;
+                int sel = (ci == s->pipboy_cursor);
+                if (sel) hud_rect(216, cy - 2, 222, 11, (acc & 0x00FFFFFFu) | 0x45000000u);
+                const char *tag = ((int)s->travel_cells[ci].zone_id == (int)s->current_zone) ? "[HERE]" :
+                                  (((int)s->travel_cells[ci].zone_id == qzone) ? "[Q]" : "");
+                snprintf(buf, sizeof(buf), "%c %-18.18s %s", sel ? '>' : ' ', s->travel_cells[ci].name, tag);
+                hud_text(218, cy, 1, sel ? 0xFFFFFFFFu : acc, buf);
+            }
+            hud_text(46, 190, 1, 0xFF78FF4Au, "[UP/DN] PICK  [R/ACT] TRAVEL   [Q]=QUEST TARGET");
         } else {
             hud_text(46, 66, 1, acc, "PIP-BOY RADIO RECEIVER");
             const char *stations[3] = { "RADIO OFF", "RADIO NEW VEGAS (MR. NEW VEGAS)", "MOJAVE MUSIC RADIO" };

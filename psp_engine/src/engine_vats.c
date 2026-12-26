@@ -188,7 +188,7 @@ void engine_vats_update(EngineState *s, float dt) {
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s DOWN (%s +75XP)", e->name, is_crit ? "CRIT" : "HIT");
                     s->vats.banner_timer = 1.3f;
-                    quest_on_enemy_killed(s);
+                    quest_on_named_kill(s, e->name);
                 } else {
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s %s -%d%s", e->name, fnv_body_part_name(q.part), dmg, is_crit ? "!" : "");

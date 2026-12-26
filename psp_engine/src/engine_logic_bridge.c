@@ -11,7 +11,7 @@ const char *fnv_bridge_backend_name(void) {
 #ifdef FNVPSP_USE_UPSTREAM_DECOMP
     return "fnv_decomp (hybrid C++ linked)";
 #else
-    return "fnv_decomp-abi v4 (portable C)";
+    return "fnv_decomp-abi v5 (portable C)";
 #endif
 }
 
@@ -65,6 +65,7 @@ const char *fnv_faction_name(FnvFactionId fac) {
         case FNV_FAC_LEGION:        return "CAESAR'S LEGION";
         case FNV_FAC_STRIP:         return "NEW VEGAS STRIP";
         case FNV_FAC_BOOMERS:       return "BOOMERS";
+        case FNV_FAC_KHANS:         return "GREAT KHANS";
         default:                    return "MOJAVE";
     }
 }

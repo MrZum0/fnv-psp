@@ -14,13 +14,13 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.4.0")
+                    Text("FNV PSP Builder v0.5.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(runner.bundledEbootURL != nil ? "EBOOT.PBP embedded ✓" : "EBOOT.PBP missing")
+                    Text(runner.bundledEbootURL != nil ? "EBOOT.PBP + ISO/CSO/ZSO ✓" : "EBOOT.PBP missing")
                         .font(.caption2)
                         .foregroundStyle(runner.bundledEbootURL != nil ? .green : .orange)
                 }
@@ -273,6 +273,28 @@ struct ContentView: View {
     // MARK: - 4. Build Package
     private var buildView: some View {
         VStack(alignment: .leading, spacing: 16) {
+            SectionCard("Output Export Formats (Memory Stick Folder & UMD Disc Images)",
+                        subtitle: "Export as a standard PSP/GAME/FNVPSP folder, bootable UMD .ISO, zlib-compressed .CSO, or LZ4-compressed .ZSO (for CFW ms0:/ISO/ & PPSSPP).") {
+                HStack(spacing: 18) {
+                    Toggle("PSP Folder (PSP/GAME/FNVPSP)", isOn: $runner.exportFolder)
+                    Toggle(".CSO (zlib)", isOn: $runner.exportCSO)
+                    Toggle(".ZSO (LZ4)", isOn: $runner.exportZSO)
+                    Toggle(".ISO (UMD)", isOn: $runner.exportISO)
+                }
+                HStack(spacing: 12) {
+                    Text("Disc Image Base Name:")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextField("FalloutNewVegas_PSP", text: $runner.exportBaseName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 240)
+                    Toggle("Verify ISO/CSO/ZSO sectors after export", isOn: $runner.verifyDiscImages)
+                        .font(.caption)
+                }
+                Text("Disc images write into <Output>/ISO/<name>.{iso,cso,zso} with DISC_ID FNVP00001 and MEMSIZE=1 preserved. Saves remain on ms0:/PSP/SAVEDATA/FNVPSP000/.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             SectionCard("Actions") {
                 HStack(spacing: 12) {
                     Button {
@@ -349,6 +371,33 @@ struct ContentView: View {
                 }
             }
 
+            SectionCard("Standalone PSP Format Converter (Folder ↔ ISO / CSO / ZSO)",
+                        subtitle: "Integrated PSP Converter utility: repack any PSP homebrew folder (with EBOOT.PBP or PSP_GAME) or convert between .iso, .cso, and .zso.") {
+                HStack(spacing: 10) {
+                    TextField("Select a PSP game folder or .iso / .cso / .zso file...", text: $runner.converterSourcePath)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Choose…") {
+                        runner.pickConverterSource()
+                    }
+                    Picker("Target", selection: $runner.converterTargetFormat) {
+                        ForEach(DiscImageFormat.allCases) { fmt in
+                            Text(fmt.label).tag(fmt)
+                        }
+                    }
+                    .frame(width: 210)
+                    Button {
+                        runner.runStandaloneConversion()
+                    } label: {
+                        Label("Convert…", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(runner.isConverting || runner.converterSourcePath.isEmpty)
+                }
+                Text(runner.converterStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             SectionCard("Build Log") {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -371,30 +420,26 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & Honest Status
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.4.0)",
-                        subtitle: "Moving beyond a demo: interiors, doors, active combat, factions, perks, barter, saves, audio mixer & real .kf decoding.") {
+            SectionCard("Current Implementation Status (v0.5.0)",
+                        subtitle: "Original Mojave Act I Map & Storyline (Doc Mitchell → Goodsprings → Primm → Novac → Boulder City → New Vegas Strip & The Tops) + Multi-Format Folder / ISO / CSO / ZSO Exporter.") {
+                roadmapRow("Multi-Format PSP Exporter (Folder / ISO / CSO / ZSO)", "Working (v0.5)", .green,
+                           "Generates PSP/GAME/FNVPSP folders plus bootable UMD .iso, zlib .cso, and LZ4 .zso disc images + standalone converter.")
+                roadmapRow("Original Mojave Act I Map (6 Zones + 4 Interiors)", "Working (v0.5)", .green,
+                           "Distinct 3D layouts & landmarks: Doc Mitchell's House, Goodsprings, Prospector Saloon, Primm (Bison Steve + Vikki & Vance), Novac (Dinky T-Rex), Boulder City, New Vegas Strip (Lucky 38 + The Tops).")
+                roadmapRow("Main Story Chain & Side Quests", "Working (v0.5)", .green,
+                           "Ain't That a Kick in the Head → They Went That-a-Way → Benny confrontation for the Platinum Chip + Ghost Town Gunfight, My Kind of Town, Boulder City Showdown.")
+                roadmapRow("2D Mojave Pip-Boy World Map & Fast Travel", "Working (v0.5)", .green,
+                           "Interactive Mojave tactical map with I-15 / US-95 highways, quest objective markers, location discovery & 5 DLC zones.")
                 roadmapRow("Single Apple Silicon macOS .app Builder", "Working", .green,
-                           "Embeds native arm64 fnv-pipeline + cross-compiled PSP EBOOT.PBP + Cancel/Resume.")
+                           "Embeds arm64 fnv-pipeline, cross-compiled EBOOT.PBP (disc0:/ + ms0:/ aware), and psp_image_export.py.")
                 roadmapRow("SteamCMD Downloader & BSA v104 Extractor", "Working", .green,
                            "Official SteamCMD (AppID 22380 + 5 DLCs) + zlib extraction of DDS/NIF/KF/Audio.")
-                roadmapRow("DDS Swizzler + 16-Slot LRU VRAM Cache", "Working", .green,
-                           "PoT box downscale, 16B×8R GE swizzle (.ptex), embedded NIF tex binding & LRU EDRAM.")
-                roadmapRow("NIF Decimator + Real .kf Quaternion Decoder", "Working (v0.4)", .green,
-                           "Decimates meshes (.pmdl) & decodes real NiTransformData quat/trans keys (.panm).")
-                roadmapRow("ESM Story, Doors (XTEL) & FormID Map", "Working (v0.4)", .green,
-                           "Extracts .pidx, .ptxt, .pref (incl. XTEL doors), .pmap & dialogue.pdlg skill checks.")
-                roadmapRow("Multi-Mesh Cell Streamer & Interior Doors", "Working (v0.4)", .green,
-                           "Populates cell_refs.pref objects/NPCs; enter Prospector Saloon & exit to Mojave.")
-                roadmapRow("Core FNV RPG: Factions, Perks, Limbs & CND", "Working (v0.4)", .green,
-                           "Fame/Infamy titles, 8 perks, Skill-Point Level-Up, Limb CND/RAD, weapon CND & Repair.")
-                roadmapRow("Barter Trading, Multi-NPC Cast & Combat AI", "Working (v0.4)", .green,
-                           "Chet/Trudy barter, Doc Mitchell care, Victor/Sunny dialogue, active enemy return fire.")
-                roadmapRow("Memory Stick Save/Load & pspaudio Mixer", "Working (v0.4)", .green,
-                           "slot0.fnvsav Continue/Save/Load + 44.1kHz stereo SFX thread (gunfire/VATS/UI/LevelUp).")
-                roadmapRow("5-Tab Pip-Boy 3000 & Authentic FNV HUD", "Working (v0.4)", .green,
-                           "STATS/ITEMS/DATA/MAP/RADIO, scrolling compass, 3D V.A.T.S., Pause Save/Load menu.")
-                roadmapRow("Hardware Testing, MP3 Radio & GECK Script VM", "Next (v0.5)", .orange,
-                           "Real PSP/PPSSPP profiling, streamed MP3 radio/voice tracks & MIPS script interpreter.")
+                roadmapRow("DDS Swizzler, NIF Decimator & Real .kf Decoder", "Working", .green,
+                           "16B×8R GE swizzled .ptex, decimated .pmdl, and NiTransformData quaternion .panm curves.")
+                roadmapRow("Core FNV RPG: Factions, Perks, Barter, Limbs & Saves", "Working", .green,
+                           "Fame/Infamy titles, 8 perks, Level-Up, Barter (Chet/Trudy/Cliff/Layla), Limb CND/RAD, persistent ms0:/ saves & pspaudio SFX.")
+                roadmapRow("Hardware Testing, MP3 Radio & GECK Script VM", "Next (v0.6)", .orange,
+                           "Real PSP/PPSSPP profiling, streamed MP3 radio/voice playback & clean-room MIPS GECK script VM.")
             }
         }
     }

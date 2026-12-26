@@ -114,6 +114,22 @@ enum HudThemeOption: Int, CaseIterable, Identifiable {
     }
 }
 
+enum DiscImageFormat: String, CaseIterable, Identifiable {
+    case cso = "cso"
+    case zso = "zso"
+    case iso = "iso"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .cso: return ".CSO (zlib Compressed)"
+        case .zso: return ".ZSO (LZ4 Fast Decompress)"
+        case .iso: return ".ISO (Uncompressed UMD)"
+        }
+    }
+}
+
 struct ScannedPlugin: Codable, Identifiable {
     var id: String { esm }
     let esm: String

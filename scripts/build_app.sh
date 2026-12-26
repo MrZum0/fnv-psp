@@ -44,6 +44,10 @@ swiftc \
 
 cp "$ROOT/pipeline_core/fnv-pipeline" "$RES_DIR/fnv-pipeline"
 chmod +x "$RES_DIR/fnv-pipeline"
+if [ -f "$ROOT/scripts/psp_image_export.py" ]; then
+    cp "$ROOT/scripts/psp_image_export.py" "$RES_DIR/psp_image_export.py"
+    chmod +x "$RES_DIR/psp_image_export.py"
+fi
 if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
     cp "$ROOT/psp_engine/EBOOT.PBP" "$RES_DIR/EBOOT.PBP"
 fi
@@ -73,9 +77,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.4.0</string>
+    <string>0.5.0</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>6</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>

@@ -341,6 +341,10 @@ void engine_gfx_render_frame(const EngineState *s) {
                 /* Interactive cell-transition door trim */
                 draw_box_local((Vec3){ p->pos.x, p->scale.y, p->pos.z },
                                (Vec3){ p->scale.x + 0.25f, 0.18f, p->scale.z + 0.1f }, 0.0f, p->yaw, 0xFF42B6FFu);
+            } else if (p->kind == 7) {
+                /* Illuminated Strip / Dinky / Casino neon accent highlight */
+                draw_box_local((Vec3){ p->pos.x, p->pos.y + p->scale.y + 0.08f, p->pos.z },
+                               (Vec3){ p->scale.x * 0.92f, 0.16f, p->scale.z * 0.92f }, 0.0f, p->yaw, 0xFF80F0FFu);
             }
         }
     }
@@ -353,6 +357,11 @@ void engine_gfx_render_frame(const EngineState *s) {
         if (!e->active) continue;
         int is_vats_sel = (s->vats.active && s->vats.target_idx == i);
         uint32_t tc = e->is_hostile ? 0xFF313D88u : 0xFF4D6B4Bu;
+        if (strstr(e->name, "BENNY")) tc = 0xFFD8D8D8u;           /* Iconic checkered suit! */
+        else if (strstr(e->name, "VICTOR") || strstr(e->name, "YES MAN") || strstr(e->name, "SECURITRON"))
+            tc = 0xFF788490u;                                      /* Steel Securitron chassis */
+        else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE"))
+            tc = 0xFF46627Au;                                      /* NCR khaki / 1st Recon */
         if (e->dying) tc = 0xFF3B3B3Bu;
         else if (e->hit_flash_timer > 0.0f) tc = 0xFF4040FFu;
         else if (is_vats_sel) tc = 0xFF45FF70u;

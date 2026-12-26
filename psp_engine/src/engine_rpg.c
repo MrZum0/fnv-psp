@@ -26,14 +26,20 @@ void rpg_open_barter(EngineState *s, const char *vendor_name) {
     BarterState *b = &s->barter;
     memset(b, 0, sizeof(*b));
     b->active = 1;
-    snprintf(b->vendor_name, sizeof(b->vendor_name), "%s", vendor_name ? vendor_name : "CHET");
-    b->vendor_caps = 420;
-    add_stock(b, "STIMPAK",        FNV_ITEM_AID,  4, 0.0f,  50);
-    add_stock(b, "RADAWAY",        FNV_ITEM_AID,  3, 0.5f,  40);
-    add_stock(b, "DOCTOR'S BAG",   FNV_ITEM_AID,  2, 1.0f,  65);
-    add_stock(b, "9MM ROUNDS",     FNV_ITEM_AMMO, 30, 0.02f, 2);
-    add_stock(b, "5.56MM ROUNDS",  FNV_ITEM_AMMO, 24, 0.03f, 3);
-    add_stock(b, "20 GAUGE SHELL", FNV_ITEM_AMMO, 16, 0.05f, 3);
+    snprintf(b->vendor_name, sizeof(b->vendor_name), "%.27s", vendor_name ? vendor_name : "CHET");
+    b->vendor_caps = 550;
+    if (vendor_name && strstr(vendor_name, "CLIFF")) {
+        add_stock(b, "THAT GUN (5.56)",  FNV_ITEM_WEAPON, 1,  4.5f, 150);
+    } else if (vendor_name && strstr(vendor_name, "VENDORTRON")) {
+        add_stock(b, "COWBOY REPEATER",  FNV_ITEM_WEAPON, 1,  5.0f, 180);
+    }
+    add_stock(b, "STIMPAK",             FNV_ITEM_AID,    4,  0.0f,  50);
+    add_stock(b, "SUNSET SARSAPARILLA", FNV_ITEM_AID,    4,  0.5f,  15);
+    add_stock(b, "RADAWAY",             FNV_ITEM_AID,    3,  0.5f,  40);
+    add_stock(b, "DOCTOR'S BAG",        FNV_ITEM_AID,    2,  1.0f,  65);
+    add_stock(b, "9MM ROUNDS",          FNV_ITEM_AMMO,  30,  0.02f,  2);
+    add_stock(b, "5.56MM ROUNDS",       FNV_ITEM_AMMO,  24,  0.03f,  3);
+    add_stock(b, "20 GAUGE SHELL",      FNV_ITEM_AMMO,  16,  0.05f,  3);
     audio_play_sfx(SFX_UI_TICK);
 }
 
@@ -53,9 +59,17 @@ int rpg_barter_buy_selected(EngineState *s) {
 
     s->player_stats.caps -= price;
     b->vendor_caps += price;
-    FnvInventoryItem bought = *it;
-    bought.quantity = batch;
-    fnv_inv_add(&s->inventory, &bought);
+    if (it->kind == FNV_ITEM_WEAPON) {
+        if (strstr(it->name, "THAT GUN")) {
+            engine_unlock_weapon(s, 0x000E2C86u, "THAT GUN (5.56)", "5.56MM ROUNDS", 30, 18, 5, 42.0f, 0.28f, 22);
+        } else if (strstr(it->name, "COWBOY")) {
+            engine_unlock_weapon(s, 0x0008F21Au, "COWBOY REPEATER", "5.56MM ROUNDS", 34, 21, 7, 50.0f, 0.36f, 15);
+        }
+    } else {
+        FnvInventoryItem bought = *it;
+        bought.quantity = batch;
+        fnv_inv_add(&s->inventory, &bought);
+    }
     it->quantity -= batch;
     audio_play_sfx(SFX_UI_TICK);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "BOUGHT %dX %s (-%d CAPS)", batch, it->name, price);
