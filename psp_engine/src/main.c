@@ -41,6 +41,7 @@ int main(void) {
 
     static EngineState g_state;
     engine_init_defaults(&g_state);
+    engine_audio_init();
     engine_gfx_init(); /* Init GU & VRAM texture cache before loading .ptex assets */
     engine_load_data_assets(&g_state, "ms0:/PSP/GAME/FNVPSP/data");
 
@@ -71,6 +72,7 @@ int main(void) {
     }
 
     engine_free_assets(&g_state);
+    engine_audio_shutdown();
     engine_gfx_shutdown();
     sceKernelExitGame();
     return 0;

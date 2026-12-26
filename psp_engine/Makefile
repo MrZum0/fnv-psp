@@ -3,11 +3,14 @@
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.3)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.4)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \
        src/engine_logic_bridge.o \
+       src/engine_audio.o \
+       src/engine_save.o \
+       src/engine_rpg.o \
        src/engine_assets.o \
        src/engine_dialogue.o \
        src/engine_physics.o \
@@ -25,7 +28,7 @@ CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
 LIBDIR =
-LIBS = -lpspgum -lpspgu -lpsppower -lpspctrl -lpspdisplay -lm
+LIBS = -lpspgum -lpspgu -lpspaudio -lpsppower -lpspctrl -lpspdisplay -lm
 
 EXTRA_TARGETS = EBOOT.PBP
 

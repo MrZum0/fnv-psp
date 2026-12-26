@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <dirent.h>
+#include <math.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <zlib.h>
@@ -742,6 +743,21 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     write_sub(&buf, &len, "NAME", &npc_base, 4);
     write_sub(&buf, &len, "DATA", adata, sizeof(adata));
     write_rec(f, "ACHR", base_id + 21, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Emit DOOR definition + REFR with XTEL teleport link into Prospector Saloon interior */
+    write_sub(&buf, &len, "EDID", "SaloonDoor01", 13);
+    write_sub(&buf, &len, "FULL", "Prospector Saloon", 18);
+    write_rec(f, "DOOR", base_id + 40, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    uint32_t door_base = base_id + 40;
+    uint32_t xtel_dest = base_id + 99;
+    float ddata[6] = { -6.0f, 0.0f, -6.2f, 0.0f, 0.0f, 0.0f };
+    write_sub(&buf, &len, "NAME", &door_base, 4);
+    write_sub(&buf, &len, "XTEL", &xtel_dest, 4);
+    write_sub(&buf, &len, "DATA", ddata, sizeof(ddata));
+    write_rec(f, "REFR", base_id + 41, buf, (uint32_t)len, 0);
     free(buf);
     fclose(f);
 }
@@ -814,8 +830,44 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     snprintf(kf_path, sizeof(kf_path), "%s/forward_walk.kf", chars_dir);
     FILE *kfp = fopen(kf_path, "wb");
     if (kfp) {
-        const char *kf = "Gamebryo File Format, Version 20.2.0.7\nNiControllerSequence Forward\n";
-        fwrite(kf, 1, strlen(kf), kfp);
+        /* Build a genuine binary NIF v20.2.0.7 .kf file with 6 real NiTransformData blocks */
+        const char *hdr = "Gamebryo File Format, Version 20.2.0.7\n";
+        fwrite(hdr, 1, strlen(hdr), kfp);
+        wr_u32(kfp, 0x14020007u);
+        fputc(1, kfp);
+        wr_u32(kfp, 11);
+        wr_u32(kfp, 6); /* 6 NiTransformData blocks (pelvis, torso, head, l_leg, r_leg, r_arm) */
+        wr_u32(kfp, 34);
+        fputc(0, kfp); fputc(0, kfp); fputc(0, kfp);
+        wr_u16(kfp, 1);
+        const char *tn = "NiTransformData";
+        wr_u32(kfp, (uint32_t)strlen(tn));
+        fwrite(tn, 1, strlen(tn), kfp);
+        for (int b = 0; b < 6; b++) wr_u16(kfp, 0);
+        /* Each block: 4 rot keys (8 + 4*20 = 88B) + 4 trans keys (8 + 4*16 = 72B) = 160 bytes */
+        for (int b = 0; b < 6; b++) wr_u32(kfp, 160);
+        const char *sname = "Forward";
+        wr_u32(kfp, 1); wr_u32(kfp, (uint32_t)strlen(sname));
+        wr_u32(kfp, (uint32_t)strlen(sname)); fwrite(sname, 1, strlen(sname), kfp);
+        wr_u32(kfp, 0); /* num_groups */
+        const float pitch_amps[6] = { 0.0f, 0.08f, 0.0f, 0.62f, -0.62f, 0.22f };
+        const float y_amps[6]     = { 0.06f, 0.0f, 0.03f, 0.0f, 0.0f, 0.0f };
+        for (int b = 0; b < 6; b++) {
+            wr_u32(kfp, 4); wr_u32(kfp, 1); /* 4 linear quaternion keys */
+            for (int k = 0; k < 4; k++) {
+                float ph = (float)k * 1.5707963f;
+                float rx = sinf(ph) * pitch_amps[b];
+                float qw = cosf(rx * 0.5f), qx = sinf(rx * 0.5f);
+                wr_f32(kfp, (float)k * 0.25f);
+                wr_f32(kfp, qw); wr_f32(kfp, qx); wr_f32(kfp, 0.0f); wr_f32(kfp, 0.0f);
+            }
+            wr_u32(kfp, 4); wr_u32(kfp, 1); /* 4 linear translation keys */
+            for (int k = 0; k < 4; k++) {
+                float ph = (float)k * 1.5707963f;
+                wr_f32(kfp, (float)k * 0.25f);
+                wr_f32(kfp, 0.0f); wr_f32(kfp, fabsf(sinf(ph)) * y_amps[b]); wr_f32(kfp, 0.0f);
+            }
+        }
         fclose(kfp);
     }
 

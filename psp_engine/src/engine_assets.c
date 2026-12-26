@@ -2,12 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 /*
- * Streaming Asset Manager (v0.3.0):
- *  - Loads world_assets.pmap (FormID -> display name + .pmdl path)
- *  - Loads .pmdl meshes & embedded .ptex diffuse textures into LRU VRAM cache
- *  - Manages worldspace atmosphere palettes & fast-travel cell streaming
+ * Streaming Asset & Cell Reference Populator (v0.4.0):
+ *  - Looks up FormIDs in world_assets.pmap (STAT, NPC_, CREA, CONT, WEAP, DOOR)
+ *  - Dynamically caches up to 24 .pmdl meshes + embedded .ptex diffuse textures
+ *  - Instantiates multiple placed cell_refs.pref objects, doors (XTEL), and NPCs
  */
 
 const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id) {
@@ -76,7 +77,6 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->indices = idx;
     m->tex_slot = -1;
 
-    /* Try loading & uploading the embedded diffuse .ptex referenced inside .pmdl */
 #ifdef TARGET_PSP
     if (mh.texture_name[0]) {
         char tp[512];
@@ -98,25 +98,30 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
 }
 
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name) {
-    /* ABGR packed for PSP GU */
+    if (s->in_interior) {
+        s->sky_abgr    = 0xFF182234u; /* Warm dimly lit Saloon wood interior */
+        s->fog_abgr    = 0xFF182234u;
+        s->ground_abgr = 0xFF283A52u;
+        return;
+    }
     s->sky_abgr    = 0xFF6B9EC8u; /* Mojave Afternoon Amber Sky */
     s->fog_abgr    = 0xFF6B9EC8u;
     s->ground_abgr = 0xFF4F82B0u;
 
     if ((world_name && strstr(world_name, "Sierra")) || (cell_name && strstr(cell_name, "Villa"))) {
-        s->sky_abgr    = 0xFF282068u; /* Dead Money Crimson Cloud */
+        s->sky_abgr    = 0xFF282068u;
         s->fog_abgr    = 0xFF282068u;
         s->ground_abgr = 0xFF323244u;
     } else if ((world_name && strstr(world_name, "Zion")) || (cell_name && strstr(cell_name, "Sorrows"))) {
-        s->sky_abgr    = 0xFFD49E5Au; /* Honest Hearts Bright Canyon Sky */
+        s->sky_abgr    = 0xFFD49E5Au;
         s->fog_abgr    = 0xFFC29C6Cu;
         s->ground_abgr = 0xFF4B70A2u;
     } else if ((world_name && strstr(world_name, "Big MT")) || (cell_name && strstr(cell_name, "Think Tank"))) {
-        s->sky_abgr    = 0xFF5A2A1Au; /* Old World Blues Electric Night */
+        s->sky_abgr    = 0xFF5A2A1Au;
         s->fog_abgr    = 0xFF4A251Au;
         s->ground_abgr = 0xFF4A4A52u;
     } else if ((world_name && strstr(world_name, "Divide")) || (cell_name && strstr(cell_name, "Hopeville"))) {
-        s->sky_abgr    = 0xFF303846u; /* Lonesome Road Ash Storm */
+        s->sky_abgr    = 0xFF303846u;
         s->fog_abgr    = 0xFF2D3644u;
         s->ground_abgr = 0xFF3C4048u;
     }
@@ -143,37 +148,112 @@ void assets_populate_travel_defaults(EngineState *s) {
     }
 }
 
-int engine_travel_to_cell(EngineState *s, int travel_idx) {
-    if (travel_idx < 0 || travel_idx >= s->travel_cell_count) return -1;
-    s->active_travel_idx = travel_idx;
-    FastTravelCell *tc = &s->travel_cells[travel_idx];
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", tc->name);
-    snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "%s", tc->world_name);
-    assets_apply_cell_atmosphere(s, tc->world_name, tc->name);
+/*
+ * Populate active cell props, doors, and NPCs from real extracted cell_refs.pref + world_assets.pmap.
+ * Returns number of real refs bound into the scene.
+ */
+int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
+    if (s->cell_ref_count <= 0) return 0;
 
-    /* Reset player gently to cell arrival point */
-    s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 8.0f;
-    s->cam_yaw = 0.0f;
+    /* Compute centroid & coordinate scale (Gamebryo uses ~64 units/meter when raw > 100) */
+    double cx = 0.0, cz = 0.0;
+    float max_abs = 0.0f;
+    int match_n = 0;
+    for (int i = 0; i < s->cell_ref_count; i++) {
+        if (cell_form_id != 0 && s->cell_refs[i].cell_form_id != cell_form_id) continue;
+        cx += s->cell_refs[i].pos[0];
+        cz += s->cell_refs[i].pos[2];
+        float ax = fabsf(s->cell_refs[i].pos[0]), az = fabsf(s->cell_refs[i].pos[2]);
+        if (ax > max_abs) max_abs = ax;
+        if (az > max_abs) max_abs = az;
+        match_n++;
+    }
+    if (match_n == 0) return 0;
+    float unit_scale = (max_abs > 120.0f) ? (1.0f / 64.0f) : 1.0f;
+    float ox = (max_abs > 120.0f) ? (float)(cx / match_n) : 0.0f;
+    float oz = (max_abs > 120.0f) ? (float)(cz / match_n) : 0.0f;
 
-    /* Try resolving matching real cell_refs.pref entries via world_assets.pmap */
-    int matched = 0;
-    for (int i = 0; i < s->cell_ref_count && matched < 4; i++) {
+    int bound = 0;
+    for (int i = 0; i < s->cell_ref_count; i++) {
         const FnvPspCellRef *cr = &s->cell_refs[i];
-        if (cr->cell_form_id != tc->form_id) continue;
+        if (cell_form_id != 0 && cr->cell_form_id != cell_form_id) continue;
+
+        float px = (cr->pos[0] - ox) * unit_scale;
+        float pz = (cr->pos[2] - oz) * unit_scale;
+        if (px < -20.0f) px = -20.0f;
+        if (px > 20.0f) px = 20.0f;
+        if (pz < -22.0f) pz = -22.0f;
+        if (pz > 16.0f) pz = 16.0f;
+
+        const AssetMapEntryRam *am = assets_lookup_form(s, cr->base_form_id);
+        char am_name[36];
+        am_name[0] = '\0';
+        if (am && am->name[0]) {
+            strncpy(am_name, am->name, sizeof(am_name) - 1);
+            am_name[sizeof(am_name) - 1] = '\0';
+        }
         if (cr->kind == FNVPSP_REF_KIND_STATIC) {
-            const AssetMapEntryRam *am = assets_lookup_form(s, cr->base_form_id);
-            if (am && am->model_path[0]) {
-                int mslot = assets_load_pmdl_cached(s, am->model_path);
-                if (mslot >= 0 && s->prop_count > 0) {
-                    s->props[0].model_idx = mslot;
-                    matched++;
+            int mslot = (am && am->model_path[0]) ? assets_load_pmdl_cached(s, am->model_path) : -1;
+            if (mslot >= 0 && bound == 0 && s->prop_count > 0) {
+                s->props[0].model_idx = mslot;
+                bound++;
+            } else if (mslot >= 0 && s->prop_count < MAX_PROPS) {
+                WorldProp *p = &s->props[s->prop_count++];
+                memset(p, 0, sizeof(*p));
+                p->pos.x = px; p->pos.y = 0.0f; p->pos.z = pz;
+                float sc = (cr->scale > 0.2f && cr->scale < 4.0f) ? cr->scale : 1.0f;
+                p->scale.x = 3.2f * sc; p->scale.y = 2.6f * sc; p->scale.z = 3.2f * sc;
+                p->yaw = cr->rot[1];
+                p->color = 0xFF4C6B8Au;
+                p->kind = 0;
+                p->model_idx = mslot;
+                if (am_name[0]) snprintf(p->label, sizeof(p->label), "%.31s", am_name);
+                bound++;
+            }
+        } else if (cr->kind == FNVPSP_REF_KIND_DOOR && s->prop_count < MAX_PROPS) {
+            /* Update existing saloon door if nearby or spawn a new interactive XTEL door */
+            int updated = 0;
+            for (int pi = 0; pi < s->prop_count; pi++) {
+                if (s->props[pi].kind == 6 && s->props[pi].dest_cell_id == 0) {
+                    s->props[pi].dest_cell_id = cr->dest_form_id;
+                    if (am_name[0]) snprintf(s->props[pi].label, sizeof(s->props[pi].label), "%.31s", am_name);
+                    updated = 1;
+                    bound++;
+                    break;
                 }
+            }
+            if (!updated) {
+                WorldProp *p = &s->props[s->prop_count++];
+                memset(p, 0, sizeof(*p));
+                p->pos.x = px; p->pos.y = 0.0f; p->pos.z = pz;
+                p->scale.x = 1.2f; p->scale.y = 2.2f; p->scale.z = 0.35f;
+                p->yaw = cr->rot[1];
+                p->color = 0xFF34567Au;
+                p->kind = 6;
+                p->model_idx = -1;
+                p->dest_cell_id = cr->dest_form_id;
+                snprintf(p->label, sizeof(p->label), "%.31s", am_name[0] ? am_name : "INTERIOR DOOR");
+                bound++;
+            }
+        } else if (cr->kind == FNVPSP_REF_KIND_NPC && am_name[0]) {
+            /* Label NPC slots with real ESM NPC names if not already present */
+            int exists = 0;
+            for (int ei = 0; ei < s->enemy_count; ei++) {
+                if (strcasecmp(s->enemies[ei].name, am_name) == 0) { exists = 1; break; }
+            }
+            if (!exists && s->enemy_count < MAX_ENEMIES) {
+                ActorEntity *e = &s->enemies[s->enemy_count++];
+                memset(e, 0, sizeof(*e));
+                e->active = 1;
+                e->is_hostile = 0;
+                snprintf(e->name, sizeof(e->name), "%.23s", am_name);
+                e->pos.x = px; e->pos.y = 0.0f; e->pos.z = pz;
+                e->home_x = px; e->home_z = pz;
+                e->stats.hp = 120; e->stats.hp_max = 120; e->stats.dt = 4;
+                e->stats.level = (am && am->stat_a > 0) ? am->stat_a : 2;
+                bound++;
             }
         }
     }
-
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "FAST TRAVELED: %.22s", tc->name);
-    s->vats.banner_timer = 1.6f;
-    s->pipboy_open = 0;
-    return 0;
+    return bound;
 }

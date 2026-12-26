@@ -19,9 +19,7 @@ static int find_next_alive_hostile(const EngineState *s, int start_idx, int dir)
     for (int step = 0; step < s->enemy_count; step++) {
         idx = (idx + dir + s->enemy_count) % s->enemy_count;
         const ActorEntity *e = &s->enemies[idx];
-        if (e->active && !e->dying && e->is_hostile && e->stats.hp > 0) {
-            return idx;
-        }
+        if (e->active && !e->dying && e->is_hostile && e->stats.hp > 0) return idx;
     }
     return -1;
 }
@@ -41,6 +39,7 @@ static void spawn_tracer(EngineState *s, Vec3 from, Vec3 to, int is_crit) {
             s->tracers[i].b = to;
             s->tracers[i].ttl = 0.14f;
             s->tracers[i].is_crit = is_crit;
+            s->tracers[i].from_enemy = 0;
             return;
         }
     }
@@ -51,6 +50,7 @@ void engine_vats_toggle(EngineState *s) {
     if (s->vats.active) {
         s->vats.active = 0;
         s->vats.queue_count = 0;
+        audio_play_sfx(SFX_VATS_OUT);
         return;
     }
     int best = find_next_alive_hostile(s, -1, 1);
@@ -59,7 +59,6 @@ void engine_vats_toggle(EngineState *s) {
         s->vats.banner_timer = 1.2f;
         return;
     }
-    /* Prefer nearest visible hostile with line-of-sight */
     Vec3 eye = { s->player_pos.x, s->player_pos.y + 1.45f, s->player_pos.z };
     float best_d = 1e9f;
     for (int i = 0; i < s->enemy_count; i++) {
@@ -76,12 +75,13 @@ void engine_vats_toggle(EngineState *s) {
     s->vats.queue_count = 0;
     s->vats.exec_cursor = 0;
     s->vats.exec_timer = 0.0f;
+    audio_play_sfx(SFX_VATS_IN);
 }
 
 void engine_vats_cycle_target(EngineState *s, int dir) {
     if (!s->vats.active || s->vats.executing) return;
     int next = find_next_alive_hostile(s, s->vats.target_idx, dir >= 0 ? 1 : -1);
-    if (next >= 0) s->vats.target_idx = next;
+    if (next >= 0) { s->vats.target_idx = next; audio_play_sfx(SFX_UI_TICK); }
 }
 
 void engine_vats_cycle_part(EngineState *s, int dir) {
@@ -90,6 +90,7 @@ void engine_vats_cycle_part(EngineState *s, int dir) {
     if (p < 0) p = FNV_PART_COUNT - 1;
     if (p >= FNV_PART_COUNT) p = 0;
     s->vats.selected_part = (FnvBodyPart)p;
+    audio_play_sfx(SFX_UI_TICK);
 }
 
 void engine_vats_queue_or_execute(EngineState *s) {
@@ -113,6 +114,7 @@ void engine_vats_queue_or_execute(EngineState *s) {
         q->part = s->vats.selected_part;
         q->hit_chance = hit;
         q->ap_cost = cost;
+        audio_play_sfx(SFX_UI_TICK);
         if (ap_remaining_after_queue(s) < cost || s->vats.queue_count == MAX_VATS_QUEUE) {
             s->vats.active = 0;
             s->vats.executing = 1;
@@ -148,6 +150,12 @@ void engine_vats_update(EngineState *s, float dt) {
     if (s->player_stats.ap >= q.ap_cost) s->player_stats.ap -= q.ap_cost;
     else s->player_stats.ap = 0;
 
+    if (s->player_ammo > 0) s->player_ammo--;
+    if (s->weapon.condition > 2.0f) {
+        s->weapon.condition -= 0.45f;
+        s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
+    }
+
     if (q.enemy_idx >= 0 && q.enemy_idx < s->enemy_count) {
         ActorEntity *e = &s->enemies[q.enemy_idx];
         if (e->active && !e->dying && e->stats.hp > 0) {
@@ -158,16 +166,19 @@ void engine_vats_update(EngineState *s, float dt) {
                 s->vats.banner_timer = 0.9f;
                 return;
             }
+            audio_play_sfx(SFX_GUNSHOT);
             int roll = (int)(vats_rand_u32() % 100u);
             if (roll < q.hit_chance) {
                 int crit_chance = s->player_stats.special[6] + s->weapon.crit_bonus_pct;
                 int is_crit = ((int)(vats_rand_u32() % 100u) < crit_chance) ? 1 : 0;
-                int dmg = fnv_calc_damage_after_dt_dr(s->weapon.base_damage, &e->stats, q.part, is_crit);
+                int eff = fnv_calc_weapon_eff_damage(&s->weapon, &s->player_stats);
+                int dmg = fnv_calc_damage_after_dt_dr(eff, &e->stats, q.part, is_crit);
                 e->stats.hp -= dmg;
                 e->hit_flash_timer = 0.18f;
                 e->stagger_timer = 0.35f;
                 s->hit_marker_timer = 0.20f;
                 s->player_recoil = 1.0f;
+                audio_play_sfx(SFX_HIT);
                 spawn_tracer(s, muzzle, aim, is_crit);
                 if (e->stats.hp <= 0) {
                     e->stats.hp = 0;

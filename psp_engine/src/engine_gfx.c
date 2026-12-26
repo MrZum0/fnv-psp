@@ -337,6 +337,10 @@ void engine_gfx_render_frame(const EngineState *s) {
             if (p->kind == 1) {
                 draw_box_local((Vec3){ p->pos.x, p->scale.y * 0.65f, p->pos.z },
                                (Vec3){ 3.0f, 2.2f, 3.0f }, 0.0f, p->yaw, 0xFF425E7Du);
+            } else if (p->kind == 6) {
+                /* Interactive cell-transition door trim */
+                draw_box_local((Vec3){ p->pos.x, p->scale.y, p->pos.z },
+                               (Vec3){ p->scale.x + 0.25f, 0.18f, p->scale.z + 0.1f }, 0.0f, p->yaw, 0xFF42B6FFu);
             }
         }
     }
@@ -362,7 +366,8 @@ void engine_gfx_render_frame(const EngineState *s) {
     for (int i = 0; i < MAX_TRACERS; i++) {
         if (!s->tracers[i].active) continue;
         ColorVert *lv = (ColorVert *)sceGuGetMemory(2 * sizeof(ColorVert));
-        uint32_t tc = s->tracers[i].is_crit ? 0xFF40FFFFu : 0xFF70D8FFu;
+        uint32_t tc = s->tracers[i].from_enemy ? 0xFF3540FFu :
+                      (s->tracers[i].is_crit ? 0xFF40FFFFu : 0xFF70D8FFu);
         lv[0] = (ColorVert){ tc, s->tracers[i].a.x, s->tracers[i].a.y, s->tracers[i].a.z };
         lv[1] = (ColorVert){ tc, s->tracers[i].b.x, s->tracers[i].b.y, s->tracers[i].b.z };
         sceGumDrawArray(GU_LINES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 2, 0, lv);

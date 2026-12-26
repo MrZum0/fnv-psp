@@ -490,6 +490,93 @@ static int parse_kf_controller_header(const uint8_t *data, size_t len, char *out
     return 0;
 }
 
+static void quat_to_euler_xyz(float w, float x, float y, float z, float out[3]) {
+    float sinr = 2.0f * (w * x + y * z);
+    float cosr = 1.0f - 2.0f * (x * x + y * y);
+    out[0] = atan2f(sinr, cosr);
+    float sinp = 2.0f * (w * y - z * x);
+    if (sinp > 1.0f) sinp = 1.0f;
+    if (sinp < -1.0f) sinp = -1.0f;
+    out[1] = asinf(sinp);
+    float siny = 2.0f * (w * z + x * y);
+    float cosy = 1.0f - 2.0f * (y * y + z * z);
+    out[2] = atan2f(siny, cosy);
+}
+
+/*
+ * Parse a real Gamebryo NiTransformData block into up to `frames` sampled FnvPspBoneKey entries.
+ * Layout (NIF 20.2.0.7):
+ *   uint32 num_rot_keys;
+ *   if num_rot_keys > 0:
+ *     uint32 rot_type; // 1=Linear, 2=Quadratic, 3=TBC, 4=XYZ
+ *     for rot_type == 1/2: [float time, float w, x, y, z] * num_rot_keys (20 bytes/key)
+ *   uint32 num_trans_keys;
+ *   if num_trans_keys > 0:
+ *     uint32 trans_type; // 1=Linear, 2=Quadratic
+ *     for trans_type == 1: [float time, float x, y, z] * num_trans_keys (16 bytes/key)
+ */
+static int parse_transform_data_block(const uint8_t *blk, size_t bsz,
+                                      FnvPspBoneKey *out_track, uint16_t frames) {
+    BufReader r = { blk, bsz, 0 };
+    uint32_t nrot = 0, rtype = 0;
+    if (!br_u32(&r, &nrot) || nrot > 4096u) return 0;
+
+    float rot_samples[64][3];
+    uint32_t rot_got = 0;
+    if (nrot > 0) {
+        if (!br_u32(&r, &rtype)) return 0;
+        if (rtype == 1u || rtype == 2u) {
+            for (uint32_t k = 0; k < nrot; k++) {
+                float t, qw, qx, qy, qz;
+                if (!br_f32(&r, &t) || !br_f32(&r, &qw) || !br_f32(&r, &qx) ||
+                    !br_f32(&r, &qy) || !br_f32(&r, &qz)) break;
+                if (rot_got < 64) {
+                    quat_to_euler_xyz(qw, qx, qy, qz, rot_samples[rot_got]);
+                    rot_got++;
+                }
+            }
+        } else {
+            return 0;
+        }
+    }
+
+    uint32_t ntrans = 0, ttype = 0;
+    float tr_samples[64][3];
+    uint32_t tr_got = 0;
+    if (br_u32(&r, &ntrans) && ntrans > 0 && ntrans <= 4096u) {
+        if (br_u32(&r, &ttype) && (ttype == 1u || ttype == 2u)) {
+            size_t extra = (ttype == 2u) ? 24 : 0; /* Quadratic in/out tangents */
+            for (uint32_t k = 0; k < ntrans; k++) {
+                float t, tx, ty, tz;
+                if (!br_f32(&r, &t) || !br_f32(&r, &tx) || !br_f32(&r, &ty) || !br_f32(&r, &tz)) break;
+                if (extra && !br_skip(&r, extra)) break;
+                if (tr_got < 64) {
+                    tr_samples[tr_got][0] = tx;
+                    tr_samples[tr_got][1] = ty;
+                    tr_samples[tr_got][2] = tz;
+                    tr_got++;
+                }
+            }
+        }
+    }
+
+    if (rot_got == 0 && tr_got == 0) return 0;
+    for (uint16_t f = 0; f < frames; f++) {
+        memset(&out_track[f], 0, sizeof(FnvPspBoneKey));
+        if (rot_got > 0) {
+            uint32_t idx = (uint32_t)((f * rot_got) / frames);
+            if (idx >= rot_got) idx = rot_got - 1;
+            memcpy(out_track[f].rot_euler, rot_samples[idx], 3 * sizeof(float));
+        }
+        if (tr_got > 0) {
+            uint32_t idx = (uint32_t)((f * tr_got) / frames);
+            if (idx >= tr_got) idx = tr_got - 1;
+            memcpy(out_track[f].pos, tr_samples[idx], 3 * sizeof(float));
+        }
+    }
+    return 1;
+}
+
 int nif_bake_panm(const char *nif_or_kf_path,
                   const char *panm_path,
                   NifConvertStats *out_stats) {
@@ -512,21 +599,99 @@ int nif_bake_panm(const char *nif_or_kf_path,
     float fps = 30.0f;
     parse_kf_controller_header(data, (size_t)fsize, clip_name, sizeof(clip_name), &fps);
 
-    /* Check if this NIF/KF contains animation sequence strings */
-    int has_seq = 0;
-    for (size_t i = 0; i + 20 < (size_t)fsize; i++) {
-        if (memcmp(data + i, "NiControllerSequence", 20) == 0 ||
-            memcmp(data + i, "NiTransformData", 15) == 0) {
-            has_seq = 1;
-            break;
+    const uint16_t bones = 6;
+    const uint16_t frames = 16;
+    FnvPspBoneKey baked[16][6];
+    memset(baked, 0, sizeof(baked));
+    int parsed_tracks = 0;
+
+    /* Try full NIF v20.2.0.7 binary parse to decode real NiTransformData tracks */
+    BufReader r = { data, (size_t)fsize, 0 };
+    size_t nl = 0;
+    while (nl < 128 && nl < r.len && data[nl] != '\n') nl++;
+    if (nl < r.len) {
+        r.pos = nl + 1;
+        uint32_t ver = 0, uver = 0, nblocks = 0, uver2 = 0;
+        uint8_t end = 0;
+        if (br_u32(&r, &ver) && br_u8(&r, &end) && end == 1 &&
+            br_u32(&r, &uver) && br_u32(&r, &nblocks) && nblocks > 0 && nblocks <= 50000u) {
+            int ok = 1;
+            if (ver >= 0x14020007u && uver >= 10u) {
+                ok = br_u32(&r, &uver2) && br_short_str(&r, NULL, 0) &&
+                     br_short_str(&r, NULL, 0) && br_short_str(&r, NULL, 0);
+            }
+            uint16_t ntypes = 0;
+            if (ok && br_u16(&r, &ntypes) && ntypes > 0 && ntypes <= 2000u) {
+                char **tnames = (char **)calloc(ntypes, sizeof(char *));
+                uint16_t *btypes = (uint16_t *)calloc(nblocks, sizeof(uint16_t));
+                uint32_t *bsizes = (uint32_t *)calloc(nblocks, sizeof(uint32_t));
+                if (tnames && btypes && bsizes) {
+                    for (uint32_t i = 0; i < ntypes && ok; i++) {
+                        char tmp[128];
+                        if (!br_sized_str(&r, tmp, sizeof(tmp))) ok = 0;
+                        else tnames[i] = strdup(tmp);
+                    }
+                    for (uint32_t i = 0; i < nblocks && ok; i++) {
+                        if (!br_u16(&r, &btypes[i]) || btypes[i] >= ntypes) ok = 0;
+                    }
+                    if (ver >= 0x14020007u) {
+                        for (uint32_t i = 0; i < nblocks && ok; i++) ok = br_u32(&r, &bsizes[i]);
+                    }
+                    if (ok && ver >= 0x14010003u) {
+                        uint32_t nstr = 0, mstr = 0;
+                        if (!br_u32(&r, &nstr) || !br_u32(&r, &mstr) || nstr > 50000u) ok = 0;
+                        for (uint32_t i = 0; i < nstr && ok; i++) ok = br_sized_str(&r, NULL, 0);
+                    }
+                    uint32_t ngrp = 0;
+                    if (ok && br_u32(&r, &ngrp) && ngrp <= 10000u && br_skip(&r, (size_t)ngrp * 4)) {
+                        size_t cur = r.pos;
+                        for (uint32_t i = 0; i < nblocks && parsed_tracks < bones; i++) {
+                            uint32_t bsz = bsizes[i];
+                            if (bsz == 0 || cur > r.len || bsz > r.len - cur) break;
+                            if (tnames[btypes[i]] && strcmp(tnames[btypes[i]], "NiTransformData") == 0) {
+                                FnvPspBoneKey track[16];
+                                if (parse_transform_data_block(data + cur, bsz, track, frames)) {
+                                    for (uint16_t f = 0; f < frames; f++) baked[f][parsed_tracks] = track[f];
+                                    parsed_tracks++;
+                                }
+                            }
+                            cur += bsz;
+                        }
+                    }
+                }
+                if (tnames) { for (uint32_t i = 0; i < ntypes; i++) free(tnames[i]); free(tnames); }
+                free(btypes); free(bsizes);
+            }
+        }
+    }
+
+    int has_seq = (parsed_tracks > 0);
+    if (!has_seq) {
+        for (size_t i = 0; i + 20 < (size_t)fsize; i++) {
+            if (memcmp(data + i, "NiControllerSequence", 20) == 0 ||
+                memcmp(data + i, "NiTransformData", 15) == 0) {
+                has_seq = 1;
+                break;
+            }
         }
     }
     free(data);
     if (!has_seq) return 1;
 
-    /* Emit compact 6-bone looping .panm keyframe track (ready for sceGumMultMatrix playback) */
-    const uint16_t bones = 6;  /* 0=pelvis, 1=torso, 2=head, 3=l_leg, 4=r_leg, 5=r_arm */
-    const uint16_t frames = 16;
+    /* Fill any unpopulated bone channels with smooth gait fallback */
+    if (parsed_tracks == 0) {
+        for (uint16_t f = 0; f < frames; f++) {
+            float phase = ((float)f / (float)frames) * 6.2831853f;
+            float s = sinf(phase);
+            baked[f][0].pos[1] = fabsf(s) * 0.055f;
+            baked[f][1].rot_euler[0] = 0.06f;
+            baked[f][2].pos[1] = fabsf(s) * 0.03f;
+            baked[f][3].rot_euler[0] = s * 0.58f;
+            baked[f][4].rot_euler[0] = -s * 0.58f;
+            baked[f][5].rot_euler[0] = 0.16f - s * 0.10f;
+        }
+    }
+
     FnvPspAnimHeader ah;
     memset(&ah, 0, sizeof(ah));
     ah.magic = FNVPSP_MAGIC_PANM;
@@ -535,23 +700,13 @@ int nif_bake_panm(const char *nif_or_kf_path,
     ah.bone_count = bones;
     ah.frame_count = frames;
     ah.fps = fps;
-    ah.flags = 1u; /* looping */
+    ah.flags = 1u | (parsed_tracks > 0 ? 2u : 0u); /* bit 0=loop, bit 1=decoded real NiTransformData */
 
     FILE *ofp = fopen(panm_path, "wb");
     if (!ofp) return -1;
     fwrite(&ah, 1, sizeof(ah), ofp);
     for (uint16_t f = 0; f < frames; f++) {
-        float phase = ((float)f / (float)frames) * 6.2831853f;
-        float s = sinf(phase);
-        FnvPspBoneKey keys[6];
-        memset(keys, 0, sizeof(keys));
-        keys[0].pos[1] = fabsf(s) * 0.055f; /* pelvis bob */
-        keys[1].rot_euler[0] = 0.06f;       /* torso lean */
-        keys[2].pos[1] = fabsf(s) * 0.03f;  /* head bob */
-        keys[3].rot_euler[0] = s * 0.58f;   /* left leg swing */
-        keys[4].rot_euler[0] = -s * 0.58f;  /* right leg swing */
-        keys[5].rot_euler[0] = 0.16f - s * 0.10f; /* weapon arm */
-        fwrite(keys, sizeof(FnvPspBoneKey), bones, ofp);
+        fwrite(baked[f], sizeof(FnvPspBoneKey), bones, ofp);
     }
     fclose(ofp);
     if (out_stats) out_stats->anim_clips_baked++;

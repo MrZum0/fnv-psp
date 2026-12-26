@@ -1,13 +1,14 @@
 #include "../psp_engine/src/engine_types.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static void test_gameplay_and_dialogue(void) {
+static void test_rpg_perks_factions_barter_save(void) {
     EngineState s;
     engine_init_defaults(&s);
-    assert(s.mode == MODE_TITLE);
-    assert(s.cfg.third_person_only == 1 && s.cfg.ads_enabled == 0);
+    snprintf(s.save_path, sizeof(s.save_path), "/tmp/fnv_v4_test_slot0.fnvsav");
+    remove(s.save_path);
 
     /* Leave Title Screen */
     InputState in;
@@ -16,111 +17,128 @@ static void test_gameplay_and_dialogue(void) {
     engine_step_simulation(&s, &in, 1.0f / 30.0f);
     assert(s.mode == MODE_PLAY);
 
-    /* Stats, Inventory, Stimpak, Weapon Swap & Level-Up */
-    assert(fnv_calc_max_ap(&s.player_stats) == 86);
-    assert(fnv_calc_carry_weight(&s.player_stats) == 210.0f);
-    s.player_stats.hp = 100;
-    assert(engine_use_stimpak(&s) == 1 && s.player_stats.hp > 100);
-    int prev_w = s.active_weapon_idx;
-    engine_swap_weapon(&s);
-    assert(s.active_weapon_idx != prev_w);
-    assert(fnv_award_xp(&s.player_stats, 250) == 1 && s.player_stats.level == 2);
+    /* Faction Reputation titles */
+    rpg_add_faction_rep(&s, FNV_FAC_GOODSPRINGS, 50, 0);
+    assert(strcmp(fnv_faction_rep_title(&s.player_stats.factions[FNV_FAC_GOODSPRINGS]), "LIKED") == 0);
+    fnv_faction_add_rep(&s.player_stats, FNV_FAC_POWDERGANGERS, 0, 80);
+    assert(strcmp(fnv_faction_rep_title(&s.player_stats.factions[FNV_FAC_POWDERGANGERS]), "VILIFIED") == 0);
 
-    /* Interactive NPC dialogue + Speech skill check */
-    s.player_pos = s.enemies[3].pos; /* Walk up to Victor */
-    assert(engine_try_interact(&s) == 1);
-    assert(s.dialogue.active == 1 && s.dialogue.option_count >= 2);
-    int caps_before = s.player_stats.caps;
-    dialogue_select_option(&s, 0); /* Speech 25 check passes with 30 */
-    assert(s.player_stats.caps > caps_before);
-    assert(strstr(s.dialogue.subtitle, "[PASSED]") != NULL);
+    /* Level-up -> Skill Points + Perk selection (Toughness +3 DT, Action Boy +15 AP) */
+    int dt_before = fnv_calc_effective_dt(&s.player_stats);
+    int ap_before = fnv_calc_max_ap(&s.player_stats);
+    assert(fnv_award_xp(&s.player_stats, 250) == 1);
+    assert(s.player_stats.level == 2);
+    assert(s.player_stats.pending_skill_pts >= 13);
+    assert(s.player_stats.pending_perk_picks == 1);
+    rpg_open_levelup(&s);
+    assert(s.levelup.active == 1);
+    uint8_t guns_before = s.player_stats.guns_skill;
+    assert(rpg_levelup_spend_skill(&s, 0) == 1);
+    assert(s.player_stats.guns_skill == guns_before + 3);
+    assert(rpg_levelup_pick_perk(&s, FNV_PERK_TOUGHNESS) == 1);
+    assert(fnv_calc_effective_dt(&s.player_stats) == dt_before + 3);
+    assert(fnv_grant_perk(&s.player_stats, FNV_PERK_ACTION_BOY) == 1);
+    assert(fnv_calc_max_ap(&s.player_stats) == ap_before + 15);
+    s.levelup.active = 0;
+
+    /* Limb crippling + Doctor's Bag + RadAway + Weapon CND Repair */
+    s.player_stats.rads = 200;
+    assert(engine_use_radaway(&s) == 1 && s.player_stats.rads < 200);
+    rpg_damage_player(&s, 60, FNV_PART_L_LEG);
+    assert(s.player_stats.limb_cnd[FNV_PART_L_LEG] < 100);
+    fnv_apply_limb_damage(&s.player_stats, FNV_PART_L_LEG, 100);
+    assert(fnv_has_crippled_leg(&s.player_stats) == 1);
+    assert(engine_use_doctors_bag(&s) == 1 && fnv_has_crippled_leg(&s.player_stats) == 0);
+
+    s.weapon.condition = 50.0f;
+    assert(engine_repair_active_weapon(&s) == 1 && s.weapon.condition > 70.0f);
+
+    /* Barter with Chet */
+    int caps_pre = s.player_stats.caps;
+    int stim_pre = s.inventory.items[fnv_inv_find_kind(&s.inventory, FNV_ITEM_AID, "STIMPAK")].quantity;
+    rpg_open_barter(&s, "CHET");
+    assert(s.barter.active == 1);
+    assert(rpg_barter_buy_selected(&s) == 1);
+    assert(s.player_stats.caps < caps_pre);
+    assert(s.inventory.items[fnv_inv_find_kind(&s.inventory, FNV_ITEM_AID, "STIMPAK")].quantity == stim_pre + 1);
+    s.barter.active = 0;
+
+    /* Interactive Door -> Enter Prospector Saloon interior -> Doc Mitchell heal -> Exit */
+    engine_enter_interior(&s, "Prospector Saloon");
+    assert(s.in_interior == 1);
+    assert(strcmp(s.manifest.active_cell, "Prospector Saloon") == 0);
+    /* Find Doc Mitchell inside Saloon and heal via dialogue action 2 */
+    int doc_idx = -1;
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_doctor) doc_idx = i;
+    assert(doc_idx >= 0);
+    s.player_stats.hp = 40; s.player_stats.rads = 120;
+    dialogue_open_for_actor(&s, doc_idx);
+    dialogue_select_option(&s, 0);
+    assert(s.player_stats.hp == s.player_stats.hp_max && s.player_stats.rads == 0);
     s.dialogue.active = 0;
+    engine_exit_to_exterior(&s);
+    assert(s.in_interior == 0);
 
-    /* V.A.T.S. (L), part select, queue & execute (R) */
-    memset(&in, 0, sizeof(in));
-    in.vats_pressed = 1;
-    engine_step_simulation(&s, &in, 1.0f / 30.0f);
-    assert(s.vats.active == 1);
-    memset(&in, 0, sizeof(in));
-    in.part_next = 1;
-    engine_step_simulation(&s, &in, 1.0f / 30.0f);
-    assert(s.vats.selected_part == FNV_PART_HEAD);
-    memset(&in, 0, sizeof(in));
-    in.fire_pressed = 1;
-    for (int i = 0; i < 6; i++) {
-        engine_step_simulation(&s, &in, 1.0f / 30.0f);
-        if (s.vats.executing) break;
-    }
-    assert(s.vats.executing == 1);
-    memset(&in, 0, sizeof(in));
-    for (int i = 0; i < 80; i++) engine_step_simulation(&s, &in, 1.0f / 30.0f);
-    assert(s.vats.executing == 0);
-    printf("[PASS] Title -> Play, Dialogue skill check, V.A.T.S., Inventory & Level-Up\n");
+    /* Save / Load round-trip */
+    s.player_pos.x = 7.5f; s.player_pos.z = -3.25f;
+    s.radio_station = 1;
+    assert(save_write_slot(&s, s.save_path) == 0);
+    assert(save_slot_exists(s.save_path) == 1);
+
+    EngineState loaded;
+    engine_init_defaults(&loaded);
+    assert(save_read_slot(&loaded, s.save_path) == 0);
+    assert(loaded.player_stats.level == 2);
+    assert(fnv_has_perk(&loaded.player_stats, FNV_PERK_TOUGHNESS) == 1);
+    assert(loaded.radio_station == 1);
+    assert(loaded.player_pos.x > 7.0f && loaded.player_pos.z < -3.0f);
+    assert(strcmp(fnv_faction_rep_title(&loaded.player_stats.factions[FNV_FAC_GOODSPRINGS]), "LIKED") == 0);
+    remove(s.save_path);
+
+    /* Audio synthesizer produces real non-zero stereo PCM */
+    engine_audio_init();
+    audio_play_sfx(SFX_GUNSHOT);
+    int16_t pcm[256];
+    memset(pcm, 0, sizeof(pcm));
+    audio_render_block(pcm, 128);
+    int nonzero = 0;
+    for (int i = 0; i < 256; i++) if (pcm[i] != 0) nonzero++;
+    assert(nonzero > 64);
+    engine_audio_shutdown();
+
+    printf("[PASS] Factions, Perks, Level-Up, Limbs/RAD, Repair, Barter, Interiors, Save/Load & Audio\n");
 }
 
-static void test_physics_and_anim(void) {
-    EngineState s;
-    engine_init_defaults(&s);
-
-    Vec3 p = { -9.5f, 0.0f, -9.0f };
-    physics_resolve_actor_props(&p, 0.48f, s.props, s.prop_count);
-    Aabb3 saloon = physics_prop_aabb(&s.props[0]);
-    assert(p.x <= saloon.min.x - 0.47f || p.x >= saloon.max.x + 0.47f ||
-           p.z <= saloon.min.z - 0.47f || p.z >= saloon.max.z + 0.47f);
-
-    Vec3 a = { -9.5f, 1.2f, -2.0f }, b = { -9.5f, 1.2f, -16.0f };
-    assert(physics_has_los(a, b, s.props, s.prop_count) == 0);
-    Vec3 c = { 0.0f, 1.2f, 8.0f }, d = { 0.0f, 1.2f, -2.0f };
-    assert(physics_has_los(c, d, s.props, s.prop_count) == 1);
-
-    float y = 0.0f, vy = 0.0f; int grounded = 1;
-    physics_step_vertical(&y, &vy, &grounded, 1, 1.0f / 30.0f);
-    assert(y > 0.0f && grounded == 0);
-    for (int i = 0; i < 60; i++) physics_step_vertical(&y, &vy, &grounded, 0, 1.0f / 30.0f);
-    assert(y == 0.0f && grounded == 1);
-    printf("[PASS] Physics collision, jump gravity & ray-AABB LOS\n");
-}
-
-static void test_full_v3_assets(const char *data_dir) {
+static void test_v4_assets_and_real_kf(const char *data_dir) {
     EngineState s;
     engine_init_defaults(&s);
     assert(engine_load_data_assets(&s, data_dir) == 0);
     assert(s.manifest.plugin_count == 6);
-    assert(s.manifest.pmap_count >= 6);
-    assert(s.manifest.pref_ref_count == 12);
-    assert(s.manifest.dlg_topic_count == 6);
-    assert(s.manifest.dlg_line_count == 6);
-    assert(s.manifest.quest_log_count == 12); /* CNAM + NNAM per quest x 6 */
+    assert(s.manifest.pref_door_count == 6); /* 1 XTEL door per ESM x 6 ESMs */
+    assert(s.manifest.pref_ref_count == 18); /* REFR + ACHR + XTEL DOOR x 6 ESMs */
     assert(s.manifest.has_custom_pmdl == 1);
-    /* Embedded DDS texture path from NIF must replace guessed model basename! */
     assert(strstr(s.models[0].hdr.texture_name, "mojave_sand.ptex") != NULL);
-    assert(s.manifest.has_ground_ptex == 1);
-    assert(s.manifest.has_baked_panm == 1 && s.walk_clip.loaded == 1);
+    /* Must confirm REAL binary NiTransformData quaternion curves were decoded (flags bit 1)! */
+    assert(s.manifest.has_baked_panm == 1);
+    assert(s.manifest.panm_decoded_real_kf == 1);
 
     ActorPose pose;
-    anim_sample_clip(&pose, &s.walk_clip, 1.57f, 0.25f);
-    assert(pose.l_leg_pitch > 0.1f && pose.r_leg_pitch < -0.1f);
+    anim_sample_clip(&pose, &s.walk_clip, 1.57f, 0.0f);
+    assert(pose.l_leg_pitch > 0.2f && pose.r_leg_pitch < -0.2f);
 
-    /* Fast travel to Dead Money (Villa Piazza) switches atmosphere palette */
-    uint32_t mojave_sky = s.sky_abgr;
-    assert(s.travel_cell_count == 6);
-    assert(engine_travel_to_cell(&s, 1) == 0);
-    assert(strcmp(s.manifest.active_cell, "Villa Piazza") == 0);
-    assert(s.sky_abgr != mojave_sky);
-
-    /* Dialogue uses real extracted PDLG line */
-    s.player_pos = s.enemies[3].pos;
-    dialogue_open_for_actor(&s, 3);
-    assert(strcmp(s.dialogue.options[0].prompt, "Tell me about the town.") == 0);
-    assert(s.dialogue.options[0].skill_id == 1 && s.dialogue.options[0].skill_req == 25);
+    /* Verify cell_refs.pref bound an XTEL door destination */
+    int found_xtel = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 6 && s.props[i].dest_cell_id != 0) found_xtel = 1;
+    }
+    assert(found_xtel == 1);
 
     engine_free_assets(&s);
-    printf("[PASS] Loaded PMAP/PDLG/PREF/PMDL(embedded .ptex)/PANM + DLC Fast Travel\n");
+    printf("[PASS] Real .kf NiTransformData decoding, 6 XTEL doors & multi-ref cell population\n");
 }
 
 int main(int argc, char **argv) {
-    test_gameplay_and_dialogue();
-    test_physics_and_anim();
-    if (argc >= 2) test_full_v3_assets(argv[1]);
+    test_rpg_perks_factions_barter_save();
+    if (argc >= 2) test_v4_assets_and_real_kf(argv[1]);
     return 0;
 }

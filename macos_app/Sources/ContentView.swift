@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.3.0")
+                    Text("FNV PSP Builder v0.4.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -371,32 +371,30 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & Honest Status
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.3.0)",
-                        subtitle: "Authentic FNV UI, story/dialogue extraction, asset FormID streaming, embedded NIF textures & baked .panm animations.") {
+            SectionCard("Current Implementation Status (v0.4.0)",
+                        subtitle: "Moving beyond a demo: interiors, doors, active combat, factions, perks, barter, saves, audio mixer & real .kf decoding.") {
                 roadmapRow("Single Apple Silicon macOS .app Builder", "Working", .green,
                            "Embeds native arm64 fnv-pipeline + cross-compiled PSP EBOOT.PBP + Cancel/Resume.")
-                roadmapRow("SteamCMD Interactive Downloader", "Working", .green,
-                           "Launches official SteamCMD (AppID 22380 + Steam Guard); zero credential storage.")
-                roadmapRow("BSA v104 Reader (DDS / NIF / KF / Audio)", "Working (v0.3)", .green,
-                           "Extracts textures, models, animation keyframes (.kf) & audio with zlib inflation.")
-                roadmapRow("DDS Downscaler & 16-Slot LRU VRAM Cache", "Working (v0.3)", .green,
-                           "Box-filters to PoT, swizzles 16B×8R into .ptex, LRU eviction inside PSP EDRAM.")
-                roadmapRow("NIF v20.2.0.7 + Embedded Tex + .panm Baker", "Working (v0.3)", .green,
-                           "Decimates meshes, reads real embedded diffuse paths, bakes .kf/.nif -> .panm.")
-                roadmapRow("ESM Story, Dialogue & FormID Map (.pdlg/.pmap)", "Working (v0.3)", .green,
-                           "Extracts DIAL/INFO/CTDA checks, QUST logs, MODL FormID map & cell_refs.pref.")
-                roadmapRow("FNV Title, Scrolling Compass & 3D V.A.T.S.", "Working (v0.3)", .green,
-                           "Authentic bracketed HP/AP HUD, compass ticks/pips, projected V.A.T.S. brackets.")
-                roadmapRow("Interactive Dialogue & 4-Tab Pip-Boy Fast Travel", "Working (v0.3)", .green,
-                           "Typewriter NPC dialogue w/ skill checks, STATS|ITEMS|DATA|MAP & DLC palettes.")
-                roadmapRow("Parallel Audio Optimizer (-nostdin)", "Working", .green,
-                           "8-worker posix_spawn ffmpeg pool with 15s watchdog timeout & skip-existing resume.")
-                roadmapRow("Havok Replacement v1 (Capsule / AABB / LOS)", "Working", .green,
-                           "Sliding collision, jump gravity & ray-AABB cover blocking for gunfire & V.A.T.S.")
-                roadmapRow("Full Retail Cell Geometry Population", "Next (v0.4)", .yellow,
-                           "Instantiate all cell_refs.pref statics/actors + multi-mesh lighting per cell.")
-                roadmapRow("GECK Script VM & Voice/Radio Audio Streaming", "Planned", .orange,
-                           "Clean-room MIPS bytecode interpreter + PSP MP3/AT3 streaming ring buffer.")
+                roadmapRow("SteamCMD Downloader & BSA v104 Extractor", "Working", .green,
+                           "Official SteamCMD (AppID 22380 + 5 DLCs) + zlib extraction of DDS/NIF/KF/Audio.")
+                roadmapRow("DDS Swizzler + 16-Slot LRU VRAM Cache", "Working", .green,
+                           "PoT box downscale, 16B×8R GE swizzle (.ptex), embedded NIF tex binding & LRU EDRAM.")
+                roadmapRow("NIF Decimator + Real .kf Quaternion Decoder", "Working (v0.4)", .green,
+                           "Decimates meshes (.pmdl) & decodes real NiTransformData quat/trans keys (.panm).")
+                roadmapRow("ESM Story, Doors (XTEL) & FormID Map", "Working (v0.4)", .green,
+                           "Extracts .pidx, .ptxt, .pref (incl. XTEL doors), .pmap & dialogue.pdlg skill checks.")
+                roadmapRow("Multi-Mesh Cell Streamer & Interior Doors", "Working (v0.4)", .green,
+                           "Populates cell_refs.pref objects/NPCs; enter Prospector Saloon & exit to Mojave.")
+                roadmapRow("Core FNV RPG: Factions, Perks, Limbs & CND", "Working (v0.4)", .green,
+                           "Fame/Infamy titles, 8 perks, Skill-Point Level-Up, Limb CND/RAD, weapon CND & Repair.")
+                roadmapRow("Barter Trading, Multi-NPC Cast & Combat AI", "Working (v0.4)", .green,
+                           "Chet/Trudy barter, Doc Mitchell care, Victor/Sunny dialogue, active enemy return fire.")
+                roadmapRow("Memory Stick Save/Load & pspaudio Mixer", "Working (v0.4)", .green,
+                           "slot0.fnvsav Continue/Save/Load + 44.1kHz stereo SFX thread (gunfire/VATS/UI/LevelUp).")
+                roadmapRow("5-Tab Pip-Boy 3000 & Authentic FNV HUD", "Working (v0.4)", .green,
+                           "STATS/ITEMS/DATA/MAP/RADIO, scrolling compass, 3D V.A.T.S., Pause Save/Load menu.")
+                roadmapRow("Hardware Testing, MP3 Radio & GECK Script VM", "Next (v0.5)", .orange,
+                           "Real PSP/PPSSPP profiling, streamed MP3 radio/voice tracks & MIPS script interpreter.")
             }
         }
     }

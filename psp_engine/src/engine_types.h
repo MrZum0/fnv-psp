@@ -5,24 +5,35 @@
 #include "../../common/fnvpsp_formats.h"
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
 
-#define MAX_ENEMIES       16
-#define MAX_PROPS         24
-#define MAX_TRACERS       12
+#define MAX_ENEMIES       20
+#define MAX_PROPS         64
+#define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
 #define MAX_LOADED_QUESTS 8
 #define MAX_WEAPONS       8
-#define MAX_LOADED_MODELS 12
-#define MAX_CELL_REFS     64
-#define MAX_ASSET_MAP     256
+#define MAX_LOADED_MODELS 24
+#define MAX_CELL_REFS     512
+#define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS    16
-#define MAX_DLG_TOPICS    16
-#define MAX_DLG_LINES     32
 #define MAX_DLG_CHOICES   4
+#define MAX_VENDOR_STOCK  8
 
 typedef enum GameMode {
     MODE_TITLE = 0,
     MODE_PLAY  = 1
 } GameMode;
+
+typedef enum SfxId {
+    SFX_GUNSHOT  = 0,
+    SFX_VATS_IN  = 1,
+    SFX_VATS_OUT = 2,
+    SFX_UI_TICK  = 3,
+    SFX_HIT      = 4,
+    SFX_STIMPAK  = 5,
+    SFX_RELOAD   = 6,
+    SFX_LEVELUP  = 7,
+    SFX_DOOR     = 8
+} SfxId;
 
 typedef struct Vec3 {
     float x, y, z;
@@ -56,7 +67,7 @@ typedef enum AnimState {
 typedef struct BakedAnimClip {
     int              loaded;
     FnvPspAnimHeader hdr;
-    FnvPspBoneKey   *keys; /* frame_count * bone_count */
+    FnvPspBoneKey   *keys;
 } BakedAnimClip;
 
 typedef struct ControlConfig {
@@ -97,14 +108,18 @@ typedef struct WorldProp {
     Vec3     scale;
     float    yaw;
     uint32_t color;
-    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate */
+    int      kind;          /* 0=building, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door */
     int      model_idx;     /* -1 = procedural box, >=0 = loaded .pmdl */
     int      looted;
+    uint32_t dest_cell_id;  /* for kind == 6 doors */
+    char     label[32];     /* door / container display label */
 } WorldProp;
 
 typedef struct ActorEntity {
     int           active;
     int           is_hostile;
+    int           is_vendor;
+    int           is_doctor;
     int           dying;
     float         death_timer;
     char          name[24];
@@ -128,6 +143,7 @@ typedef struct BulletTracer {
     Vec3  a, b;
     float ttl;
     int   is_crit;
+    int   from_enemy;
 } BulletTracer;
 
 typedef struct VatsQueuedShot {
@@ -146,7 +162,7 @@ typedef struct VatsState {
     VatsQueuedShot queue[MAX_VATS_QUEUE];
     int            exec_cursor;
     float          exec_timer;
-    char           last_banner[52];
+    char           last_banner[56];
     float          banner_timer;
 } VatsState;
 
@@ -174,6 +190,7 @@ typedef struct FastTravelCell {
     char     world_name[28];
     int16_t  grid_x, grid_y;
     uint16_t refr_count;
+    uint8_t  is_interior;
     uint32_t sky_abgr;
     uint32_t fog_abgr;
     uint32_t ground_abgr;
@@ -185,11 +202,12 @@ typedef struct DlgOptionRam {
     uint8_t skill_id;   /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
     uint8_t skill_req;
     uint8_t closes;
-    uint8_t grants_xp;
+    uint8_t action;     /* 0=none, 1=open_barter, 2=doctor_heal, 3=xp_reward */
 } DlgOptionRam;
 
 typedef struct DialogueState {
     int          active;
+    int          actor_idx;
     char         speaker[28];
     char         subtitle[128];
     float        reveal_chars;
@@ -202,6 +220,21 @@ typedef struct DialogueState {
     int          has_spoken_intro;
 } DialogueState;
 
+typedef struct BarterState {
+    int              active;
+    char             vendor_name[28];
+    int              vendor_caps;
+    int              cursor;
+    int              stock_count;
+    FnvInventoryItem stock[MAX_VENDOR_STOCK];
+} BarterState;
+
+typedef struct LevelUpState {
+    int active;
+    int page;   /* 0 = Skills, 1 = Perks */
+    int cursor;
+} LevelUpState;
+
 typedef struct WorldManifestSummary {
     int      loaded_from_disk;
     uint32_t dlc_mask;
@@ -212,6 +245,7 @@ typedef struct WorldManifestSummary {
     uint32_t quest_count;
     uint32_t string_count;
     uint32_t pref_ref_count;
+    uint32_t pref_door_count;
     uint32_t pmap_count;
     uint32_t dlg_topic_count;
     uint32_t dlg_line_count;
@@ -225,16 +259,24 @@ typedef struct WorldManifestSummary {
     uint32_t custom_pmdl_tris;
     int      has_ground_ptex;
     int      has_baked_panm;
+    int      panm_decoded_real_kf;
     uint32_t vram_tex_used_bytes;
 } WorldManifestSummary;
 
 typedef struct EngineState {
     int                  running;
     GameMode             mode;
+    int                  title_cursor;     /* 0=Continue/New, 1=New Game */
+    int                  has_save_slot;
     int                  paused;
+    int                  pause_cursor;     /* 0=Resume, 1=Save, 2=Load, 3=Title */
     int                  pipboy_open;
-    int                  pipboy_tab;       /* 0=STATS, 1=ITEMS, 2=DATA, 3=MAP */
+    int                  pipboy_tab;       /* 0=STATS, 1=ITEMS, 2=DATA, 3=MAP, 4=RADIO */
+    int                  pipboy_subtab;    /* STATS: 0=CND/RAD, 1=SPECIAL/SKILLS, 2=PERKS/REPUTATION */
     int                  pipboy_cursor;
+    int                  radio_station;    /* 0=OFF, 1=RADIO NEW VEGAS, 2=MOJAVE MUSIC */
+    int                  in_interior;
+    uint32_t             active_cell_id;
     float                time_sec;
     float                fps_smoothed;
     int                  frame_count;
@@ -242,6 +284,7 @@ typedef struct EngineState {
     uint32_t             fog_abgr;
     uint32_t             ground_abgr;
     char                 data_dir[256];
+    char                 save_path[256];
 
     ControlConfig        cfg;
     WorldManifestSummary manifest;
@@ -253,6 +296,7 @@ typedef struct EngineState {
     float                player_yaw;
     float                player_walk_phase;
     float                player_recoil;
+    float                player_hurt_flash;
     int                  player_crouching;
     int                  player_ammo;
     float                reload_timer;
@@ -284,10 +328,16 @@ typedef struct EngineState {
     BulletTracer         tracers[MAX_TRACERS];
     VatsState            vats;
     DialogueState        dialogue;
+    BarterState          barter;
+    LevelUpState         levelup;
     FnvQuestState        quests[MAX_LOADED_QUESTS];
     int                  quest_count;
     int                  active_quest_idx;
     FnvQuestState        quest;
+
+    /* Faction / RPG Toast */
+    char                 rep_toast[56];
+    float                rep_toast_timer;
 
     /* Streaming asset tables */
     LoadedModel          models[MAX_LOADED_MODELS];
@@ -303,7 +353,7 @@ typedef struct EngineState {
     int                  travel_cell_count;
     int                  active_travel_idx;
     int                  enemy_prompt_idx;
-    char                 interact_prompt[44];
+    char                 interact_prompt[48];
 } EngineState;
 
 /* Core engine API */
@@ -313,8 +363,35 @@ void engine_free_assets(EngineState *s);
 void engine_step_simulation(EngineState *s, const InputState *in, float dt);
 void engine_swap_weapon(EngineState *s);
 int  engine_use_stimpak(EngineState *s);
+int  engine_use_radaway(EngineState *s);
+int  engine_use_doctors_bag(EngineState *s);
+int  engine_repair_active_weapon(EngineState *s);
 int  engine_try_interact(EngineState *s);
 int  engine_travel_to_cell(EngineState *s, int travel_idx);
+void engine_enter_interior(EngineState *s, const char *interior_name);
+void engine_exit_to_exterior(EngineState *s);
+
+/* RPG / Barter / Level-Up / Reputation (engine_rpg.c) */
+void rpg_open_barter(EngineState *s, const char *vendor_name);
+int  rpg_barter_buy_selected(EngineState *s);
+void rpg_barter_update(EngineState *s, const InputState *in);
+void rpg_open_levelup(EngineState *s);
+int  rpg_levelup_spend_skill(EngineState *s, int skill_idx);
+int  rpg_levelup_pick_perk(EngineState *s, FnvPerkId perk);
+void rpg_levelup_update(EngineState *s, const InputState *in);
+void rpg_add_faction_rep(EngineState *s, FnvFactionId fac, int fame, int infamy);
+void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part);
+
+/* Save / Load Game (engine_save.c) */
+int  save_slot_exists(const char *save_path);
+int  save_write_slot(const EngineState *s, const char *save_path);
+int  save_read_slot(EngineState *s, const char *save_path);
+
+/* Audio (engine_audio.c) */
+void engine_audio_init(void);
+void engine_audio_shutdown(void);
+void audio_play_sfx(SfxId sfx);
+void audio_render_block(int16_t *stereo_out, int frames);
 
 /* Asset streamer (engine_assets.c) */
 const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id);
@@ -322,6 +399,7 @@ int  assets_load_pmdl_cached(EngineState *s, const char *rel_path);
 int  assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **out_data);
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name);
 void assets_populate_travel_defaults(EngineState *s);
+int  assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id);
 
 /* Dialogue (engine_dialogue.c) */
 void dialogue_init(EngineState *s);
@@ -352,7 +430,7 @@ void  physics_step_vertical(float *y, float *vy, int *grounded, int jump_req, fl
 int   physics_ray_hits_aabb(Vec3 origin, Vec3 dir, float max_t, const Aabb3 *box, float *out_t);
 int   physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count);
 
-/* Skeletal Pose & Baked .panm Evaluator (engine_anim.c) */
+/* Skeletal Pose & Baked .panm Evaluator */
 int  anim_load_panm(BakedAnimClip *clip, const char *path);
 void anim_free_clip(BakedAnimClip *clip);
 void anim_sample_clip(ActorPose *out, const BakedAnimClip *clip, float phase_rad, float recoil);

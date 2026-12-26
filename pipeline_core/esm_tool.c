@@ -101,6 +101,7 @@ typedef struct IndexBuilder {
     uint32_t              entity_count, entity_cap;
     FnvPspCellRef        *refs;
     uint32_t              ref_count, ref_cap;
+    uint32_t              door_count;
     FnvPspAssetMapEntry  *asset_map;
     uint32_t              asset_map_count, asset_map_cap;
     FnvPspDlgTopic       *topics;
@@ -199,10 +200,16 @@ static void parse_ref_subrecords(IndexBuilder *ib, const char type[4], uint32_t 
             has_data = 1;
         } else if (memcmp(st, "XSCL", 4) == 0 && slen == 4) {
             cr.scale = rd_f32(sd);
+        } else if (memcmp(st, "XTEL", 4) == 0 && slen >= 4) {
+            cr.dest_form_id = rd_u32(sd);
+            cr.kind = FNVPSP_REF_KIND_DOOR;
         }
         pos += slen;
     }
-    if (has_name && has_data) ib_add_ref(ib, &cr);
+    if (has_name && has_data) {
+        if (cr.kind == FNVPSP_REF_KIND_DOOR) ib->door_count++;
+        ib_add_ref(ib, &cr);
+    }
 }
 
 static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form_id,
@@ -355,7 +362,8 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             ib_add_entity(ib, &e);
         }
 
-        if (modl_id != UINT32_MAX || memcmp(type, "NPC_", 4) == 0 || memcmp(type, "STAT", 4) == 0) {
+        if (modl_id != UINT32_MAX || memcmp(type, "NPC_", 4) == 0 ||
+            memcmp(type, "STAT", 4) == 0 || memcmp(type, "DOOR", 4) == 0) {
             FnvPspAssetMapEntry m;
             memset(&m, 0, sizeof(m));
             m.form_id = form_id;
@@ -394,8 +402,8 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
                         memcmp(type, "NPC_", 4) == 0 || memcmp(type, "CREA", 4) == 0 ||
                         memcmp(type, "WEAP", 4) == 0 || memcmp(type, "ARMO", 4) == 0 ||
                         memcmp(type, "STAT", 4) == 0 || memcmp(type, "CONT", 4) == 0 ||
-                        memcmp(type, "QUST", 4) == 0 || memcmp(type, "DIAL", 4) == 0 ||
-                        memcmp(type, "INFO", 4) == 0);
+                        memcmp(type, "DOOR", 4) == 0 || memcmp(type, "QUST", 4) == 0 ||
+                        memcmp(type, "DIAL", 4) == 0 || memcmp(type, "INFO", 4) == 0);
 
         if (is_ref) {
             ib->stats->references++;
@@ -527,7 +535,7 @@ int esm_build_index(const char * const *esm_paths,
     snprintf(p, sizeof(p), "%s/cell_refs.pref", out_dir);
     FILE *fp_ref = fopen(p, "wb");
     if (fp_ref) {
-        FnvPspPrefHeader rh = { FNVPSP_MAGIC_PREF, FNVPSP_FMT_VERSION, ib.ref_count, 0 };
+        FnvPspPrefHeader rh = { FNVPSP_MAGIC_PREF, FNVPSP_FMT_VERSION, ib.ref_count, ib.door_count };
         fwrite(&rh, 1, sizeof(rh), fp_ref);
         if (ib.ref_count) fwrite(ib.refs, sizeof(FnvPspCellRef), ib.ref_count, fp_ref);
         fclose(fp_ref);

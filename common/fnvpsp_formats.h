@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 3
+#define FNVPSP_VERSION_MINOR 4
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -24,10 +24,11 @@ extern "C" {
 #define FNVPSP_MAGIC_PMDL 0x4C444D50u /* "PMDL" */
 #define FNVPSP_MAGIC_PIDX 0x58444950u /* "PIDX" */
 #define FNVPSP_MAGIC_PTXT 0x54585450u /* "PTXT" */
-#define FNVPSP_MAGIC_PREF 0x46455250u /* "PREF" - cell object/NPC placement records */
+#define FNVPSP_MAGIC_PREF 0x46455250u /* "PREF" - cell object/NPC/door placement records */
 #define FNVPSP_MAGIC_PANM 0x4D4E4150u /* "PANM" - baked PSP bone-palette animation */
 #define FNVPSP_MAGIC_PMAP 0x50414D50u /* "PMAP" - FormID -> .pmdl/.ptex/name lookup table */
 #define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
+#define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
 #define FNVPSP_FMT_VERSION 1u
 
@@ -178,18 +179,21 @@ typedef struct FnvPspPtxtHeader {
 #define FNVPSP_REF_KIND_STATIC 0u /* REFR */
 #define FNVPSP_REF_KIND_NPC    1u /* ACHR */
 #define FNVPSP_REF_KIND_CREA   2u /* ACRE */
+#define FNVPSP_REF_KIND_DOOR   3u /* REFR with XTEL teleport link */
+#define FNVPSP_REF_KIND_CONT   4u /* Container REFR */
 
 typedef struct FnvPspPrefHeader {
     uint32_t magic;        /* FNVPSP_MAGIC_PREF */
     uint32_t version;      /* FNVPSP_FMT_VERSION */
     uint32_t ref_count;
-    uint32_t reserved;
+    uint32_t door_count;
 } FnvPspPrefHeader;
 
 typedef struct FnvPspCellRef {
     uint32_t cell_form_id;
     uint32_t ref_form_id;
-    uint32_t base_form_id; /* NAME subrecord: STAT/NPC_/CREA/CONT/WEAP */
+    uint32_t base_form_id; /* NAME subrecord: STAT/NPC_/CREA/CONT/WEAP/DOOR */
+    uint32_t dest_form_id; /* XTEL target door/cell FormID if kind == DOOR */
     float    pos[3];       /* X, Y, Z in game units */
     float    rot[3];       /* Euler RX, RY, RZ in radians */
     float    scale;        /* XSCL (default 1.0) */

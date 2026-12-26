@@ -2,30 +2,110 @@
 #include <string.h>
 
 /*
- * Portable game-logic bridge implementation (v0.2.0).
- * When FNVPSP_USE_UPSTREAM_DECOMP is not enabled, provides MIPS-safe clean-room
- * equivalents matching Fallout: New Vegas core formulas so EBOOT.PBP compiles
- * and runs standalone on PSP-2000/3000 hardware.
+ * Portable Fallout: New Vegas game-logic bridge (v0.4.0).
+ * Implements S.P.E.C.I.A.L., Perks, Faction Reputation (Fame/Infamy titles),
+ * Limb Condition, Radiation, Weapon CND, Ammo pools, Barter pricing, and V.A.T.S./DT/DR.
  */
 
 const char *fnv_bridge_backend_name(void) {
 #ifdef FNVPSP_USE_UPSTREAM_DECOMP
     return "fnv_decomp (hybrid C++ linked)";
 #else
-    return "fnv_decomp-abi v2 (portable C)";
+    return "fnv_decomp-abi v4 (portable C)";
 #endif
 }
 
+int fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk) {
+    if (!actor || (int)perk < 0 || (int)perk >= FNV_PERK_COUNT) return 0;
+    return (actor->perk_mask & (1u << (uint32_t)perk)) ? 1 : 0;
+}
+
+int fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk) {
+    if (!actor || (int)perk < 0 || (int)perk >= FNV_PERK_COUNT) return 0;
+    if (fnv_has_perk(actor, perk)) return 0;
+    actor->perk_mask |= (1u << (uint32_t)perk);
+    actor->ap_max = fnv_calc_max_ap(actor);
+    if (actor->ap > actor->ap_max) actor->ap = actor->ap_max;
+    return 1;
+}
+
+const char *fnv_perk_name(FnvPerkId perk) {
+    switch (perk) {
+        case FNV_PERK_TOUGHNESS:     return "TOUGHNESS";
+        case FNV_PERK_ACTION_BOY:    return "ACTION BOY";
+        case FNV_PERK_BLOODY_MESS:   return "BLOODY MESS";
+        case FNV_PERK_SWIFT_LEARNER: return "SWIFT LEARNER";
+        case FNV_PERK_COMMANDO:      return "COMMANDO";
+        case FNV_PERK_RAPID_RELOAD:  return "RAPID RELOAD";
+        case FNV_PERK_EDUCATED:      return "EDUCATED";
+        case FNV_PERK_CONFIRMED:     return "CONFIRMED BACH.";
+        default:                     return "PERK";
+    }
+}
+
+const char *fnv_perk_desc(FnvPerkId perk) {
+    switch (perk) {
+        case FNV_PERK_TOUGHNESS:     return "+3 DAMAGE THRESHOLD (DT)";
+        case FNV_PERK_ACTION_BOY:    return "+15 MAX ACTION POINTS";
+        case FNV_PERK_BLOODY_MESS:   return "+5% BONUS DAMAGE WITH ALL WEAPONS";
+        case FNV_PERK_SWIFT_LEARNER: return "+10% BONUS XP GAINED";
+        case FNV_PERK_COMMANDO:      return "+20% V.A.T.S. ACCURACY";
+        case FNV_PERK_RAPID_RELOAD:  return "25% FASTER WEAPON RELOAD";
+        case FNV_PERK_EDUCATED:      return "+2 SKILL POINTS PER LEVEL UP";
+        case FNV_PERK_CONFIRMED:     return "+10% DAMAGE IN COMBAT";
+        default:                     return "";
+    }
+}
+
+const char *fnv_faction_name(FnvFactionId fac) {
+    switch (fac) {
+        case FNV_FAC_GOODSPRINGS:   return "GOODSPRINGS";
+        case FNV_FAC_POWDERGANGERS: return "POWDER GANGERS";
+        case FNV_FAC_NCR:           return "NCR";
+        case FNV_FAC_LEGION:        return "CAESAR'S LEGION";
+        case FNV_FAC_STRIP:         return "NEW VEGAS STRIP";
+        case FNV_FAC_BOOMERS:       return "BOOMERS";
+        default:                    return "MOJAVE";
+    }
+}
+
+const char *fnv_faction_rep_title(const FnvFactionRep *rep) {
+    int f = rep ? rep->fame : 0;
+    int inf = rep ? rep->infamy : 0;
+    if (f < 15 && inf < 15) return "NEUTRAL";
+    if (f >= 75 && inf < 15) return "IDOLIZED";
+    if (f >= 45 && inf < 15) return "LIKED";
+    if (f >= 15 && inf < 15) return "ACCEPTED";
+    if (inf >= 75 && f < 15) return "VILIFIED";
+    if (inf >= 45 && f < 15) return "HATED";
+    if (inf >= 15 && f < 15) return "SHUNNED";
+    if (f >= 45 && inf >= 45) return "WILD CHILD";
+    if (f > inf) return "SOFT-HEARTED DEVIL";
+    return "MERCIFUL THUG";
+}
+
+void fnv_faction_add_rep(FnvActorStats *actor, FnvFactionId fac, int fame_delta, int infamy_delta) {
+    if (!actor || (int)fac < 0 || (int)fac >= FNV_FACTION_COUNT) return;
+    int f = (int)actor->factions[fac].fame + fame_delta;
+    int inf = (int)actor->factions[fac].infamy + infamy_delta;
+    if (f < 0) f = 0;
+    if (f > 100) f = 100;
+    if (inf < 0) inf = 0;
+    if (inf > 100) inf = 100;
+    actor->factions[fac].fame = (uint8_t)f;
+    actor->factions[fac].infamy = (uint8_t)inf;
+}
+
 int32_t fnv_calc_max_ap(const FnvActorStats *actor) {
-    /* FNV formula: 65 + (3 * Agility) */
     int32_t agi = actor->special[5];
     if (agi < 1) agi = 1;
     if (agi > 10) agi = 10;
-    return 65 + (3 * agi);
+    int32_t ap = 65 + (3 * agi);
+    if (fnv_has_perk(actor, FNV_PERK_ACTION_BOY)) ap += 15;
+    return ap;
 }
 
 int32_t fnv_calc_max_hp(const FnvActorStats *actor) {
-    /* FNV formula: 100 + (20 * Endurance) + ((Level - 1) * 5) */
     int32_t end = actor->special[2];
     if (end < 1) end = 1;
     if (end > 10) end = 10;
@@ -33,8 +113,13 @@ int32_t fnv_calc_max_hp(const FnvActorStats *actor) {
     return 100 + (20 * end) + ((lvl - 1) * 5);
 }
 
+int32_t fnv_calc_effective_dt(const FnvActorStats *actor) {
+    int32_t dt = actor->dt;
+    if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS)) dt += 3;
+    return dt;
+}
+
 float fnv_calc_carry_weight(const FnvActorStats *actor) {
-    /* FNV formula: 150 + (10 * Strength) */
     int32_t str = actor->special[0];
     if (str < 1) str = 1;
     if (str > 10) str = 10;
@@ -42,13 +127,15 @@ float fnv_calc_carry_weight(const FnvActorStats *actor) {
 }
 
 int32_t fnv_calc_xp_for_next_level(int32_t level) {
-    /* Approximates FNV cumulative XP threshold delta */
     if (level < 1) level = 1;
     return 200 + (level - 1) * 150;
 }
 
 int32_t fnv_award_xp(FnvActorStats *actor, int32_t amount) {
     if (amount <= 0) return 0;
+    if (fnv_has_perk(actor, FNV_PERK_SWIFT_LEARNER)) {
+        amount = (amount * 110 + 50) / 100;
+    }
     actor->xp += amount;
     int leveled = 0;
     while (actor->level < 50 && actor->xp >= fnv_calc_xp_for_next_level(actor->level)) {
@@ -61,15 +148,57 @@ int32_t fnv_award_xp(FnvActorStats *actor, int32_t amount) {
         if (actor->hp > actor->hp_max) actor->hp = actor->hp_max;
         actor->ap_max = fnv_calc_max_ap(actor);
         actor->ap = actor->ap_max;
+        /* FNV skill points: 10 + INT/2 (+2 with Educated) */
+        int pts = 10 + (actor->special[4] / 2) + (fnv_has_perk(actor, FNV_PERK_EDUCATED) ? 2 : 0);
+        actor->pending_skill_pts = (uint16_t)(actor->pending_skill_pts + pts);
+        if ((actor->level % 2) == 0) {
+            actor->pending_perk_picks++;
+        }
         leveled = 1;
     }
     return leveled;
 }
 
 int32_t fnv_calc_stimpak_heal(const FnvActorStats *actor) {
-    /* FNV base Stimpak scales with Medicine skill */
     float med = (float)actor->medicine_skill;
     return (int32_t)(30.0f + med * 0.6f + 0.5f);
+}
+
+int32_t fnv_calc_radaway_cleanse(const FnvActorStats *actor) {
+    float med = (float)actor->medicine_skill;
+    return (int32_t)(50.0f + med * 1.1f + 0.5f);
+}
+
+int32_t fnv_calc_weapon_eff_damage(const FnvWeaponDef *weapon, const FnvActorStats *attacker) {
+    /* FNV weapon condition scales damage from 50% at 0 CND to 100% at >=75% CND */
+    float cnd = weapon->condition;
+    if (cnd < 0.0f) cnd = 0.0f;
+    if (cnd > 100.0f) cnd = 100.0f;
+    float cnd_mul = (cnd >= 75.0f) ? 1.0f : (0.5f + 0.5f * (cnd / 75.0f));
+    float skill_mul = 0.65f + 0.35f * ((float)attacker->guns_skill / 100.0f);
+    float dmg = (float)weapon->base_damage * cnd_mul * skill_mul;
+    if (fnv_has_perk(attacker, FNV_PERK_BLOODY_MESS)) dmg *= 1.05f;
+    if (fnv_has_perk(attacker, FNV_PERK_CONFIRMED))   dmg *= 1.10f;
+    int32_t res = (int32_t)(dmg + 0.5f);
+    return res < 1 ? 1 : res;
+}
+
+int32_t fnv_calc_barter_buy_price(int32_t base_value, const FnvActorStats *buyer) {
+    /* High Barter drops buy price from 145% down toward 105% */
+    float b = (float)(buyer ? buyer->barter_skill : 25);
+    if (b > 100.0f) b = 100.0f;
+    float mul = 1.45f - (b / 100.0f) * 0.40f;
+    int32_t p = (int32_t)((float)base_value * mul + 0.5f);
+    return p < 1 ? 1 : p;
+}
+
+int32_t fnv_calc_barter_sell_price(int32_t base_value, const FnvActorStats *seller) {
+    /* High Barter raises sell payout from 45% up toward 90% */
+    float b = (float)(seller ? seller->barter_skill : 25);
+    if (b > 100.0f) b = 100.0f;
+    float mul = 0.45f + (b / 100.0f) * 0.45f;
+    int32_t p = (int32_t)((float)base_value * mul + 0.5f);
+    return p < 1 ? 1 : p;
 }
 
 int32_t fnv_calc_vats_ap_cost(const FnvWeaponDef *weapon, const FnvActorStats *attacker) {
@@ -87,6 +216,9 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
     float skill_bonus = (float)attacker->guns_skill * 0.65f;
     float range_ratio = distance / (weapon->range_units > 1.0f ? weapon->range_units : 30.0f);
     float dist_penalty = range_ratio * 38.0f;
+    float perk_bonus = fnv_has_perk(attacker, FNV_PERK_COMMANDO) ? 18.0f : 0.0f;
+    float limb_penalty = fnv_has_crippled_arm(attacker) ? 14.0f : 0.0f;
+    if (attacker->limb_cnd[FNV_PART_HEAD] == 0) limb_penalty += 10.0f;
 
     float part_mod = 0.0f;
     switch (part) {
@@ -99,7 +231,7 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
         default: break;
     }
 
-    int32_t chance = (int32_t)(52.0f + per_bonus + skill_bonus - dist_penalty + part_mod);
+    int32_t chance = (int32_t)(52.0f + per_bonus + skill_bonus + perk_bonus - dist_penalty - limb_penalty + part_mod);
     if (chance < 5) chance = 5;
     if (chance > 95) chance = 95;
     return chance;
@@ -120,7 +252,7 @@ int32_t fnv_calc_damage_after_dt_dr(int32_t raw_damage,
     if (dr > 0.85f) dr = 0.85f;
 
     float after_dr = dmg * (1.0f - dr);
-    float after_dt = after_dr - (float)target->dt;
+    float after_dt = after_dr - (float)fnv_calc_effective_dt(target);
     float floor_20 = after_dr * 0.20f; /* Fallout: New Vegas 20% minimum damage floor */
     float final_d = (after_dt > floor_20) ? after_dt : floor_20;
     int32_t res = (int32_t)(final_d + 0.5f);
@@ -137,6 +269,31 @@ const char *fnv_body_part_name(FnvBodyPart part) {
         case FNV_PART_R_LEG: return "R.LEG";
         default:             return "TORSO";
     }
+}
+
+void fnv_limbs_init(FnvActorStats *actor) {
+    for (int i = 0; i < FNV_PART_COUNT; i++) actor->limb_cnd[i] = 100;
+}
+
+int fnv_apply_limb_damage(FnvActorStats *actor, FnvBodyPart part, int amount) {
+    if (!actor || (int)part < 0 || (int)part >= FNV_PART_COUNT || amount <= 0) return 0;
+    int prev = actor->limb_cnd[part];
+    int next = prev - amount;
+    if (next < 0) next = 0;
+    actor->limb_cnd[part] = (uint8_t)next;
+    return (prev > 0 && next == 0) ? 1 : 0;
+}
+
+int fnv_has_crippled_leg(const FnvActorStats *actor) {
+    return (actor->limb_cnd[FNV_PART_L_LEG] == 0 || actor->limb_cnd[FNV_PART_R_LEG] == 0);
+}
+
+int fnv_has_crippled_arm(const FnvActorStats *actor) {
+    return (actor->limb_cnd[FNV_PART_L_ARM] == 0 || actor->limb_cnd[FNV_PART_R_ARM] == 0);
+}
+
+void fnv_heal_all_limbs(FnvActorStats *actor) {
+    for (int i = 0; i < FNV_PART_COUNT; i++) actor->limb_cnd[i] = 100;
 }
 
 void fnv_inv_init(FnvInventory *inv, const FnvActorStats *actor) {
@@ -180,6 +337,21 @@ int fnv_inv_find_kind(const FnvInventory *inv, FnvItemKind kind, const char *nam
         }
     }
     return -1;
+}
+
+int fnv_inv_count_ammo(const FnvInventory *inv, const char *ammo_name) {
+    int idx = fnv_inv_find_kind(inv, FNV_ITEM_AMMO, ammo_name);
+    return (idx >= 0) ? inv->items[idx].quantity : 0;
+}
+
+int fnv_inv_take_ammo(FnvInventory *inv, const char *ammo_name, int max_take) {
+    if (max_take <= 0) return 0;
+    int idx = fnv_inv_find_kind(inv, FNV_ITEM_AMMO, ammo_name);
+    if (idx < 0) return 0;
+    int avail = inv->items[idx].quantity;
+    int take = (avail < max_take) ? avail : max_take;
+    if (take > 0) fnv_inv_consume(inv, idx, take);
+    return take;
 }
 
 int fnv_inv_consume(FnvInventory *inv, int idx, int qty) {

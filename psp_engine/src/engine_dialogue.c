@@ -4,10 +4,10 @@
 #include <string.h>
 
 /*
- * Interactive FNV Story & Dialogue Engine (v0.3.0).
- * Reads real DIAL/INFO/CTDA/QUST records packed in dialogue.pdlg when present,
- * with an authentic Goodsprings opening conversation fallback for Victor so the
- * full branching dialogue & skill-check UI is immediately playable.
+ * Interactive FNV Story & Multi-Character Dialogue Engine (v0.4.0).
+ * Supports real dialogue.pdlg topic/line/CTDA injection plus authentic
+ * Goodsprings characters: Victor, Doc Mitchell (Doctor), Chet (Barter),
+ * Trudy (Barter), and Sunny Smiles (Guns skill check).
  */
 
 static DlgOptionRam g_pdlg_saved[MAX_DLG_CHOICES];
@@ -68,7 +68,6 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
     s->dialogue.loaded_lines = (int)dh.line_count;
     s->dialogue.loaded_qlogs = (int)dh.quest_log_count;
 
-    /* Skip topics array for now and sample first rich INFO lines with prompts/skill checks */
     if (dh.topic_count > 0) fseek(fp, (long)(dh.topic_count * sizeof(FnvPspDlgTopic)), SEEK_CUR);
 
     g_pdlg_saved_count = 0;
@@ -85,10 +84,9 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
             snprintf(opt->response, sizeof(opt->response), "%s", txt);
             opt->skill_id = ln.skill_id;
             opt->skill_req = ln.skill_req;
-            opt->grants_xp = 1;
+            opt->action = 3;
         }
     }
-    /* Skip remaining lines and read first QUST objective/log into active quest */
     if (dh.line_count > scan) {
         fseek(fp, (long)((dh.line_count - scan) * sizeof(FnvPspDlgLine)), SEEK_CUR);
     }
@@ -108,58 +106,103 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
     fclose(fp);
 }
 
+static void add_opt(DialogueState *d, const char *prompt, const char *resp,
+                    uint8_t skill_id, uint8_t skill_req, uint8_t closes, uint8_t action) {
+    if (d->option_count >= MAX_DLG_CHOICES) return;
+    DlgOptionRam *o = &d->options[d->option_count++];
+    memset(o, 0, sizeof(*o));
+    snprintf(o->prompt, sizeof(o->prompt), "%s", prompt);
+    snprintf(o->response, sizeof(o->response), "%s", resp);
+    o->skill_id = skill_id;
+    o->skill_req = skill_req;
+    o->closes = closes;
+    o->action = action;
+}
+
 void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     if (actor_idx < 0 || actor_idx >= s->enemy_count) return;
+    const ActorEntity *a = &s->enemies[actor_idx];
     DialogueState *d = &s->dialogue;
     d->active = 1;
+    d->actor_idx = actor_idx;
     d->selected = 0;
     d->reveal_chars = 0.0f;
-    snprintf(d->speaker, sizeof(d->speaker), "%s", s->enemies[actor_idx].name);
+    d->option_count = 0;
+    snprintf(d->speaker, sizeof(d->speaker), "%s", a->name);
+    audio_play_sfx(SFX_UI_TICK);
+
+    if (a->is_doctor) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Whoa, easy there. You're still healing up from that Mojave sun. Need patchin' up?");
+        add_opt(d, "Doc, can you patch my wounds, limbs, and rads?",
+                "All patched up! Health, limbs, and radiation cleared.", 0, 0, 0, 2);
+        add_opt(d, "Can you spare extra Stimpaks for the road?",
+                "Good eye for field medicine. Take a Stimpak and stay safe.", 3, 30, 0, 3);
+        add_opt(d, "Thanks Doc. I'll head back out.", "Take care out there, Courier.", 0, 0, 1, 0);
+        return;
+    }
+
+    if (a->is_vendor) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Need ammo, Stimpaks, or RadAway? Got plenty of stock if you've got the caps.");
+        add_opt(d, "Show me what you have for sale. (BARTER)",
+                "Take a look at my supplies.", 0, 0, 1, 1);
+        add_opt(d, "Help out Goodsprings with a few free supplies?",
+                "Fair point. Here's a little extra ammo and caps for the fight.", 4, 25, 0, 3);
+        add_opt(d, "Maybe later.", "Watch yourself around those Powder Gangers.", 0, 0, 1, 0);
+        return;
+    }
+
+    if (strstr(a->name, "SUNNY") != NULL) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hey Courier. Keep your weapon CND high and use V.A.T.S. [L] on headshots.");
+        add_opt(d, "I know my way around a gun. Got spare ammo?",
+                "Impressive stance. Take these extra rounds and watch the Saloon.", 2, 40, 0, 3);
+        add_opt(d, "I'll help protect Goodsprings.", "Goodsprings owes you one.", 0, 0, 1, 0);
+        return;
+    }
+
+    /* Victor / Generic NPC: inject real ESM PDLG options first when extracted */
     snprintf(d->subtitle, sizeof(d->subtitle),
              "Well howdy, partner! Powder Gangers are circlin' Goodsprings. Watch your back.");
-    d->option_count = 0;
-
-    /* Inject real ESM dialogue options when extracted via dialogue.pdlg */
     for (int i = 0; i < g_pdlg_saved_count && d->option_count < 2; i++) {
         d->options[d->option_count++] = g_pdlg_saved[i];
     }
-
     if (d->option_count == 0) {
-        DlgOptionRam *o0 = &d->options[d->option_count++];
-        memset(o0, 0, sizeof(*o0));
-        snprintf(o0->prompt, sizeof(o0->prompt), "Who pulled me out of that grave?");
-        snprintf(o0->response, sizeof(o0->response),
-                 "That was me, partner. Found you up by the cemetery and dragged you to Doc Mitchell.");
-        o0->skill_id = 1; o0->skill_req = 25; o0->grants_xp = 1;
+        add_opt(d, "Who pulled me out of that grave?",
+                "That was me, partner. Dragged you straight to Doc Mitchell inside the Saloon.", 1, 25, 0, 3);
     }
-
-    if (d->option_count < MAX_DLG_CHOICES) {
-        DlgOptionRam *o = &d->options[d->option_count++];
-        memset(o, 0, sizeof(*o));
-        snprintf(o->prompt, sizeof(o->prompt), "Got any extra supplies for the fight?");
-        snprintf(o->response, sizeof(o->response),
-                 "Take a Stimpak and some caps. Aim sharp with that 9mm, friend.");
-        o->skill_id = 4; o->skill_req = 20; o->grants_xp = 1;
-    }
-    if (d->option_count < MAX_DLG_CHOICES) {
-        DlgOptionRam *o = &d->options[d->option_count++];
-        memset(o, 0, sizeof(*o));
-        snprintf(o->prompt, sizeof(o->prompt), "I'll clear out the Powder Gangers.");
-        snprintf(o->response, sizeof(o->response),
-                 "Appreciate it! Use [L] for V.A.T.S. and [R] to fire. Good luck out there.");
-        o->closes = 1;
-    }
+    add_opt(d, "Got any extra supplies for the fight?",
+            "Take a Stimpak and some caps. Aim sharp with that 9mm, friend.", 4, 20, 0, 3);
+    add_opt(d, "I'll clear out the Powder Gangers.",
+            "Appreciate it! Use [L] for V.A.T.S. and [R] to fire.", 0, 0, 1, 0);
 }
 
 void dialogue_select_option(EngineState *s, int choice_idx) {
     DialogueState *d = &s->dialogue;
     if (!d->active || choice_idx < 0 || choice_idx >= d->option_count) return;
     DlgOptionRam opt = d->options[choice_idx];
+    audio_play_sfx(SFX_UI_TICK);
+
+    if (opt.action == 1) {
+        d->active = 0;
+        rpg_open_barter(s, d->speaker);
+        return;
+    }
+    if (opt.action == 2) {
+        s->player_stats.hp = s->player_stats.hp_max;
+        s->player_stats.rads = 0;
+        fnv_heal_all_limbs(&s->player_stats);
+        audio_play_sfx(SFX_STIMPAK);
+        snprintf(d->subtitle, sizeof(d->subtitle), "%.120s", opt.response);
+        d->reveal_chars = 0.0f;
+        return;
+    }
 
     if (opt.skill_id > 0 && opt.skill_req > 0) {
         int val = dialogue_player_skill_value(&s->player_stats, opt.skill_id);
         if (val >= (int)opt.skill_req) {
-            snprintf(d->subtitle, sizeof(d->subtitle), "[PASSED] %.118s", opt.response);
+            snprintf(d->subtitle, sizeof(d->subtitle), "[PASSED] %.116s", opt.response);
             if (!d->has_spoken_intro) {
                 d->has_spoken_intro = 1;
                 fnv_award_xp(&s->player_stats, 40);
@@ -169,6 +212,7 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
                 snprintf(stim.name, sizeof(stim.name), "STIMPAK");
                 stim.kind = FNV_ITEM_AID; stim.quantity = 1; stim.value = 75;
                 fnv_inv_add(&s->inventory, &stim);
+                rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 15, 0);
             }
         } else {
             snprintf(d->subtitle, sizeof(d->subtitle),
@@ -176,21 +220,25 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
                      dialogue_skill_name(opt.skill_id), val, (int)opt.skill_req);
         }
     } else {
-        snprintf(d->subtitle, sizeof(d->subtitle), "%s", opt.response);
+        snprintf(d->subtitle, sizeof(d->subtitle), "%.120s", opt.response);
     }
 
     d->reveal_chars = 0.0f;
-    if (opt.closes) {
-        d->active = 0;
-    }
+    if (opt.closes) d->active = 0;
 }
 
 void dialogue_update(EngineState *s, const InputState *in, float dt) {
     DialogueState *d = &s->dialogue;
     if (!d->active) return;
-    d->reveal_chars += dt * 42.0f;
-    if (in->part_next && d->option_count > 0) d->selected = (d->selected + 1) % d->option_count;
-    if (in->part_prev && d->option_count > 0) d->selected = (d->selected + d->option_count - 1) % d->option_count;
+    d->reveal_chars += dt * 48.0f;
+    if (in->part_next && d->option_count > 0) {
+        d->selected = (d->selected + 1) % d->option_count;
+        audio_play_sfx(SFX_UI_TICK);
+    }
+    if (in->part_prev && d->option_count > 0) {
+        d->selected = (d->selected + d->option_count - 1) % d->option_count;
+        audio_play_sfx(SFX_UI_TICK);
+    }
     if (in->interact_pressed || in->fire_pressed) dialogue_select_option(s, d->selected);
     if (in->vats_pressed || in->pipboy_pressed) d->active = 0;
 }
