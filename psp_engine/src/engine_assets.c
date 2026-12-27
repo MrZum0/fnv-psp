@@ -359,9 +359,63 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
                         str_contains_ci(low, "outfit"));
 
     if (!m->is_sliver && is_body_mesh && ey > 1e-4f) {
+        /* 1. Compute 32-bin Y histogram to locate true humanoid core & strip stray sub-foot shards! */
+        uint32_t ybins[32];
+        memset(ybins, 0, sizeof(ybins));
+        for (uint32_t i = 0; i < mh.vertex_count; i++) {
+            int b = (int)(((v[i].y - m->bounds_min[1]) / ey) * 31.99f);
+            if (b < 0) b = 0;
+            if (b > 31) b = 31;
+            ybins[b]++;
+        }
+        uint32_t acc = 0, p04_thr = mh.vertex_count / 25u, p98_thr = (mh.vertex_count * 98u) / 100u;
+        int b_lo = 0, b_hi = 31;
+        for (int b = 0; b < 32; b++) {
+            acc += ybins[b];
+            if (acc <= p04_thr) b_lo = b + 1;
+            if (acc <= p98_thr) b_hi = b;
+        }
+        if (b_lo < 0) b_lo = 0;
+        if (b_hi > 31) b_hi = 31;
+        if (b_hi > b_lo + 4) {
+            float core_min_y = m->bounds_min[1] + ((float)b_lo / 32.0f) * ey;
+            float core_max_y = m->bounds_min[1] + ((float)(b_hi + 1) / 32.0f) * ey;
+            float core_ey = core_max_y - core_min_y;
+            float clip_y = core_min_y - core_ey * 0.08f;
+            float cx_tmp = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
+            float cz_tmp = 0.5f * (m->bounds_min[2] + m->bounds_max[2]);
+            int clipped_any = 0;
+            for (uint32_t i = 0; i < mh.vertex_count; i++) {
+                if (v[i].y < clip_y) {
+                    v[i].x = cx_tmp;
+                    v[i].y = core_min_y;
+                    v[i].z = cz_tmp;
+                    clipped_any = 1;
+                }
+            }
+            if (clipped_any) {
+                /* Degenerate any triangle referencing a clipped stray shard so it never renders! */
+                for (uint32_t t = 0; t + 2 < mh.index_count; t += 3) {
+                    const FnvPspVertex *va = &v[idx[t + 0]];
+                    const FnvPspVertex *vb = &v[idx[t + 1]];
+                    const FnvPspVertex *vc = &v[idx[t + 2]];
+                    if ((va->x == cx_tmp && va->y == core_min_y && va->z == cz_tmp) ||
+                        (vb->x == cx_tmp && vb->y == core_min_y && vb->z == cz_tmp) ||
+                        (vc->x == cx_tmp && vc->y == core_min_y && vc->z == cz_tmp)) {
+                        idx[t + 1] = idx[t + 0];
+                        idx[t + 2] = idx[t + 0];
+                    }
+                }
+                m->bounds_min[1] = core_min_y;
+                m->bounds_max[1] = core_max_y;
+                ey = core_ey;
+            }
+        }
+
         float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
         float tx_min = 1e9f, tx_max = -1e9f, tz_min = 1e9f, tz_max = -1e9f;
         float lx_min = 1e9f, lx_max = -1e9f;
+        float ux_min = 1e9f, ux_max = -1e9f, wx_min = 1e9f, wx_max = -1e9f;
         uint32_t left_cnt = 0, right_cnt = 0, upper_cnt = 0, lower_cnt = 0;
         for (uint32_t i = 0; i < mh.vertex_count; i++) {
             float ny = (v[i].y - m->bounds_min[1]) / ey;
@@ -374,6 +428,14 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
                 if (v[i].z < tz_min) tz_min = v[i].z;
                 if (v[i].z > tz_max) tz_max = v[i].z;
             }
+            if (ny >= 0.64f && ny <= 0.90f) {
+                if (v[i].x < ux_min) ux_min = v[i].x;
+                if (v[i].x > ux_max) ux_max = v[i].x;
+            }
+            if (ny >= 0.36f && ny <= 0.56f) {
+                if (v[i].x < wx_min) wx_min = v[i].x;
+                if (v[i].x > wx_max) wx_max = v[i].x;
+            }
             if (ny <= 0.46f) {
                 lower_cnt++;
                 if (v[i].x < lx_min) lx_min = v[i].x;
@@ -383,6 +445,8 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         float torso_x = (tx_max > tx_min) ? (tx_max - tx_min) : 0.0f;
         float torso_z = (tz_max > tz_min) ? (tz_max - tz_min) : 0.0f;
         float leg_x   = (lx_max > lx_min) ? (lx_max - lx_min) : 0.0f;
+        float shoulder_w = (ux_max > ux_min) ? (ux_max - ux_min) : 0.0f;
+        float waist_w    = (wx_max > wx_min) ? (wx_max - wx_min) : 0.01f;
         /* Strict full-body check: reject skinny ribbons, hollow/single-leg scraps, or floating dots! */
         if (mh.vertex_count < 16u || mh.index_count < 48u ||
             torso_x < ey * 0.25f || torso_z < ey * 0.095f || leg_x < ey * 0.16f ||
@@ -390,39 +454,29 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
             upper_cnt < mh.vertex_count / 6u || lower_cnt < mh.vertex_count / 8u) {
             m->is_sliver = 1;
         }
+        /* Bulletproof T-pose detection: compares shoulder span to waist width (immune to outliers!) */
+        if (!m->is_sliver && ((mh.flags & FNVPSP_PMDL_FLAG_REST_POSED) == 0) &&
+            (shoulder_w > waist_w * 1.32f || ex > ey * 0.62f)) {
+            m->is_tpose = 1;
+        }
     }
 
-    /* Pre-bake static de-T-posed resting vertices ONCE on load for 0-CPU-overhead idle/far draw! */
-    m->is_tpose = (!m->is_sliver && is_body_mesh && ex > ey * 0.72f) ? 1 : 0;
+    /* Pre-bake static de-T-posed resting vertices ONCE on load using the exact same Rust skinning pass! */
     if (!m->is_sliver && is_body_mesh && m->is_tpose && mh.vertex_count <= 4096u) {
         m->rest_verts = (FnvPspVertex *)malloc(mh.vertex_count * sizeof(FnvPspVertex));
         if (m->rest_verts) {
-            float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
-            float half_x = 0.5f * ex;
-            float sh_y = m->bounds_min[1] + ey * 0.84f;
-            float sh_x = half_x * 0.30f;
-            float c_dtl = cosf(1.15f),  s_dtl = sinf(1.15f);
-            float c_dtr = cosf(-1.12f), s_dtr = sinf(-1.12f);
-            for (uint32_t i = 0; i < mh.vertex_count; i++) {
-                FnvPspVertex rv = v[i];
-                float ny = (rv.y - m->bounds_min[1]) / ey;
-                float dx = rv.x - cx;
-                if (ny > 0.56f && fabsf(dx) > sh_x) {
-                    float w = (fabsf(dx) - sh_x) / (half_x * 0.22f);
-                    if (w > 1.0f) w = 1.0f;
-                    int is_left = (dx < 0.0f);
-                    float px_sh = is_left ? (cx - sh_x) : (cx + sh_x);
-                    float ax = rv.x - px_sh;
-                    float ay = rv.y - sh_y;
-                    float cd = is_left ? c_dtl : c_dtr;
-                    float sd = is_left ? s_dtl : s_dtr;
-                    float rx1 = ax * cd - ay * sd;
-                    float ry1 = ax * sd + ay * cd;
-                    rv.x = rv.x + (px_sh + rx1 - rv.x) * w;
-                    rv.y = rv.y + (sh_y + ry1 - rv.y) * w;
-                }
-                m->rest_verts[i] = rv;
-            }
+            RsSkinParams sp;
+            sp.min_y = m->bounds_min[1];
+            sp.span_y = ey;
+            sp.cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
+            sp.cz = 0.5f * (m->bounds_min[2] + m->bounds_max[2]);
+            sp.half_x = 0.5f * ex;
+            sp.is_tpose = 1;
+            sp.c_ll = 1.0f; sp.s_ll = 0.0f;
+            sp.c_rl = 1.0f; sp.s_rl = 0.0f;
+            sp.c_la = 1.0f; sp.s_la = 0.0f;
+            sp.c_ra = 0.96f; sp.s_ra = 0.28f;
+            fnv_rs_skin_pmdl_verts(v, m->rest_verts, mh.vertex_count, &sp);
         }
     }
 
@@ -994,7 +1048,27 @@ void assets_preload_core_models(EngineState *s) {
         "meshes/armor/prewar/suitm.pmdl",
         "meshes/characters/benny_suit.pmdl"
     };
+    static const char *const kDoctorPaths[] = {
+        "meshes/armor/wastelanddoctor/outfitm.pmdl",
+        "meshes/armor/wastelandmerchant/outfitm.pmdl",
+        "meshes/armor/prewar/relaxedwearm.pmdl",
+        "meshes/armor/wastelandclothing/outfit01m.pmdl"
+    };
+    static const char *const kSettlerPaths[] = {
+        "meshes/armor/wastelandclothing/outfit02m.pmdl",
+        "meshes/armor/wastelandclothing/outfitm.pmdl",
+        "meshes/armor/wastelandsettler/outfitm.pmdl",
+        "meshes/armor/leatherarmor/outfitm.pmdl"
+    };
+    static const char *const kNcrPaths[] = {
+        "meshes/armor/ncrtrooper/outfitm.pmdl",
+        "meshes/armor/ncrranger/outfitm.pmdl",
+        "meshes/armor/combatarmor/outfitm.pmdl"
+    };
     static const char *const kCourierKw[] = { "vault21", "vaultsuit", "courier", "outfitm", "wasteland" };
+    static const char *const kDocKw[]     = { "doctor", "merchant", "scientist", "prewar", "relaxed" };
+    static const char *const kSetKw[]     = { "settler", "wasteland", "farmer", "prospect", "cowboy" };
+    static const char *const kNcrKw[]     = { "ncr", "trooper", "ranger", "combat" };
     static const char *const kRaiderKw[]  = { "powder", "raider", "leather", "prisoner", "khan", "mercenary" };
     static const char *const kSecKw[]     = { "securitron", "robot", "protectron" };
     static const char *const kBennyKw[]   = { "benny", "suit", "formal", "gambler" };
@@ -1005,7 +1079,14 @@ void assets_preload_core_models(EngineState *s) {
 
     int m_courier = try_load_valid_body_pmdl(s, kCourierPaths, 7);
     if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0, 1);
-    if (m_courier < 0) m_courier = m_raider; /* Fall back to verified full-body outfit rather than sliver! */
+    if (m_courier < 0) m_courier = m_raider;
+
+    int m_doc = try_load_valid_body_pmdl(s, kDoctorPaths, 4);
+    if (m_doc < 0) m_doc = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kDocKw, 5, 1, 1);
+    int m_set = try_load_valid_body_pmdl(s, kSettlerPaths, 4);
+    if (m_set < 0) m_set = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kSetKw, 5, 3, 1);
+    int m_ncr = try_load_valid_body_pmdl(s, kNcrPaths, 3);
+    if (m_ncr < 0) m_ncr = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kNcrKw, 4, 4, 1);
 
     int m_sec = try_load_valid_body_pmdl(s, kSecuritronPaths, 3);
     if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 3, 0, 1);
@@ -1016,6 +1097,9 @@ void assets_preload_core_models(EngineState *s) {
     int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 4, 1, 1);
 
     s->cached_courier_slot = m_courier;
+    s->cached_doctor_slot  = (m_doc >= 0) ? m_doc : m_courier;
+    s->cached_settler_slot = (m_set >= 0) ? m_set : s->cached_doctor_slot;
+    s->cached_ncr_slot     = (m_ncr >= 0) ? m_ncr : s->cached_settler_slot;
     s->cached_raider_slot  = (m_raider >= 0) ? m_raider : m_courier;
     s->cached_benny_slot   = (m_benny >= 0) ? m_benny : m_courier;
     s->cached_sec_slot     = m_sec;
@@ -1061,20 +1145,25 @@ void assets_bind_character_models(EngineState *s) {
             e->model_idx = s->cached_crea_slot;
         } else if (strstr(e->name, "BENNY")) {
             e->model_idx = s->cached_benny_slot;
+        } else if (e->is_doctor || strstr(e->name, "DOC MITCHELL")) {
+            e->model_idx = s->cached_doctor_slot;
+        } else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER") ||
+                   strstr(e->name, "HAYES") || strstr(e->name, "MONROE") || strstr(e->name, "GRANT")) {
+            e->model_idx = s->cached_ncr_slot;
         } else if (e->is_hostile) {
             e->model_idx = s->cached_raider_slot;
         } else {
-            e->model_idx = (s->cached_raider_slot >= 0) ? s->cached_raider_slot : s->cached_courier_slot;
+            e->model_idx = (s->cached_settler_slot >= 0) ? s->cached_settler_slot : s->cached_doctor_slot;
         }
     }
 }
 
-/* Zero-disk-I/O world boulder/crate model binding after initial preload! */
+/* Zero-disk-I/O world boulder model binding (crates always use crisp sculpted steel footlockers!) */
 void assets_bind_world_models(EngineState *s) {
     if (!s->data_dir[0] || s->in_interior) return;
     if (!s->core_models_preloaded) assets_preload_core_models(s);
 
-    int ri = 0, pi = 0;
+    int ri = 0;
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->model_idx >= 0) {
@@ -1083,8 +1172,6 @@ void assets_bind_world_models(EngineState *s) {
         }
         if (p->kind == 2 && p->label[0] == '\0' && s->cached_rock_count > 0) {
             p->model_idx = s->cached_rock_slots[ri++ % s->cached_rock_count];
-        } else if (p->kind == 5 && s->cached_prop_count > 0) {
-            p->model_idx = s->cached_prop_slots[pi++ % s->cached_prop_count];
         }
     }
 }

@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 11
+#define FNVPSP_VERSION_MINOR 12
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -28,6 +28,7 @@ extern "C" {
 #define FNVPSP_MAGIC_PANM 0x4D4E4150u /* "PANM" - baked PSP bone-palette animation */
 #define FNVPSP_MAGIC_PMAP 0x50414D50u /* "PMAP" - FormID -> .pmdl/.ptex/name lookup table */
 #define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
+#define FNVPSP_MAGIC_PLND 0x444E4C50u /* "PLND" - ESM LAND 33x33 -> 9x9 Mojave heightmap tiles */
 #define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
 #define FNVPSP_FMT_VERSION 1u
@@ -91,11 +92,13 @@ typedef struct FnvPspVertex {
     float    z;
 } FnvPspVertex;
 
-#define FNVPSP_PMDL_FLAG_NORMALS   (1u << 0)
-#define FNVPSP_PMDL_FLAG_UVS       (1u << 1)
-#define FNVPSP_PMDL_FLAG_COLORS    (1u << 2)
-#define FNVPSP_PMDL_FLAG_DECIMATED (1u << 3)
-#define FNVPSP_PMDL_FLAG_CHARACTER (1u << 4)
+#define FNVPSP_PMDL_FLAG_NORMALS     (1u << 0)
+#define FNVPSP_PMDL_FLAG_UVS         (1u << 1)
+#define FNVPSP_PMDL_FLAG_COLORS      (1u << 2)
+#define FNVPSP_PMDL_FLAG_DECIMATED   (1u << 3)
+#define FNVPSP_PMDL_FLAG_CHARACTER   (1u << 4)
+#define FNVPSP_PMDL_FLAG_REST_POSED  (1u << 5) /* T-pose arms pre-baked into natural rest pose */
+#define FNVPSP_PMDL_FLAG_TRANSFORMED (1u << 6) /* NiNode scene-graph world transforms baked */
 
 typedef struct FnvPspModelHeader {
     uint32_t magic;              /* FNVPSP_MAGIC_PMDL */
@@ -288,6 +291,27 @@ typedef struct FnvPspQuestLogEntry {
     uint16_t is_objective;    /* 1=NNAM objective, 0=CNAM journal log */
     uint32_t text_str_id;     /* Text in strings.ptxt */
 } FnvPspQuestLogEntry;
+
+/*
+ * Compact retail ESM LAND heightmap archive (mojave_land.plnd):
+ * Downsampled 9x9 elevation tiles per WastelandNV exterior cell (XCLC gx, gy)
+ * extracted directly from FalloutNV.esm LAND->VHGT 33x33 records.
+ */
+typedef struct FnvPspPlndHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PLND */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t cell_count;
+    uint32_t reserved;
+} FnvPspPlndHeader;
+
+typedef struct FnvPspLandCell {
+    int16_t grid_x;
+    int16_t grid_y;
+    float   base_height_m;
+    float   scale_m;
+    int8_t  heights[9][9]; /* Quantized height offsets relative to base_height_m */
+    uint8_t pad[3];
+} FnvPspLandCell;
 
 /* Controls & camera invariants for PSP-2000/3000 */
 typedef enum FnvPspControlPreset {

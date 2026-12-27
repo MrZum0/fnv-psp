@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 3u
+#define FNV_SAVE_VERSION 4u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;

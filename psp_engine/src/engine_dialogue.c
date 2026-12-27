@@ -88,6 +88,19 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
             opt->action = 3;
         }
     }
+    /* Hydrate authentic retail ESM QUST NNAM/CNAM journal logs straight into active quests! */
+    long qlog_off = (long)sizeof(FnvPspPdlgHeader) +
+                    (long)dh.topic_count * (long)sizeof(FnvPspDlgTopic) +
+                    (long)dh.line_count * (long)sizeof(FnvPspDlgLine);
+    if (dh.quest_log_count > 0 && fseek(fp, qlog_off, SEEK_SET) == 0) {
+        uint32_t qscan = dh.quest_log_count > 1024u ? 1024u : dh.quest_log_count;
+        for (uint32_t i = 0; i < qscan; i++) {
+            FnvPspQuestLogEntry ql;
+            if (fread(&ql, sizeof(ql), 1, fp) != 1) break;
+            const char *qt = ptxt_get(str_blob, str_offsets, str_count, str_blob_sz, ql.text_str_id);
+            if (qt && qt[0]) quest_hydrate_log_entry(s, ql.quest_form_id, ql.is_objective, qt);
+        }
+    }
     fclose(fp);
 }
 
@@ -151,12 +164,14 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 1c. FANTASTIC (Helios One Ridge — That Lucky Old Sun!) */
+    /* 1c. FANTASTIC (Helios One Ridge — That Lucky Old Sun: Grid vs ARCHIMEDES II!) */
     if (strstr(a->name, "FANTASTIC")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Hey man, when in Rome! They asked if I had a degree in theoretical physics. I said I have a theoretical degree!");
-        add_opt(d, "Let me calibrate the Helios One solar array properly.",
-                "Whoa, lights came on! You're a genius! Take these caps - I'm taking full credit with the NCR!", 5, 25, 0, 4, 13);
+        add_opt(d, "Route balanced solar power to Mojave Grid (+NCR)",
+                "Whoa, lights came on across Vegas! Take these caps - I'm taking full credit!", 5, 25, 0, 4, 13);
+        add_opt(d, "Divert solar array to ARCHIMEDES II orbital weapon!",
+                "WHOA! Satellite uplink locked! Take this Euclid's C-Finder targeter, man!", 5, 25, 0, 4, 22);
         add_opt(d, "Good luck with that, Fantastic.", "I push buttons, I turn dials, I read numbers!", 0, 0, 1, 0, 0);
         return;
     }
@@ -276,6 +291,16 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
+    /* 9b. LT. HAYES (Primm NCR — Alternate NCR Martial Law Sheriff branch!) */
+    if (strstr(a->name, "HAYES")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Primm's a mess. With Mojave Outpost stretched thin, we'd need real persuasion to annex the town.");
+        add_opt(d, "Put Primm under NCR protection & martial law!",
+                "Alright, Courier. I'll send for reinforcements - NCR will protect Primm!", 1, 30, 0, 4, 20);
+        add_opt(d, "I'll look for another sheriff option.", "Stay sharp across the bridge.", 0, 0, 1, 0, 0);
+        return;
+    }
+
     /* 10. SWANK (New Vegas Strip — Tops Entrance) */
     if (strstr(a->name, "SWANK")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
@@ -286,22 +311,24 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 11. EASY PETE (Prospector Saloon) */
+    /* 11. EASY PETE (Prospector Saloon — Ghost Town Gunfight Militia!) */
     if (strstr(a->name, "EASY PETE")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Yup. Got some old dynamite stashed away, if you actually know what you're doing.");
-        add_opt(d, "I know safe priming and wiring. Help Goodsprings?",
-                "Alright, you know your stuff. Take these caps and supplies for the fight!", 6, 25, 0, 3, 0);
+        add_opt(d, "I know safe priming. Lend your dynamite to Goodsprings!",
+                "Alright, you know your stuff. I'll hand out the dynamite for Ringo's fight!", 6, 25, 0, 4, 17);
         add_opt(d, "Take it easy, Pete.", "Yup.", 0, 0, 1, 0, 0);
         return;
     }
 
-    /* 12. RINGO (Goodsprings) */
+    /* 12. RINGO (Goodsprings — Ghost Town Gunfight OR Betray for Run Goodsprings Run!) */
     if (strstr(a->name, "RINGO")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Joe Cobb and his Powder Gangers are hunting me down. Clear all 3 out and Goodsprings will owe you!");
-        add_opt(d, "I'll take care of Joe Cobb and his crew.",
-                "Thanks, Courier! Talk to Chet and Trudy if you need ammo or Stimpaks.", 0, 0, 1, 0, 0);
+                 "Joe Cobb and his Powder Gangers are hunting me down. Rally Chet, Easy Pete & Trudy, or help me fight!");
+        add_opt(d, "I'll rally Goodsprings and stop Joe Cobb's crew.",
+                "Thank you, Courier! Talk to Chet, Easy Pete, and Trudy in the Saloon for backup!", 0, 0, 1, 4, 24);
+        add_opt(d, "[BETRAY] Side with Joe Cobb's Powder Gangers (Run GS Run)",
+                "You sold out Goodsprings to the Powder Gangers?! Damn you, Courier!", 0, 0, 1, 4, 19);
         return;
     }
 
@@ -328,6 +355,9 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         if (strstr(a->name, "CHET")) {
             add_opt(d, "Supply Goodsprings militia with leather armor (+3 DT)!",
                     "Alright, alright! Take this reinforced leather armor (+3 DT) for the Powder Ganger fight!", 4, 28, 0, 4, 11);
+        } else if (strstr(a->name, "TRUDY")) {
+            add_opt(d, "Rally the townsfolk to defend Goodsprings with Ringo!",
+                    "You're right, Courier! Goodsprings won't bow to Powder Gangers. Count me in!", 1, 25, 0, 4, 18);
         } else {
             add_opt(d, "Help a Courier out with a discount/supply?",
                     "Fair point. Take a Stimpak and a few caps on the house.", 4, 25, 0, 3, 0);
@@ -339,9 +369,9 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     /* 14. SUNNY SMILES */
     if (strstr(a->name, "SUNNY")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Hey Courier. Keep weapon CND high, use [L] V.A.T.S., and watch out for Joe Cobb's crew.");
-        add_opt(d, "I know my way around a gun. Got spare ammo?",
-                "Impressive stance. Take these extra supplies for Goodsprings.", 2, 40, 0, 3, 0);
+                 "Hey Courier. Want to clear Geckos down at Goodsprings Source, or asking about Benny's trail?");
+        add_opt(d, "Let's clear the Geckos at Goodsprings Source. (Back in Saddle)",
+                "Head straight south down the trail to Goodsprings Source and clear those Geckos!", 0, 0, 1, 4, 25);
         add_opt(d, "Where did the men who ambushed me head?",
                 "South down I-15 toward Primm. Talk to Johnson Nash at Mojave Express!", 0, 0, 0, 4, 2);
         add_opt(d, "I'll protect Goodsprings.", "Goodsprings owes you one.", 0, 0, 1, 0, 0);
@@ -379,7 +409,20 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
                  "Hey there, welcome to Freeside! Stop by Mick & Ralph's before heading through the Strip North Gate.");
     } else if (strstr(a->name, "JASON BRIGHT")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Greetings, smoothskin. The Great Journey awaits at REPCONN, if the Nightkin in the shadows allow it.");
+                 "Greetings, smoothskin. The Great Journey awaits at REPCONN! Help us launch the rockets!");
+        add_opt(d, "Initiate rocket launch sequence for the Bright Brotherhood!",
+                "The Great Journey begins! Take this Plasma Rifle & our blessing, Courier!", 5, 25, 1, 4, 21);
+        add_opt(d, "I'll be back shortly.", "May the glow guide you.", 0, 0, 1, 0, 0);
+        return;
+    } else if (strstr(a->name, "RANGER GRANT") || strstr(a->name, "CENTURION")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 strstr(a->name, "GRANT")
+                 ? "Courier Six! Hoover Dam is on high alert. Are you ready to pledge your support to the NCR?"
+                 : "Ave, Courier. Caesar watches your movements across the Mojave. Will you aid the Legion?");
+        add_opt(d, "Pledge support for the Battle of Hoover Dam!",
+                "Your alliance is noted! Take these war-chest caps and report when the battle begins!", 0, 0, 1, 4, 23);
+        add_opt(d, "I'm still weighing my options.", "Choose wisely, Courier.", 0, 0, 1, 0, 0);
+        return;
     } else if (strstr(a->name, "BARTON")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Geckos took over Goodsprings Source! Clear them out and grab the prospector stash by the spring.");

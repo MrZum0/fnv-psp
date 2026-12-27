@@ -166,14 +166,27 @@ typedef struct FnvWeaponDef {
     float    condition; /* 0.0..100.0 (FNV CND) */
 } FnvWeaponDef;
 
+#define FNV_MAX_QUEST_OBJS 6
+
+typedef struct FnvQuestObjective {
+    char    text[44];
+    uint8_t status;   /* 0=hidden, 1=active [ ], 2=completed [X], 3=failed [-] */
+    uint8_t optional; /* 1=(OPT) optional sub-objective */
+} FnvQuestObjective;
+
 typedef struct FnvQuestState {
-    uint32_t form_id;
-    char     title[40];
-    char     objective[48];
-    uint16_t stage;
-    uint16_t total_stages;
-    uint8_t  active;
-    uint8_t  completed;
+    uint32_t          form_id;
+    char              title[40];
+    char              objective[48];
+    char              journal_note[68];
+    uint16_t          stage;
+    uint16_t          total_stages;
+    uint8_t           active;
+    uint8_t           completed;
+    uint8_t           failed;
+    uint8_t           target_hub; /* Exact Mojave hub index (0..27) for compass & Pip-Boy Map */
+    uint8_t           obj_count;
+    FnvQuestObjective objectives[FNV_MAX_QUEST_OBJS];
 } FnvQuestState;
 
 /* Portable game-logic functions */

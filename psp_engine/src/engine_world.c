@@ -921,9 +921,14 @@ void engine_init_defaults(EngineState *s) {
     s->fabric_tex_slot = -1;
     s->metal_tex_slot = -1;
     s->road_tex_slot = -1;
+    s->cactus_tex_slot = -1;
+    for (int i = 0; i < 6; i++) s->npc_tex_slots[i] = -1;
     s->char_tex_slot = -1;
     s->ground_tex_slot = -1;
     s->cached_courier_slot = -1;
+    s->cached_doctor_slot = -1;
+    s->cached_settler_slot = -1;
+    s->cached_ncr_slot = -1;
     s->cached_raider_slot = -1;
     s->cached_benny_slot = -1;
     s->cached_sec_slot = -1;
@@ -1499,6 +1504,22 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     snprintf(path, sizeof(path), "%s/dialogue.pdlg", data_dir);
     dialogue_load_pdlg(s, path, str_blob, str_offsets, str_count, str_blob_sz);
 
+    /* Load optional retail ESM LAND heightmap archive (mojave_land.plnd) for real Mojave topography! */
+    snprintf(path, sizeof(path), "%s/mojave_land.plnd", data_dir);
+    FILE *flnd = fopen(path, "rb");
+    if (flnd) {
+        FnvPspPlndHeader lh;
+        if (fread(&lh, 1, sizeof(lh), flnd) == sizeof(lh) &&
+            lh.magic == FNVPSP_MAGIC_PLND && lh.version == FNVPSP_FMT_VERSION &&
+            lh.cell_count > 0 && lh.cell_count <= 4096u) {
+            s->land_cells = (FnvPspLandCell *)malloc((size_t)lh.cell_count * sizeof(FnvPspLandCell));
+            if (s->land_cells) {
+                s->land_cell_count = (uint32_t)fread(s->land_cells, sizeof(FnvPspLandCell), lh.cell_count, flnd);
+            }
+        }
+        fclose(flnd);
+    }
+
     /* Preload verified character, head & world .pmdl meshes + VRAM textures ONCE at boot (ZERO mid-walk I/O!) */
     assets_load_pmdl_cached(s, "meshes/architecture/goodsprings_saloon.pmdl");
     assets_preload_core_models(s);
@@ -1530,6 +1551,9 @@ void engine_free_assets(EngineState *s) {
     }
     free(s->ground_tex_data);
     s->ground_tex_data = NULL;
+    free(s->land_cells);
+    s->land_cells = NULL;
+    s->land_cell_count = 0;
     anim_free_clip(&s->walk_clip);
 }
 
@@ -1832,6 +1856,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         } else if (s->pipboy_tab == 4) {
             if (in->part_next || in->fire_pressed || in->interact_pressed) {
                 s->radio_station = (s->radio_station + 1) % 3;
+                audio_set_radio_station(s->radio_station, s->data_dir);
                 audio_play_sfx(SFX_UI_TICK);
             }
         }
@@ -1938,6 +1963,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->player_recoil < 0.0f) s->player_recoil = 0.0f;
     if (s->hit_marker_timer > 0.0f) s->hit_marker_timer -= dt;
     if (s->armor_blocked_timer > 0.0f) s->armor_blocked_timer -= dt;
+    if (s->quest_toast_timer > 0.0f) s->quest_toast_timer -= dt;
 
     if (!s->vats.executing && in->fire_held && s->fire_cooldown <= 0.0f) {
         fire_hipfire_shot(s);

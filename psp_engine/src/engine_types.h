@@ -13,7 +13,7 @@
 #define MAX_PROPS         128
 #define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
-#define MAX_LOADED_QUESTS 10
+#define MAX_LOADED_QUESTS 12
 #define MAX_WEAPONS       12
 #define MAX_LOADED_MODELS 48
 #define MAX_CELL_REFS     512
@@ -73,6 +73,16 @@ typedef enum InteriorId {
 #define STORY_HELIOS_POWER      (1u << 13)
 #define STORY_HOUSE_CHIP        (1u << 14)
 #define STORY_YESMAN_CHIP       (1u << 15)
+#define STORY_BACK_SADDLE_DONE  (1u << 16)
+#define STORY_RECRUIT_EASY_PETE (1u << 17)
+#define STORY_RECRUIT_TRUDY     (1u << 18)
+#define STORY_RUN_GOODSPRINGS   (1u << 19)
+#define STORY_PRIMM_NCR_LAW     (1u << 20)
+#define STORY_REPCONN_LAUNCH    (1u << 21)
+#define STORY_HELIOS_ARCHIMEDES (1u << 22)
+#define STORY_DAM_OR_FORT       (1u << 23)
+#define STORY_SPOKE_RINGO       (1u << 24)
+#define STORY_SPOKE_SUNNY       (1u << 25)
 
 typedef enum SfxId {
     SFX_GUNSHOT  = 0,
@@ -438,10 +448,15 @@ typedef struct EngineState {
     int                  fabric_tex_slot;  /* Woven rug / upholstery / blanket */
     int                  metal_tex_slot;   /* Vintage RobCo/Vault-Tec metal panels */
     int                  road_tex_slot;    /* Weathered Mojave asphalt highway */
+    int                  cactus_tex_slot;  /* Ribbed desert Saguaro & foliage texture */
+    int                  npc_tex_slots[6]; /* Distinct NPC archetype clothing textures */
     int                  char_tex_slot;    /* -1 = untextured, >=0 = fallback character .ptex slot */
     int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain ground .ptex slot */
     int                  core_models_preloaded;
     int                  cached_courier_slot;
+    int                  cached_doctor_slot;
+    int                  cached_settler_slot;
+    int                  cached_ncr_slot;
     int                  cached_raider_slot;
     int                  cached_benny_slot;
     int                  cached_sec_slot;
@@ -482,9 +497,14 @@ typedef struct EngineState {
     int                  active_quest_idx;
     FnvQuestState        quest;
 
-    /* Faction / RPG Toast */
+    /* Faction / RPG / Authentic Quest Status Toast */
     char                 rep_toast[56];
     float                rep_toast_timer;
+    char                 quest_toast_kind[24];
+    char                 quest_toast_title[48];
+    float                quest_toast_timer;
+    FnvPspLandCell      *land_cells;
+    uint32_t             land_cell_count;
 
     /* Streaming asset tables */
     LoadedModel          models[MAX_LOADED_MODELS];
@@ -562,6 +582,7 @@ int  save_load_latest(EngineState *s);
 void engine_audio_init(void);
 void engine_audio_shutdown(void);
 void audio_play_sfx(SfxId sfx);
+void audio_set_radio_station(int station, const char *data_dir);
 void audio_render_block(int16_t *stereo_out, int frames);
 
 /* Asset streamer (engine_assets.c) */
@@ -621,6 +642,8 @@ void quest_on_enemy_killed(EngineState *s);
 void quest_on_named_kill(EngineState *s, const char *enemy_name);
 void quest_on_looted_crate(EngineState *s);
 void quest_sync_active(EngineState *s);
+void quest_hydrate_log_entry(EngineState *s, uint32_t form_id, uint16_t is_obj, const char *text);
+int  quest_target_hub(const EngineState *s);
 int  quest_target_zone(const EngineState *s);
 
 /* Math helpers */

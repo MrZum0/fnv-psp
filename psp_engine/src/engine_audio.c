@@ -1,13 +1,16 @@
 #include "engine_types.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 /*
- * Real PSP Audio Mixer & Low-Latency Procedural SFX Synthesizer (v0.4.0).
- * On PSP hardware (TARGET_PSP), reserves a hardware stereo PCM channel via
- * sceAudioChReserve and runs a dedicated background audio thread mixing up to
- * 6 concurrent SFX voices (gunfire, V.A.T.S. chimes, UI blips, Stimpak, level-up,
- * hit-marker, reload, footsteps) without blocking the 30 FPS GU render thread.
+ * PSP Hardware Stereo Audio Mixer + Streamed WAV/PCM Radio New Vegas & Mojave Music Radio (v0.12.0).
+ *  - Runs on a dedicated background PSP kernel thread (44.1 kHz stereo via sceAudioChReserve)
+ *    with ZERO frame impact on the 30 FPS GU render thread.
+ *  - Mixes up to 6 concurrent combat/UI SFX voices + live Pip-Boy Radio station stream:
+ *      - Station 0: OFF
+ *      - Station 1: Radio New Vegas (streams converted WAV from data/sound/songs/radionv/ or warm retro lounge synth!)
+ *      - Station 2: Mojave Music Radio (streams converted WAV from data/music/ or warm western acoustic chord synth!)
  */
 
 #ifdef TARGET_PSP
@@ -31,12 +34,79 @@ typedef struct SfxVoice {
 static SfxVoice g_voices[MAX_SFX_VOICES];
 static int      g_audio_inited = 0;
 static volatile int g_audio_running = 0;
+static volatile int g_radio_station = 0;
+static float    g_radio_time = 0.0f;
+
+/* Optional streamed 16-bit PCM WAV track from Memory Stick / UMD */
+static FILE    *g_wav_fp = NULL;
+static uint32_t g_wav_data_off = 44;
+static uint32_t g_wav_data_len = 0;
+static uint32_t g_wav_pos = 0;
+static int      g_wav_channels = 1;
+static int      g_wav_rate = 22050;
+static float    g_wav_step_acc = 0.0f;
+static int16_t  g_wav_cur_l = 0, g_wav_cur_r = 0;
 
 #ifdef TARGET_PSP
 static int g_audio_ch = -1;
 static SceUID g_audio_thid = -1;
 static int16_t __attribute__((aligned(64))) g_mix_buf[AUDIO_BUF_SAMPLES * 2];
 #endif
+
+static int open_wav_track(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    uint8_t hdr[44];
+    if (fread(hdr, 1, 44, fp) != 44 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    uint16_t fmt = (uint16_t)(hdr[20] | (hdr[21] << 8));
+    uint16_t ch  = (uint16_t)(hdr[22] | (hdr[23] << 8));
+    uint32_t sr  = (uint32_t)(hdr[24] | (hdr[25] << 8) | (hdr[26] << 16) | (hdr[27] << 24));
+    uint16_t bps = (uint16_t)(hdr[34] | (hdr[35] << 8));
+    uint32_t dlen = (uint32_t)(hdr[40] | (hdr[41] << 8) | (hdr[42] << 16) | (hdr[43] << 24));
+    if (fmt != 1 || bps != 16 || (ch != 1 && ch != 2) || sr < 8000 || sr > 48000 || dlen < 64) {
+        fclose(fp);
+        return -1;
+    }
+    if (g_wav_fp) fclose(g_wav_fp);
+    g_wav_fp = fp;
+    g_wav_data_off = 44;
+    g_wav_data_len = dlen;
+    g_wav_pos = 0;
+    g_wav_channels = (int)ch;
+    g_wav_rate = (int)sr;
+    g_wav_step_acc = 0.0f;
+    return 0;
+}
+
+void audio_set_radio_station(int station, const char *data_dir) {
+    if (station < 0 || station > 2) station = 0;
+    g_radio_station = station;
+    if (g_wav_fp) {
+        fclose(g_wav_fp);
+        g_wav_fp = NULL;
+    }
+    if (station == 0 || !data_dir || !data_dir[0]) return;
+
+    static const char *const kRnvPaths[3] = {
+        "%s/sound/songs/radionv/mus_radionv_01.wav",
+        "%s/music/radionv.wav",
+        "%s/sound/songs/radionv/radio.wav"
+    };
+    static const char *const kMojavePaths[3] = {
+        "%s/music/mojave_music.wav",
+        "%s/music/scr_goodsprings.wav",
+        "%s/sound/songs/mojave/radio.wav"
+    };
+    const char *const *list = (station == 1) ? kRnvPaths : kMojavePaths;
+    char p[320];
+    for (int i = 0; i < 3; i++) {
+        snprintf(p, sizeof(p), list[i], data_dir);
+        if (open_wav_track(p) == 0) break;
+    }
+}
 
 void audio_play_sfx(SfxId sfx) {
     int slot = -1;
@@ -90,7 +160,6 @@ static float synth_sample(SfxVoice *v) {
         case SFX_RELOAD:
             return (t < 0.04f || (t > 0.09f && t < 0.13f)) ? noise * 0.65f * v->vol : 0.0f;
         case SFX_LEVELUP: {
-            /* Warm western major triad arpeggio */
             float f = (t < 0.16f) ? 330.0f : ((t < 0.32f) ? 440.0f : 554.37f);
             return sinf(t * 6.283185f * f) * env * v->vol;
         }
@@ -101,21 +170,69 @@ static float synth_sample(SfxVoice *v) {
     }
 }
 
+static void radio_next_sample(float dt, float *out_l, float *out_r) {
+    int st = g_radio_station;
+    if (st == 0) { *out_l = 0.0f; *out_r = 0.0f; return; }
+
+    if (g_wav_fp) {
+        g_wav_step_acc += (float)g_wav_rate / (float)AUDIO_SAMPLE_RATE;
+        while (g_wav_step_acc >= 1.0f) {
+            g_wav_step_acc -= 1.0f;
+            int frame_bytes = g_wav_channels * 2;
+            if (g_wav_pos + (uint32_t)frame_bytes > g_wav_data_len) {
+                fseek(g_wav_fp, (long)g_wav_data_off, SEEK_SET);
+                g_wav_pos = 0;
+            }
+            int16_t raw[2] = { 0, 0 };
+            if (fread(raw, 2, (size_t)g_wav_channels, g_wav_fp) == (size_t)g_wav_channels) {
+                g_wav_cur_l = raw[0];
+                g_wav_cur_r = (g_wav_channels == 2) ? raw[1] : raw[0];
+                g_wav_pos += (uint32_t)frame_bytes;
+            }
+        }
+        *out_l = ((float)g_wav_cur_l / 32768.0f) * 0.28f;
+        *out_r = ((float)g_wav_cur_r / 32768.0f) * 0.28f;
+        return;
+    }
+
+    /* Warm Mojave Western acoustic/lounge radio synthesizer when WAV tracks aren't extracted */
+    g_radio_time += dt;
+    float t = g_radio_time;
+    int bar = ((int)(t * 0.65f)) & 7;
+    float beat_t = fmodf(t * 1.30f, 1.0f);
+    float pluck = expf(-beat_t * 4.5f);
+    static const float kRnvRoots[8] = { 130.81f, 164.81f, 196.00f, 174.61f, 146.83f, 196.00f, 130.81f, 146.83f };
+    static const float kMojRoots[8] = { 110.00f, 146.83f, 164.81f, 130.81f, 110.00f, 130.81f, 146.83f, 164.81f };
+    float root = (st == 1) ? kRnvRoots[bar] : kMojRoots[bar];
+    float third = root * ((st == 1) ? 1.25f : 1.189f);
+    float fifth = root * 1.50f;
+    float sig = (sinf(t * 6.283185f * root) * 0.45f +
+                 sinf(t * 6.283185f * third) * 0.30f * pluck +
+                 sinf(t * 6.283185f * fifth) * 0.25f * pluck) * 0.14f;
+    *out_l = sig;
+    *out_r = sig;
+}
+
 void audio_render_block(int16_t *stereo_out, int frames) {
     const float dt = 1.0f / (float)AUDIO_SAMPLE_RATE;
     for (int i = 0; i < frames; i++) {
-        float acc = 0.0f;
+        float rl = 0.0f, rr = 0.0f;
+        radio_next_sample(dt, &rl, &rr);
+        float sfx_acc = 0.0f;
         for (int v = 0; v < MAX_SFX_VOICES; v++) {
             if (!g_voices[v].active) continue;
-            acc += synth_sample(&g_voices[v]);
+            sfx_acc += synth_sample(&g_voices[v]);
             g_voices[v].pos += dt;
             if (g_voices[v].pos >= g_voices[v].dur) g_voices[v].active = 0;
         }
-        if (acc > 0.95f) acc = 0.95f;
-        if (acc < -0.95f) acc = -0.95f;
-        int16_t s = (int16_t)(acc * 30000.0f);
-        stereo_out[i * 2 + 0] = s;
-        stereo_out[i * 2 + 1] = s;
+        float l = sfx_acc + rl;
+        float r = sfx_acc + rr;
+        if (l > 0.95f) l = 0.95f;
+        if (l < -0.95f) l = -0.95f;
+        if (r > 0.95f) r = 0.95f;
+        if (r < -0.95f) r = -0.95f;
+        stereo_out[i * 2 + 0] = (int16_t)(l * 30000.0f);
+        stereo_out[i * 2 + 1] = (int16_t)(r * 30000.0f);
     }
 }
 
@@ -147,6 +264,7 @@ void engine_audio_init(void) {
 void engine_audio_shutdown(void) {
     if (!g_audio_inited) return;
     g_audio_running = 0;
+    if (g_wav_fp) { fclose(g_wav_fp); g_wav_fp = NULL; }
 #ifdef TARGET_PSP
     if (g_audio_thid >= 0) {
         sceKernelWaitThreadEnd(g_audio_thid, NULL);

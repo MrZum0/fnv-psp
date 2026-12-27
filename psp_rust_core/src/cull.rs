@@ -123,21 +123,31 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
     }
     let p = unsafe { &*params };
     let inv_span = if p.span_y > 1e-4 { 1.0 / p.span_y } else { 1.0 };
-    let sh_y = p.min_y + p.span_y * 0.84;
+    let sh_y = p.min_y + p.span_y * 0.80;
     let hip_y = p.min_y + p.span_y * 0.48;
-    let sh_x = p.half_x * 0.30;
-    let inv_sh_blend = if p.half_x > 1e-4 { 1.0 / (p.half_x * 0.22) } else { 1.0 };
+    let sh_x = p.half_x * 0.23;
+    let inv_sh_blend = if p.half_x > 1e-4 { 1.0 / (p.half_x * 0.14) } else { 1.0 };
+    let foot_floor = p.min_y - p.span_y * 0.04;
 
-    // Precomputed cos/sin of 1.15 rad & -1.12 rad (natural arm-down de-T-pose)
-    const C_DTL: f32 = 0.40848744;
-    const S_DTL: f32 = 0.91276395;
-    const C_DTR: f32 = 0.43568245;
-    const S_DTR: f32 = -0.9001004;
+    // Precomputed cos/sin of +1.29 rad (+74 deg) & -1.26 rad (-72 deg) for clean arms-down de-T-pose!
+    const C_DTL: f32 = 0.27712;
+    const S_DTL: f32 = 0.96084;
+    const C_DTR: f32 = 0.30582;
+    const S_DTR: f32 = -0.95209;
 
     let mut i = 0usize;
     let n = count as usize;
     while i < n {
         let mut v = unsafe { *src.add(i) };
+        if v.y < foot_floor {
+            // Collapse any stray below-foot dismemberment debris cleanly onto ankle center
+            v.x = p.cx;
+            v.y = p.min_y;
+            v.z = p.cz;
+            unsafe { *dst.add(i) = v; }
+            i += 1;
+            continue;
+        }
         let ny = (v.y - p.min_y) * inv_span;
         let dx = v.x - p.cx;
         let dz = v.z - p.cz;
@@ -153,7 +163,7 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
             let nz2 = dy * sn + dz * c;
             v.y += (hip_y + ny2 - v.y) * w;
             v.z += (p.cz + nz2 - v.z) * w;
-        } else if p.is_tpose != 0 && ny > 0.56 {
+        } else if p.is_tpose != 0 && ny > 0.52 {
             let abs_dx = if dx < 0.0 { -dx } else { dx };
             if abs_dx > sh_x {
                 let mut w = (abs_dx - sh_x) * inv_sh_blend;
@@ -168,8 +178,8 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
                 let rx1 = ax * cd - ay * sd;
                 let ry1 = ax * sd + ay * cd;
                 let (ca, sa) = if is_left { (p.c_la, p.s_la) } else { (p.c_ra, p.s_ra) };
-                let ry2 = ry1 * ca - dz * sa;
-                let rz2 = ry1 * sa + dz * ca;
+                let ry2 = ry1 * ca + dz * sa;
+                let rz2 = -ry1 * sa + dz * ca;
                 v.x += (px_sh + rx1 - v.x) * w;
                 v.y += (sh_y + ry2 - v.y) * w;
                 v.z += (p.cz + rz2 - v.z) * w;

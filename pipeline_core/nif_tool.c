@@ -135,8 +135,61 @@ static uint32_t pack_abgr(float r, float g, float b, float a) {
     return (uint32_t)ri | ((uint32_t)gi << 8) | ((uint32_t)bi << 16) | ((uint32_t)ai << 24);
 }
 
+typedef struct NifMat4 {
+    float r[3][3];
+    float t[3];
+    float s;
+} NifMat4;
+
+static NifMat4 nif_mat_identity(void) {
+    NifMat4 m;
+    memset(&m, 0, sizeof(m));
+    m.r[0][0] = 1.0f; m.r[1][1] = 1.0f; m.r[2][2] = 1.0f;
+    m.s = 1.0f;
+    return m;
+}
+
+static NifMat4 nif_mat_mul(const NifMat4 *parent, const NifMat4 *child) {
+    NifMat4 out;
+    out.s = parent->s * child->s;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            out.r[i][j] = parent->r[i][0] * child->r[0][j] +
+                          parent->r[i][1] * child->r[1][j] +
+                          parent->r[i][2] * child->r[2][j];
+        }
+        out.t[i] = parent->t[i] + parent->s * (
+            parent->r[i][0] * child->t[0] +
+            parent->r[i][1] * child->t[1] +
+            parent->r[i][2] * child->t[2]);
+    }
+    return out;
+}
+
+static int nif_name_is_excluded(const char *nm) {
+    if (!nm || !nm[0]) return 0;
+    /* Skip dismemberment meatcaps, gore overlays, hidden PipBoy stubs, shadows, collision & markers! */
+    static const char *const kBad[] = {
+        "meatcap", "gore", "dismember", "pipboyon", "pipboyoff", "pipboy",
+        "shadow", "collision", "editormarker", "marker", "1stperson",
+        "bsx", "invmarker", "weaponnode", "projectile", "muzzle"
+    };
+    char low[128];
+    size_t i = 0;
+    for (; nm[i] && i + 1 < sizeof(low); i++) {
+        char c = nm[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    low[i] = '\0';
+    for (size_t k = 0; k < sizeof(kBad) / sizeof(kBad[0]); k++) {
+        if (strstr(low, kBad[k]) != NULL) return 1;
+    }
+    return 0;
+}
+
 static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
                                 int is_strips, uint32_t version, uint32_t user_ver,
+                                const NifMat4 *world_xform,
                                 MeshAccum *accum, int *out_src_v, int *out_src_t) {
     BufReader r = { blk, blk_size, 0 };
     uint32_t group_id = 0;
@@ -224,19 +277,32 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
     if (!br_u16(&r, &consistency) || !br_u32(&r, &add_data)) goto fail;
 
     uint32_t base_v = accum->vert_count;
+    NifMat4 xf = world_xform ? *world_xform : nif_mat_identity();
     for (uint32_t i = 0; i < num_verts; i++) {
+        float lx = pos[i * 3 + 0], ly = pos[i * 3 + 1], lz = pos[i * 3 + 2];
+        float wx = xf.t[0] + xf.s * (xf.r[0][0] * lx + xf.r[0][1] * ly + xf.r[0][2] * lz);
+        float wy = xf.t[1] + xf.s * (xf.r[1][0] * lx + xf.r[1][1] * ly + xf.r[1][2] * lz);
+        float wz = xf.t[2] + xf.s * (xf.r[2][0] * lx + xf.r[2][1] * ly + xf.r[2][2] * lz);
+
+        float lnx = nrm[i * 3 + 0], lny = nrm[i * 3 + 1], lnz = nrm[i * 3 + 2];
+        float wnx = xf.r[0][0] * lnx + xf.r[0][1] * lny + xf.r[0][2] * lnz;
+        float wny = xf.r[1][0] * lnx + xf.r[1][1] * lny + xf.r[1][2] * lnz;
+        float wnz = xf.r[2][0] * lnx + xf.r[2][1] * lny + xf.r[2][2] * lnz;
+        float nlen = sqrtf(wnx * wnx + wny * wny + wnz * wnz);
+        if (nlen > 1e-5f) { wnx /= nlen; wny /= nlen; wnz /= nlen; }
+
         /* Convert Gamebryo Z-up (X=right, Y=fwd, Z=up) -> PSP GU Y-up (X=right, Y=up, Z=-fwd) */
         FnvPspVertex v;
         v.u = uv[i * 2 + 0];
         v.v = uv[i * 2 + 1];
         v.color = col[i];
-        v.nx = clamp_s8(nrm[i * 3 + 0]);
-        v.ny = clamp_s8(nrm[i * 3 + 2]);
-        v.nz = clamp_s8(-nrm[i * 3 + 1]);
+        v.nx = clamp_s8(wnx);
+        v.ny = clamp_s8(wnz);
+        v.nz = clamp_s8(-wny);
         v.pad = 0;
-        v.x = pos[i * 3 + 0];
-        v.y = pos[i * 3 + 2];
-        v.z = -pos[i * 3 + 1];
+        v.x = wx;
+        v.y = wz;
+        v.z = -wy;
         if (accum_add_vert(accum, &v) != 0) goto fail;
     }
 
@@ -778,6 +844,8 @@ int nif_convert_to_pmdl(const char *nif_path,
     }
 
     int rc = -1;
+    char **str_table = NULL;
+    uint32_t num_strs = 0;
     uint32_t has_skinning = 0, has_havok = 0, has_anim_seq = 0, bone_nodes = 0;
     for (uint32_t i = 0; i < num_types; i++) {
         char tmp[128];
@@ -798,12 +866,18 @@ int nif_convert_to_pmdl(const char *nif_path,
     }
 
     if (version >= 0x14010003u) {
-        uint32_t num_strs = 0, max_str = 0;
+        uint32_t max_str = 0;
         if (!br_u32(&r, &num_strs) || !br_u32(&r, &max_str)) goto cleanup;
         (void)max_str;
         if (num_strs > 50000u) goto cleanup;
-        for (uint32_t i = 0; i < num_strs; i++) {
-            if (!br_sized_str(&r, NULL, 0)) goto cleanup;
+        if (num_strs > 0) {
+            str_table = (char **)calloc(num_strs, sizeof(char *));
+            if (!str_table) goto cleanup;
+            for (uint32_t i = 0; i < num_strs; i++) {
+                char stmp[256];
+                if (!br_sized_str(&r, stmp, sizeof(stmp))) goto cleanup;
+                str_table[i] = strdup(stmp);
+            }
         }
     }
 
@@ -811,25 +885,176 @@ int nif_convert_to_pmdl(const char *nif_path,
     if (!br_u32(&r, &num_groups) || num_groups > 10000u) goto cleanup;
     if (!br_skip(&r, (size_t)num_groups * 4)) goto cleanup;
 
+    /* Pass 1: Index block byte offsets & parse NiNode / NiTriShape / NiTriStrips scene-graph transforms! */
+    size_t *block_offs = (size_t *)calloc(num_blocks, sizeof(size_t));
+    NifMat4 *local_xf  = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
+    NifMat4 *world_xf  = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
+    uint8_t *xf_valid  = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    uint8_t *blk_skip  = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    uint8_t *has_parent = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    int32_t *shape_data_ref = (int32_t *)malloc(num_blocks * sizeof(int32_t));
+    uint8_t *data_is_skinned = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    uint8_t *data_has_xform  = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    NifMat4 *data_xform      = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
+    uint8_t *data_excluded   = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+    int32_t **node_children  = (int32_t **)calloc(num_blocks, sizeof(int32_t *));
+    uint32_t *node_nchild    = (uint32_t *)calloc(num_blocks, sizeof(uint32_t));
+    if (!block_offs || !local_xf || !world_xf || !xf_valid || !blk_skip || !has_parent ||
+        !shape_data_ref || !data_is_skinned || !data_has_xform || !data_xform || !data_excluded ||
+        !node_children || !node_nchild) {
+        free(block_offs); free(local_xf); free(world_xf); free(xf_valid); free(blk_skip);
+        free(has_parent); free(shape_data_ref); free(data_is_skinned); free(data_has_xform);
+        free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
+        goto cleanup;
+    }
+    for (uint32_t i = 0; i < num_blocks; i++) {
+        local_xf[i] = nif_mat_identity();
+        world_xf[i] = nif_mat_identity();
+        data_xform[i] = nif_mat_identity();
+        shape_data_ref[i] = -1;
+    }
+
+    size_t cursor = r.pos;
+    for (uint32_t i = 0; i < num_blocks; i++) {
+        uint32_t bsz = block_sizes[i];
+        block_offs[i] = cursor;
+        if (bsz == 0 || cursor > r.len || bsz > r.len - cursor) break;
+        const char *tname = type_names[block_types[i]];
+        int is_node = (tname && (strcmp(tname, "NiNode") == 0 || strcmp(tname, "BSFadeNode") == 0 ||
+                                 strcmp(tname, "BSOrderedNode") == 0 || strcmp(tname, "BSMultiBoundNode") == 0 ||
+                                 strcmp(tname, "NiBillboardNode") == 0 || strcmp(tname, "NiSwitchNode") == 0));
+        int is_geom = (tname && (strcmp(tname, "NiTriShape") == 0 || strcmp(tname, "NiTriStrips") == 0));
+        if (is_node || is_geom) {
+            BufReader br = { data + cursor, bsz, 0 };
+            uint32_t name_u = 0, nextra = 0, ctrl_u = 0, nprops = 0, coll_u = 0;
+            uint16_t av_flags = 0;
+            NifMat4 lm = nif_mat_identity();
+            int ok_av = 0;
+            if (br_u32(&br, &name_u) && br_u32(&br, &nextra) && nextra <= 64u &&
+                br_skip(&br, (size_t)nextra * 4u) && br_u32(&br, &ctrl_u) && br_u16(&br, &av_flags) &&
+                br_f32(&br, &lm.t[0]) && br_f32(&br, &lm.t[1]) && br_f32(&br, &lm.t[2]) &&
+                br_f32(&br, &lm.r[0][0]) && br_f32(&br, &lm.r[0][1]) && br_f32(&br, &lm.r[0][2]) &&
+                br_f32(&br, &lm.r[1][0]) && br_f32(&br, &lm.r[1][1]) && br_f32(&br, &lm.r[1][2]) &&
+                br_f32(&br, &lm.r[2][0]) && br_f32(&br, &lm.r[2][1]) && br_f32(&br, &lm.r[2][2]) &&
+                br_f32(&br, &lm.s) && br_u32(&br, &nprops) && nprops <= 64u &&
+                br_skip(&br, (size_t)nprops * 4u) && br_u32(&br, &coll_u)) {
+                float r0 = lm.r[0][0] * lm.r[0][0] + lm.r[0][1] * lm.r[0][1] + lm.r[0][2] * lm.r[0][2];
+                if (isfinite(lm.s) && lm.s > 1e-4f && lm.s < 1e4f && r0 > 0.25f && r0 < 4.0f) {
+                    ok_av = 1;
+                }
+            }
+            if (ok_av) {
+                local_xf[i] = lm;
+                xf_valid[i] = 1;
+                /* Hidden flag (bit 0) OR excluded submesh name (MeatCap/Gore/PipBoyOn/Shadow/Collision) */
+                int32_t sidx = (int32_t)name_u;
+                const char *bname = (sidx >= 0 && (uint32_t)sidx < num_strs && str_table) ? str_table[sidx] : NULL;
+                if ((av_flags & 1u) || nif_name_is_excluded(bname)) {
+                    blk_skip[i] = 1;
+                }
+                if (is_node) {
+                    uint32_t nch = 0;
+                    if (br_u32(&br, &nch) && nch > 0 && nch <= 2048u && br_has(&br, (size_t)nch * 4u)) {
+                        node_children[i] = (int32_t *)malloc((size_t)nch * sizeof(int32_t));
+                        if (node_children[i]) {
+                            node_nchild[i] = nch;
+                            for (uint32_t c = 0; c < nch; c++) {
+                                uint32_t cu = 0;
+                                br_u32(&br, &cu);
+                                int32_t ci = (int32_t)cu;
+                                node_children[i][c] = ci;
+                                if (ci >= 0 && (uint32_t)ci < num_blocks) has_parent[ci] = 1;
+                            }
+                        }
+                    }
+                } else if (is_geom) {
+                    uint32_t dref_u = 0xFFFFFFFFu, sref_u = 0xFFFFFFFFu;
+                    if (br_u32(&br, &dref_u) && br_u32(&br, &sref_u)) {
+                        int32_t dref = (int32_t)dref_u;
+                        int32_t sref = (int32_t)sref_u;
+                        if (dref >= 0 && (uint32_t)dref < num_blocks) {
+                            shape_data_ref[i] = dref;
+                            if (sref >= 0 && (uint32_t)sref < num_blocks) data_is_skinned[dref] = 1;
+                            if (blk_skip[i]) data_excluded[dref] = 1;
+                        }
+                    }
+                }
+            }
+        }
+        cursor += bsz;
+    }
+
+    /* Propagate cumulative NiNode scene-graph world transforms via iterative BFS stack (depth <= 32) */
+    uint32_t baked_xforms = 0;
+    {
+        uint32_t stack_idx[4096];
+        uint8_t  stack_skip[4096];
+        uint8_t  visited_cap = 0;
+        (void)visited_cap;
+        uint8_t *visited = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
+        if (visited) {
+            int sp = 0;
+            for (uint32_t i = 0; i < num_blocks && sp < 4095; i++) {
+                if (!has_parent[i] && xf_valid[i]) {
+                    world_xf[i] = local_xf[i];
+                    visited[i] = 1;
+                    stack_idx[sp] = i;
+                    stack_skip[sp] = blk_skip[i];
+                    sp++;
+                }
+            }
+            while (sp > 0) {
+                uint32_t u = stack_idx[--sp];
+                uint8_t  sk = stack_skip[sp];
+                if (shape_data_ref[u] >= 0) {
+                    uint32_t dref = (uint32_t)shape_data_ref[u];
+                    if (sk) {
+                        data_excluded[dref] = 1;
+                    } else if (!data_is_skinned[dref]) {
+                        data_xform[dref] = world_xf[u];
+                        data_has_xform[dref] = 1;
+                        baked_xforms++;
+                    }
+                }
+                for (uint32_t c = 0; c < node_nchild[u] && sp < 4095; c++) {
+                    int32_t ci = node_children[u][c];
+                    if (ci < 0 || (uint32_t)ci >= num_blocks || visited[ci]) continue;
+                    visited[ci] = 1;
+                    world_xf[ci] = xf_valid[ci] ? nif_mat_mul(&world_xf[u], &local_xf[ci]) : world_xf[u];
+                    stack_idx[sp] = (uint32_t)ci;
+                    stack_skip[sp] = (uint8_t)(sk | blk_skip[ci]);
+                    sp++;
+                }
+            }
+            free(visited);
+        }
+    }
+
     MeshAccum accum;
     memset(&accum, 0, sizeof(accum));
     int src_v = 0, src_t = 0;
     uint32_t shapes_found = 0;
 
-    size_t cursor = r.pos;
     for (uint32_t i = 0; i < num_blocks; i++) {
         uint32_t bsz = block_sizes[i];
-        if (bsz == 0 || cursor > r.len || bsz > r.len - cursor) break;
+        size_t boff = block_offs[i];
+        if (bsz == 0 || boff > r.len || bsz > r.len - boff) break;
         const char *tname = type_names[block_types[i]];
         if (tname && (strcmp(tname, "NiTriShapeData") == 0 || strcmp(tname, "NiTriStripsData") == 0)) {
+            if (data_excluded[i]) continue;
             int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
-            if (parse_geometry_block(data + cursor, bsz, is_strips, version, user_ver,
+            const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
+            if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
                                      &accum, &src_v, &src_t) == 0) {
                 shapes_found++;
             }
         }
-        cursor += bsz;
     }
+
+    for (uint32_t i = 0; i < num_blocks; i++) free(node_children[i]);
+    free(block_offs); free(local_xf); free(world_xf); free(xf_valid); free(blk_skip);
+    free(has_parent); free(shape_data_ref); free(data_is_skinned); free(data_has_xform);
+    free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
 
     if (out_stats) {
         memset(out_stats, 0, sizeof(*out_stats));
@@ -869,7 +1094,8 @@ int nif_convert_to_pmdl(const char *nif_path,
                        strstr(nif_path, "creatures") != NULL || strstr(nif_path, "Creatures") != NULL);
         mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_UVS | FNVPSP_PMDL_FLAG_COLORS |
                    ((keep_pct < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u) |
-                   (is_char ? FNVPSP_PMDL_FLAG_CHARACTER : 0u);
+                   (is_char ? FNVPSP_PMDL_FLAG_CHARACTER : 0u) |
+                   (baked_xforms > 0 ? FNVPSP_PMDL_FLAG_TRANSFORMED : 0u);
 
         char embedded_tex[128];
         if (find_embedded_dds_path(data, (size_t)fsize, embedded_tex, sizeof(embedded_tex))) {
@@ -913,6 +1139,10 @@ int nif_convert_to_pmdl(const char *nif_path,
     free(accum.verts);
     free(accum.indices);
 cleanup:
+    if (str_table) {
+        for (uint32_t i = 0; i < num_strs; i++) free(str_table[i]);
+        free(str_table);
+    }
     for (uint32_t i = 0; i < num_types; i++) free(type_names[i]);
     free(type_names);
     free(block_types);

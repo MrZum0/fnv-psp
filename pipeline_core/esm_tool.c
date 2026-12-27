@@ -120,6 +120,8 @@ typedef struct IndexBuilder {
     uint32_t              line_count, line_cap;
     FnvPspQuestLogEntry  *qlogs;
     uint32_t              qlog_count, qlog_cap;
+    FnvPspLandCell       *lands;
+    uint32_t              land_count, land_cap;
     uint32_t              current_world_id;
     int                   current_cell_idx;
     int                   current_topic_idx;
@@ -165,6 +167,67 @@ static void ib_add_line(IndexBuilder *ib, const FnvPspDlgLine *l) {
 static void ib_add_qlog(IndexBuilder *ib, const FnvPspQuestLogEntry *ql) {
     IB_GROW(ib->qlogs, ib->qlog_count, ib->qlog_cap, 60000u, FnvPspQuestLogEntry);
     ib->qlogs[ib->qlog_count++] = *ql;
+}
+static void ib_add_land(IndexBuilder *ib, const FnvPspLandCell *lc) {
+    IB_GROW(ib->lands, ib->land_count, ib->land_cap, 4096u, FnvPspLandCell);
+    ib->lands[ib->land_count++] = *lc;
+}
+
+/* Parse Bethesda TES4/FNV LAND->VHGT (4-byte float offset + 33x33 signed byte deltas) into 9x9 tile */
+static void parse_land_subrecords(IndexBuilder *ib, const uint8_t *buf, size_t len) {
+    if (ib->current_cell_idx < 0 || (uint32_t)ib->current_cell_idx >= ib->cell_count) return;
+    const FnvPspPidxCell *cell = &ib->cells[ib->current_cell_idx];
+    if (cell->flags & FNVPSP_CELL_FLAG_INTERIOR) return;
+
+    size_t pos = 0;
+    while (pos + 6 <= len) {
+        const char *st = (const char *)(buf + pos);
+        uint32_t slen = rd_u16(buf + pos + 4);
+        pos += 6;
+        if (pos + slen > len) break;
+        if (memcmp(st, "VHGT", 4) == 0 && slen >= 4u + 33u * 33u) {
+            const uint8_t *sd = buf + pos;
+            float base_off = rd_f32(sd);
+            const int8_t *deltas = (const int8_t *)(sd + 4);
+            float h33[33][33];
+            float row_acc = base_off;
+            float min_h = 1e9f, max_h = -1e9f;
+            for (int y = 0; y < 33; y++) {
+                row_acc += (float)deltas[y * 33 + 0];
+                float col_acc = row_acc;
+                for (int x = 0; x < 33; x++) {
+                    if (x > 0) col_acc += (float)deltas[y * 33 + x];
+                    /* Gamebryo VHGT unit = 8 game units = 0.125m; gentle Mojave vertical scale */
+                    float hm = col_acc * 0.125f;
+                    h33[y][x] = hm;
+                    if (hm < min_h) min_h = hm;
+                    if (hm > max_h) max_h = hm;
+                }
+            }
+            float mid = 0.5f * (min_h + max_h);
+            float half_span = 0.5f * (max_h - min_h);
+            if (half_span < 0.05f) half_span = 0.05f;
+            FnvPspLandCell lc;
+            memset(&lc, 0, sizeof(lc));
+            lc.grid_x = cell->grid_x;
+            lc.grid_y = cell->grid_y;
+            lc.base_height_m = mid;
+            lc.scale_m = half_span / 127.0f;
+            for (int gy = 0; gy < 9; gy++) {
+                int sy = gy * 4;
+                for (int gx = 0; gx < 9; gx++) {
+                    int sx = gx * 4;
+                    float q = (h33[sy][sx] - mid) / lc.scale_m;
+                    if (q > 127.0f) q = 127.0f;
+                    if (q < -127.0f) q = -127.0f;
+                    lc.heights[gy][gx] = (int8_t)q;
+                }
+            }
+            ib_add_land(ib, &lc);
+            break;
+        }
+        pos += slen;
+    }
 }
 
 static uint32_t dlc_bit_for_name(const char *basename) {
@@ -410,6 +473,7 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
         plug->record_count++;
 
         int is_ref = (memcmp(type, "REFR", 4) == 0 || memcmp(type, "ACHR", 4) == 0 || memcmp(type, "ACRE", 4) == 0);
+        int is_land = (memcmp(type, "LAND", 4) == 0);
         int want_sub = (memcmp(type, "WRLD", 4) == 0 || memcmp(type, "CELL", 4) == 0 ||
                         memcmp(type, "NPC_", 4) == 0 || memcmp(type, "CREA", 4) == 0 ||
                         memcmp(type, "WEAP", 4) == 0 || memcmp(type, "ARMO", 4) == 0 ||
@@ -417,7 +481,23 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
                         memcmp(type, "DOOR", 4) == 0 || memcmp(type, "QUST", 4) == 0 ||
                         memcmp(type, "DIAL", 4) == 0 || memcmp(type, "INFO", 4) == 0);
 
-        if (is_ref) {
+        if (is_land) {
+            if ((rec_flags & TES4_REC_FLAG_COMPRESSED) && data_size >= 4) {
+                uint32_t raw_len = rd_u32(payload);
+                if (raw_len > 0 && raw_len <= 1024u * 1024u) {
+                    uint8_t *raw = (uint8_t *)malloc(raw_len);
+                    if (raw) {
+                        uLongf dlen = raw_len;
+                        if (uncompress(raw, &dlen, payload + 4, data_size - 4) == Z_OK) {
+                            parse_land_subrecords(ib, raw, (size_t)dlen);
+                        }
+                        free(raw);
+                    }
+                }
+            } else {
+                parse_land_subrecords(ib, payload, data_size);
+            }
+        } else if (is_ref) {
             ib->stats->references++;
             if (ib->current_cell_idx >= 0 && (uint32_t)ib->current_cell_idx < ib->cell_count &&
                 ib->cells[ib->current_cell_idx].refr_count < 65535u) {
@@ -599,9 +679,22 @@ int esm_build_index(const char * const *esm_paths,
         stats->quest_logs = ib.qlog_count;
     }
 
+    if (ib.land_count > 0) {
+        snprintf(p, sizeof(p), "%s/mojave_land.plnd", out_dir);
+        FILE *fp_lnd = fopen(p, "wb");
+        if (fp_lnd) {
+            FnvPspPlndHeader lh = { FNVPSP_MAGIC_PLND, FNVPSP_FMT_VERSION, ib.land_count, 0 };
+            fwrite(&lh, 1, sizeof(lh), fp_lnd);
+            fwrite(ib.lands, sizeof(FnvPspLandCell), ib.land_count, fp_lnd);
+            fclose(fp_lnd);
+            stats->land_cells = ib.land_count;
+            fnv_emit_log("Exported %u retail ESM LAND 33x33->9x9 heightmap tiles -> mojave_land.plnd", ib.land_count);
+        }
+    }
+
     free(ib.strings.blob); free(ib.strings.offsets);
     free(ib.plugins); free(ib.cells); free(ib.entities);
     free(ib.refs); free(ib.asset_map);
-    free(ib.topics); free(ib.lines); free(ib.qlogs);
+    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.lands);
     return rc;
 }

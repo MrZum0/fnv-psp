@@ -53,7 +53,7 @@ void fnv_default_options(PipelineOptions *opts) {
     memset(opts, 0, sizeof(*opts));
     opts->psp_model = 3000;
     opts->target_fps = 30;
-    opts->max_world_tex = 128;
+    opts->max_world_tex = 256;
     opts->max_char_tex = 256;
     opts->max_ui_tex = 256;
     opts->tex_format = FNVPSP_PSM_T8; /* CLUT8: 32-bit palette quality at HALF the VRAM of 16-bit! */
@@ -61,7 +61,7 @@ void fnv_default_options(PipelineOptions *opts) {
     opts->enable_mipmaps = 1;
     opts->enable_sharpen = 1;
     opts->skip_non_diffuse = 1;
-    opts->decimation_pct = 45;
+    opts->decimation_pct = 70;
     opts->audio_sample_rate = 22050;
     opts->audio_bitrate_kbps = 64;
     opts->audio_limit = 0;
@@ -509,8 +509,11 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
         memset(&ns, 0, sizeof(ns));
         int mesh_keep = c->opts->decimation_pct;
         if ((strstr(rel_pmdl, "characters") || strstr(rel_pmdl, "armor") ||
-             strstr(rel_pmdl, "weapons") || strstr(rel_pmdl, "creatures")) && mesh_keep < 75) {
-            mesh_keep = 75;
+             strstr(rel_pmdl, "weapons") || strstr(rel_pmdl, "creatures")) && mesh_keep < 80) {
+            mesh_keep = 80;
+        } else if ((strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "landscape") ||
+                    strstr(rel_pmdl, "rocks")) && mesh_keep < 70) {
+            mesh_keep = 70;
         }
         int r = nif_convert_to_pmdl(spath, out_pmdl, mesh_keep, &ns);
         if (r == 0) {
@@ -764,6 +767,53 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(aud_msg, sizeof(aud_msg), "%u ok, %u skip, %u fail",
              stats->audio_converted, stats->audio_skipped, stats->audio_failed);
     fnv_emit_stage("audio", "done", aud_msg);
+
+    /* Stage 5b: Catalog & Transcode Retail .bik Cutscenes -> PSP 480x272 MP4/H.264 (v0.12.0) */
+    {
+        char vid_src_a[2048], vid_src_b[2048], vid_out[2048], vid_cat_p[2048];
+        snprintf(vid_src_a, sizeof(vid_src_a), "%s/Video", data_dir);
+        snprintf(vid_src_b, sizeof(vid_src_b), "%s/video", data_dir);
+        snprintf(vid_out, sizeof(vid_out), "%s/video", data_out);
+        snprintf(vid_cat_p, sizeof(vid_cat_p), "%s/video_catalog.txt", data_out);
+        const char *vdir = fs_dir_exists(vid_src_a) ? vid_src_a : (fs_dir_exists(vid_src_b) ? vid_src_b : NULL);
+        if (vdir) {
+            fs_mkdir_p(vid_out);
+            FILE *vcat = fopen(vid_cat_p, "w");
+            /* Index key FNV opening, DLC & ending .bik files cleanly */
+            static const char *const kMovies[] = {
+                "FNVIntro.bik", "FalloutINTRO.bik", "DeadMoneyIntro.bik",
+                "HonestHeartsIntro.bik", "OldWorldBluesIntro.bik", "LonesomeRoadIntro.bik",
+                "FNVOutro.bik"
+            };
+            for (size_t mi = 0; mi < sizeof(kMovies) / sizeof(kMovies[0]); mi++) {
+                char mpath[2048];
+                if (find_file_ci(vdir, kMovies[mi], mpath, sizeof(mpath))) {
+                    stats->videos_found++;
+                    char out_mp4[2048], low_m[128];
+                    str_lower_copy(kMovies[mi], low_m, sizeof(low_m));
+                    char *dot = strrchr(low_m, '.');
+                    if (dot) snprintf(dot, sizeof(low_m) - (size_t)(dot - low_m), ".mp4");
+                    snprintf(out_mp4, sizeof(out_mp4), "%s/%s", vid_out, low_m);
+                    if (vcat) fprintf(vcat, "VIDEO video/%s\n", low_m);
+                    if (opts->enable_audio_transcode && !fs_file_exists(out_mp4)) {
+                        char cmd[4608];
+                        snprintf(cmd, sizeof(cmd),
+                                 "ffmpeg -nostdin -y -v error -i \"%s\" -vf \"scale=480:272:force_original_aspect_ratio=decrease,pad=480:272:(ow-iw)/2:(oh-ih)/2\" "
+                                 "-c:v libx264 -profile:v main -level 3.0 -b:v 768k -r 29.97 -c:a aac -ar 44100 -ac 2 -b:a 96k \"%s\" 2>/dev/null",
+                                 mpath, out_mp4);
+                        if (system(cmd) == 0 && fs_file_exists(out_mp4)) {
+                            stats->videos_converted++;
+                        }
+                    }
+                }
+            }
+            if (vcat) fclose(vcat);
+            if (stats->videos_found > 0) {
+                fnv_emit_log("Cutscenes: %u retail .bik found, %u transcoded to 480x272 PSP MP4",
+                             stats->videos_found, stats->videos_converted);
+            }
+        }
+    }
 
     /* Compute PSP-2000/3000 runtime memory estimate (accounting for CLUT8 1bpp + mips!) */
     double bpp_factor = (opts->tex_format == FNVPSP_PSM_T8) ? 1.15 :

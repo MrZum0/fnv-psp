@@ -167,10 +167,13 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
 
     assert(s.in_interior == 1);
     assert(s.current_interior == INT_DOC_MITCHELL);
-    assert(s.quest_count == 8);
+    assert(s.quest_count == 12);
     assert(FNV_SKILL_COUNT == 13);
     assert(FNV_ARMOR_COUNT == 8);
     assert(FNV_HELM_COUNT == 5);
+    assert(s.quests[0].obj_count == 3);
+    assert(s.quests[2].obj_count == 5);
+    assert(s.quests[3].obj_count == 5);
 
     /* Skip Title -> Intro -> Play */
     InputState in;
@@ -265,8 +268,14 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(slimm_idx >= 0);
     dialogue_open_for_actor(&s, slimm_idx);
     dialogue_select_option(&s, 0);
-    assert(s.quests[3].completed == 1);
+    assert(s.quests[4].completed == 1); /* [4] My Kind of Town! */
     s.dialogue.active = 0;
+
+    /* Test [6] Come Fly With Me & [7] That Lucky Old Sun (ARCHIMEDES II branch!) */
+    quest_on_story_beat(&s, STORY_REPCONN_LAUNCH);
+    assert(s.quests[6].completed == 1);
+    quest_on_story_beat(&s, STORY_HELIOS_ARCHIMEDES);
+    assert(s.quests[7].completed == 1);
 
     assert(engine_travel_to_cell(&s, idx_novac) == 0);
     int manny_idx = find_actor_by_substr(&s, "MANNY");
@@ -288,7 +297,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(jess_idx >= 0);
     dialogue_open_for_actor(&s, jess_idx);
     dialogue_select_option(&s, 0);
-    assert(s.quests[4].completed == 1);
+    assert(s.quests[8].completed == 1); /* [8] Boulder City Showdown! */
     s.dialogue.active = 0;
 
     assert(engine_travel_to_cell(&s, idx_strip) == 0);
@@ -297,14 +306,14 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(benny_idx >= 0);
     dialogue_open_for_actor(&s, benny_idx);
     dialogue_select_option(&s, 0);
-    assert(s.has_platinum_chip == 1 && s.quests[1].completed == 1);
+    assert(s.has_platinum_chip == 1 && s.quests[3].completed == 1 && s.quests[9].completed == 1);
 
     engine_enter_interior_id(&s, INT_LUCKY_38, "Lucky 38 Penthouse");
     int house_idx = find_actor_by_substr(&s, "MR. HOUSE");
     assert(house_idx >= 0);
     dialogue_open_for_actor(&s, house_idx);
     dialogue_select_option(&s, 0);
-    assert((s.story_mask & STORY_HOUSE_CHIP) != 0 && s.quests[7].completed == 1);
+    assert((s.story_mask & STORY_HOUSE_CHIP) != 0 && s.quests[10].completed == 1);
     s.dialogue.active = 0;
 
     assert(engine_travel_to_cell(&s, idx_novac) == 0);
@@ -314,6 +323,12 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     dialogue_select_option(&s, 0);
     assert((s.story_mask & STORY_BOONE_BERET) != 0 && s.quests[5].completed == 1);
     s.dialogue.active = 0;
+
+    /* Test [11] Hoover Dam / The Fort Act II Alliance & exact quest_target_hub() */
+    s.active_quest_idx = 11;
+    assert(quest_target_hub(&s) == 20);
+    quest_on_story_beat(&s, STORY_DAM_OR_FORT);
+    assert(s.quests[11].completed == 1);
 
     /* Spend skill points on Energy Weapons (skill index 6) */
     assert(s.player_stats.level >= 2 && s.player_stats.pending_skill_pts > 0);
@@ -349,7 +364,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(save_read_index(&loaded, 2) == 0);
     assert(loaded.in_interior == 1 && loaded.current_interior == INT_LUCKY_38);
     assert(loaded.current_zone == ZONE_STRIP);
-    assert(loaded.has_platinum_chip == 1 && loaded.quests[7].completed == 1);
+    assert(loaded.has_platinum_chip == 1 && loaded.quests[10].completed == 1);
     assert(loaded.player_stats.equipped_armor == 6 && loaded.player_stats.equipped_helm == 4);
     assert(loaded.player_stats.difficulty == 1 && loaded.player_stats.hardcore == 1);
     assert(loaded.player_stats.energy_skill == energy_before + 3);
@@ -362,6 +377,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     }
 
     engine_audio_init();
+    audio_set_radio_station(1, NULL);
     audio_play_sfx(SFX_GUNSHOT);
     int16_t pcm[256];
     memset(pcm, 0, sizeof(pcm));
@@ -369,9 +385,10 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     int nonzero = 0;
     for (int i = 0; i < 256; i++) if (pcm[i] != 0) nonzero++;
     assert(nonzero > 64);
+    audio_set_radio_station(0, NULL);
     engine_audio_shutdown();
 
-    printf("[PASS] Act I->II Story, All 13 Skills, 8 Armors + 5 Headgears, Difficulty/Hardcore, 4-Slot Saves v3 & Audio\n");
+    printf("[PASS] 12-Quest Multi-Objective Branching System, All 13 Skills, 8 Armors, 4-Slot Saves v4 & Radio Audio\n");
 }
 
 static void test_v10_retail_models_catalog_and_opaque_textures(const char *data_dir) {

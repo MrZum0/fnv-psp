@@ -210,11 +210,14 @@ static void draw_fnv_bottom_left_hud(const EngineState *s, uint32_t acc, uint32_
         hud_rect(sx, y_cmp, 1, 3, dim);
     }
 
-    /* Quest Objective Direction Arrow on Compass (points to target Mojave settlement!) */
+    /* Quest Objective Direction Arrow on Compass (points to EXACT Mojave hub 0..27!) */
     if (!s->in_interior && s->open_world_active) {
-        int qz = quest_target_zone(s);
+        int qhub = quest_target_hub(s);
+        RsHubMeta qhm;
         float qx = 0.0f, qz_pos = 0.0f;
-        world_mojave_zone_anchor((ZoneId)qz, &qx, &qz_pos);
+        if (fnv_rs_get_hub_meta((uint32_t)qhub, &qhm) == 0) {
+            qx = qhm.ax; qz_pos = qhm.az;
+        }
         float bear = atan2f(qx - s->player_pos.x, -(qz_pos - s->player_pos.z)) * 57.2958f;
         float diff = fmodf(bear - cam_deg + 540.0f, 360.0f) - 180.0f;
         int sx = cx + cw / 2 + (int)(diff * 0.78f);
@@ -368,14 +371,14 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text_shadow(74, 46, 3, acc, "FALLOUT");
     hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 RUST-ACCELERATED PORT  V0.11.0");
+    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 RUST-ACCELERATED PORT  V0.12.0");
 
     hud_rect(58, 108, 364, 48, 0xB80A0806u);
     hud_frame(58, 108, 364, 48, acc);
     snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
     hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "MOJAVE: 28 HUBS (1.4KM)  CLUT8:%u  4-SLOT SAVE",
-             (unsigned)s->manifest.tex_clut8_count);
+    snprintf(buf, sizeof(buf), "MOJAVE: 28 HUBS (1.4KM)  12 QUESTS  LAND:%u",
+             (unsigned)s->land_cell_count);
     hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
@@ -675,8 +678,16 @@ void engine_ui_draw_hud(const EngineState *s) {
     if (s->barter.active)  draw_barter_overlay(s, acc, dim);
     if (s->levelup.active) draw_levelup_overlay(s, acc, dim);
 
-    /* Subtle Centered Mojave Event / Discovery / Quest Toast */
-    if (s->vats.banner_timer > 0.0f && s->vats.last_banner[0]) {
+    /* Authentic Fallout: New Vegas Quest Started / Objective Completed / Quest Completed Banner! */
+    if (s->quest_toast_timer > 0.0f && s->quest_toast_title[0]) {
+        hud_rect(96, 30, 288, 26, 0xDC0B0905u);
+        hud_rect(96, 30, 288, 1, acc);
+        hud_rect(96, 55, 288, 1, acc);
+        hud_rect(96, 30, 3, 26, acc);
+        hud_rect(381, 30, 3, 26, acc);
+        hud_text_shadow(108, 34, 1, acc, s->quest_toast_kind);
+        hud_text_shadow(108, 45, 1, 0xFFFFFFFFu, s->quest_toast_title);
+    } else if (s->vats.banner_timer > 0.0f && s->vats.last_banner[0]) {
         hud_rect(98, 34, 284, 15, 0xC80C0906u);
         hud_rect(98, 34, 284, 1, acc);
         hud_rect(98, 48, 284, 1, acc);
@@ -781,23 +792,46 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(42, 180, 1, acc, "[UP]STIM [DN]WPN [L]ARMOR [CR]HELM [RLD]REP [R]H2O");
         } else if (s->pipboy_tab == 2) {
-            snprintf(buf, sizeof(buf), "QUESTS  PLATINUM CHIP: %s",
-                     s->has_platinum_chip ? "IN INVENTORY" : "MISSING");
-            hud_text(44, 55, 1, 0xFFFFFFFFu, buf);
-            snprintf(buf, sizeof(buf), "OBJECTIVE: %.44s", s->quest.objective);
-            hud_text(44, 68, 1, acc, buf);
-            int start = (s->pipboy_cursor >= 6) ? (s->pipboy_cursor - 5) : 0;
+            /* Authentic Fallout: New Vegas Split-Pane Multi-Objective Quest Log! */
+            int sel_q = (s->pipboy_cursor >= 0 && s->pipboy_cursor < s->quest_count) ? s->pipboy_cursor : s->active_quest_idx;
+            const FnvQuestState *sq = &s->quests[sel_q];
+            snprintf(buf, sizeof(buf), "QUESTS (%d)  CHIP: %s",
+                     s->quest_count, s->has_platinum_chip ? "OBTAINED" : "MISSING");
+            hud_text(42, 54, 1, 0xFFFFFFFFu, buf);
+            hud_rect(210, 52, 1, 132, dim);
+
+            /* Left Pane: Scrollable 12-Quest List */
+            int start = (sel_q >= 7) ? (sel_q - 6) : 0;
             int shown = 0;
-            for (int qi = start; qi < s->quest_count && shown < 7; qi++, shown++) {
-                int qy = 84 + shown * 13;
-                int sel = (qi == s->pipboy_cursor);
-                if (sel) hud_rect(40, qy - 2, 398, 11, (acc & 0x00FFFFFFu) | 0x45000000u);
-                snprintf(buf, sizeof(buf), "%c%c %-30.30s [%s]",
-                         sel ? '>' : ' ', (qi == s->active_quest_idx) ? '*' : ' ',
-                         s->quests[qi].title, s->quests[qi].completed ? "DONE" : "OPEN");
-                hud_text(44, qy, 1, s->quests[qi].completed ? dim : (sel ? 0xFFFFFFFFu : acc), buf);
+            for (int qi = start; qi < s->quest_count && shown < 8; qi++, shown++) {
+                int qy = 68 + shown * 14;
+                int sel = (qi == sel_q);
+                if (sel) hud_rect(38, qy - 2, 168, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+                const char *st_ch = s->quests[qi].failed ? "!" : (s->quests[qi].completed ? "X" : (qi == s->active_quest_idx ? "*" : " "));
+                snprintf(buf, sizeof(buf), "[%s] %.21s", st_ch, s->quests[qi].title);
+                hud_text(40, qy, 1, s->quests[qi].completed ? dim : (sel ? 0xFFFFFFFFu : acc), buf);
             }
-            hud_text(44, 182, 1, acc, "[UP/DN] SCROLL   [R/ACT] SET ACTIVE QUEST");
+
+            /* Right Pane: Selected Quest FormID, Journal Note & Multi-Stage Objective Checklist! */
+            snprintf(buf, sizeof(buf), "%.28s", sq->title);
+            hud_text(216, 54, 1, acc, buf);
+            snprintf(buf, sizeof(buf), "ID:%08X  STAGE:%u", (unsigned)sq->form_id, (unsigned)sq->stage);
+            hud_text(216, 65, 1, dim, buf);
+            snprintf(buf, sizeof(buf), "%.36s", sq->journal_note);
+            hud_text(216, 77, 1, 0xFFE2DCD0u, buf);
+            hud_rect(216, 87, 224, 1, dim);
+
+            int oy = 92;
+            for (int oi = 0; oi < sq->obj_count && oy < 178; oi++) {
+                const FnvQuestObjective *ob = &sq->objectives[oi];
+                if (ob->status == 0) continue;
+                const char *mk = (ob->status == 2) ? "[X]" : ((ob->status == 3) ? "[-]" : "[ ]");
+                snprintf(buf, sizeof(buf), "%s %s%.28s", mk, ob->optional ? "(OPT) " : "", ob->text);
+                uint32_t oc = (ob->status == 2) ? dim : ((ob->status == 3) ? 0xFF4848FFu : 0xFFFFFFFFu);
+                hud_text(216, oy, 1, oc, buf);
+                oy += 13;
+            }
+            hud_text(42, 188, 1, acc, "[UP/DN] SELECT QUEST   [R/ACT] TRACK ACTIVE QUEST");
         } else if (s->pipboy_tab == 3) {
             int mx0 = 42, my0 = 56, mw = 168, mh = 122;
             hud_rect(mx0, my0, mw, mh, 0xCC060805u);
@@ -819,13 +853,14 @@ void engine_ui_draw_hud(const EngineState *s) {
                     hud_rect(x1 + ((x2 - x1) * st) / 10, y1 + ((y2 - y1) * st) / 10, 2, 2, 0x8042B6FFu);
                 }
             }
+            int qhub = quest_target_hub(s);
             int qzone = quest_target_zone(s);
             for (int ci = 0; ci < s->travel_cell_count; ci++) {
                 const FastTravelCell *tc = &s->travel_cells[ci];
                 if (!tc->on_mojave) continue;
                 int px = mx0 + 8 + ((int)tc->map_x * (mw - 16)) / 100;
                 int py = my0 + 16 + ((int)tc->map_y * (mh - 24)) / 100;
-                int is_q = ((int)tc->zone_id == qzone);
+                int is_q = (ci == qhub);
                 int is_sel = (ci == s->pipboy_cursor);
                 uint32_t mc = is_q ? 0xFFFFFFFFu : acc;
                 hud_rect(px - 1, py - 1, 3, 3, mc);
@@ -912,9 +947,9 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(68, 198, 1, acc, "[UP/DN] PICK SLOT   [R/ACT] CONFIRM   [L] BACK");
         } else {
-            const char *gfx_s = (s->gfx_preset == 0) ? "LOW (45M)" :
-                                ((s->gfx_preset == 2) ? "HIGH (78M)" :
-                                ((s->gfx_preset == 3) ? "HORIZON (96M)" : "BALANCED (60M)"));
+            const char *gfx_s = (s->gfx_preset == 0) ? "LOW (86M)" :
+                                ((s->gfx_preset == 2) ? "HIGH (185M)" :
+                                ((s->gfx_preset == 3) ? "HORIZON (250M)" : "BALANCED (134M)"));
             const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
                                  (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
             hud_rect(96, 38, 288, 178, 0xEE0B0906u);
