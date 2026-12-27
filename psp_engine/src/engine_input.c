@@ -85,6 +85,11 @@ void engine_input_read_psp(const ControlConfig *cfg, InputState *out) {
 
     out->pipboy_pressed = (pressed & PSP_CTRL_SELECT) ? 1 : 0;
     out->pause_pressed = (pressed & PSP_CTRL_START) ? 1 : 0;
+    /* ReSA-PSP-DX style Performance Monitor shortcut: hold L + R and press SELECT */
+    if ((b & PSP_CTRL_LTRIGGER) && (b & PSP_CTRL_RTRIGGER) && (pressed & PSP_CTRL_SELECT)) {
+        out->perf_toggle_pressed = 1;
+        out->pipboy_pressed = 0;
+    }
 
     float turn_spd = 0.055f * cfg->camera_sens;
     float pitch_sign = cfg->invert_y ? -1.0f : 1.0f;

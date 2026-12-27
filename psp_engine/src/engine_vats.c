@@ -169,10 +169,28 @@ void engine_vats_update(EngineState *s, float dt) {
             audio_play_sfx(SFX_GUNSHOT);
             int roll = (int)(vats_rand_u32() % 100u);
             if (roll < q.hit_chance) {
-                int crit_chance = s->player_stats.special[6] + s->weapon.crit_bonus_pct;
-                int is_crit = ((int)(vats_rand_u32() % 100u) < crit_chance) ? 1 : 0;
-                int eff = fnv_calc_weapon_eff_damage(&s->weapon, &s->player_stats);
-                int dmg = fnv_calc_damage_after_dt_dr(eff, &e->stats, q.part, is_crit);
+                uint8_t sk = s->player_stats.guns_skill;
+                if (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
+                RsCombatInput ci;
+                memset(&ci, 0, sizeof(ci));
+                ci.weapon_base_dmg = (float)s->weapon.base_damage;
+                ci.weapon_cnd = s->weapon.condition;
+                ci.attacker_skill = sk;
+                ci.attacker_luck = s->player_stats.special[6];
+                ci.ammo_subtype = s->ammo_subtype;
+                ci.body_part = (uint8_t)q.part;
+                ci.is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;
+                ci.is_vats = 1;
+                ci.has_better_crits = fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED) ? 1 : 0;
+                ci.has_bloody_mess = fnv_has_perk(&s->player_stats, FNV_PERK_BLOODY_MESS) ? 1 : 0;
+                ci.target_dt = (float)fnv_calc_effective_dt(&e->stats);
+                ci.target_dr = e->stats.dr;
+                ci.crit_roll_0_99 = (uint8_t)(vats_rand_u32() % 100u);
+                RsCombatResult cr;
+                fnv_rs_calc_combat_damage(&ci, &cr);
+                int is_crit = cr.was_crit;
+                int dmg = cr.final_damage;
+                if (cr.armor_blocked) s->armor_blocked_timer = 0.85f;
                 e->stats.hp -= dmg;
                 e->hit_flash_timer = 0.18f;
                 e->stagger_timer = 0.35f;
@@ -191,7 +209,8 @@ void engine_vats_update(EngineState *s, float dt) {
                     quest_on_named_kill(s, e->name);
                 } else {
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
-                             "%s %s -%d%s", e->name, fnv_body_part_name(q.part), dmg, is_crit ? "!" : "");
+                             "%s %s -%d%s%s", e->name, fnv_body_part_name(q.part), dmg,
+                             is_crit ? "!" : "", cr.armor_blocked ? " [DT]" : "");
                     s->vats.banner_timer = 1.0f;
                 }
             } else {

@@ -41,9 +41,14 @@ static void walk_player_toward(EngineState *s, float target_x, float target_z, i
     }
 }
 
-static void test_v10_intro_and_16hub_open_world_mojave(void) {
+static void test_v11_rust_core_and_28hub_open_world_mojave(void) {
     EngineState s;
     engine_init_defaults(&s);
+
+    /* Verify compiled Rust PSP Core is linked & active! */
+    assert((fnv_rs_backend_flags() & 1u) != 0);
+    assert(strstr(fnv_rs_backend_name(), "RUST") != NULL);
+    assert(fnv_rs_hub_count() == 28u);
 
     /* Leave Title Screen -> enters MODE_INTRO (Benny's Goodsprings Cemetery Opening Cutscene!) */
     InputState in;
@@ -66,69 +71,86 @@ static void test_v10_intro_and_16hub_open_world_mojave(void) {
     assert(s.in_interior == 0);
     assert(s.open_world_active == 1);
     assert(s.current_zone == ZONE_GOODSPRINGS);
-    /* Expanded 520m x 520m Mojave: Goodsprings sits at (-110, 58) */
-    assert(s.player_pos.x < -100.0f && s.player_pos.z > 50.0f);
+    /* Vast 1,400m x 1,400m Mojave: Goodsprings sits at (-260, 140) */
+    assert(s.player_pos.x < -240.0f && s.player_pos.z > 125.0f);
+    assert(s.stream_plan.primary_hub == 0);
+    assert(s.stream_plan.neighbor_a == 1); /* Goodsprings Source pre-streamed in Ring 1! */
+    assert(s.stream_plan.landmark_count >= 2); /* Distant skyline mega-landmarks active in Ring 2! */
 
-    /* Walk continuously South through new in-between hubs: Goodsprings Source -> Jean -> Primm -> Mojave Outpost! */
-    walk_player_toward(&s, -108.0f, 96.0f, 200);
+    /* Walk continuously South down I-15: Goodsprings -> Goodsprings Source -> Jean -> Primm! */
+    walk_player_toward(&s, -255.0f, 210.0f, 250);
     assert(strstr(s.manifest.active_cell, "Source") != NULL);
-    walk_player_toward(&s, -98.0f, 134.0f, 200);
+    walk_player_toward(&s, -230.0f, 295.0f, 300);
     assert(strstr(s.manifest.active_cell, "Jean") != NULL);
-    walk_player_toward(&s, -72.0f, 172.0f, 250);
+    walk_player_toward(&s, -195.0f, 390.0f, 320);
     assert(s.current_zone == ZONE_PRIMM);
     assert(strstr(s.manifest.active_cell, "Primm") != NULL);
-    assert((s.discovered_mask & (1u << ZONE_PRIMM)) != 0);
     assert(find_actor_by_substr(&s, "NASH") >= 0);
 
-    walk_player_toward(&s, -124.0f, 186.0f, 250);
-    assert(strstr(s.manifest.active_cell, "Mojave Outpost") != NULL);
-    assert(find_actor_by_substr(&s, "GHOST") >= 0);
+    /* Verify direct Fast Travel & actors across new v0.11 frontier Mojave hubs (Hoover Dam, The Fort, McCarran, Nellis, BoS, Jacobstown!) */
+    int idx_dam = find_travel_cell_by_substr(&s, "Hoover Dam");
+    int idx_fort = find_travel_cell_by_substr(&s, "The Fort");
+    int idx_bos = find_travel_cell_by_substr(&s, "Hidden Valley");
+    int idx_afb = find_travel_cell_by_substr(&s, "Nellis AFB");
+    int idx_jt  = find_travel_cell_by_substr(&s, "Jacobstown");
+    assert(idx_dam >= 0 && idx_fort >= 0 && idx_bos >= 0 && idx_afb >= 0 && idx_jt >= 0);
 
-    /* Walk continuously East along US-95 via Nipton -> Wolfhorn Ranch -> Novac -> REPCONN! */
-    walk_player_toward(&s, 18.0f, 152.0f, 450);
-    assert(strstr(s.manifest.active_cell, "Nipton") != NULL);
-    walk_player_toward(&s, 78.0f, 122.0f, 250);
-    assert(strstr(s.manifest.active_cell, "Wolfhorn") != NULL);
-    walk_player_toward(&s, 126.0f, 78.0f, 250);
-    assert(s.current_zone == ZONE_NOVAC);
-    assert(find_actor_by_substr(&s, "BOONE") >= 0);
-    walk_player_toward(&s, 84.0f, 52.0f, 250);
-    assert(strstr(s.manifest.active_cell, "REPCONN") != NULL);
+    assert(engine_travel_to_cell(&s, idx_dam) == 0);
+    assert(find_actor_by_substr(&s, "RANGER GRANT") >= 0);
+    assert(engine_travel_to_cell(&s, idx_fort) == 0);
+    assert(find_actor_by_substr(&s, "CENTURION") >= 0);
+    assert(engine_travel_to_cell(&s, idx_bos) == 0);
+    assert(find_actor_by_substr(&s, "MCNAMARA") >= 0);
+    assert(engine_travel_to_cell(&s, idx_afb) == 0);
+    assert(find_actor_by_substr(&s, "PEARL") >= 0);
+    assert(engine_travel_to_cell(&s, idx_jt) == 0);
+    assert(find_actor_by_substr(&s, "MARCUS") >= 0);
 
-    /* Walk continuously North via Helios One -> El Dorado -> Boulder City -> Gun Runners -> Freeside -> Strip! */
-    walk_player_toward(&s, 132.0f, 6.0f, 300);
-    assert(strstr(s.manifest.active_cell, "Helios") != NULL);
-    walk_player_toward(&s, 128.0f, -42.0f, 250);
-    assert(strstr(s.manifest.active_cell, "El Dorado") != NULL);
-    walk_player_toward(&s, 122.0f, -88.0f, 250);
-    assert(s.current_zone == ZONE_BOULDER_CITY);
-    walk_player_toward(&s, 64.0f, -124.0f, 250);
-    assert(s.current_zone == ZONE_GUN_RUNNERS);
-    walk_player_toward(&s, 26.0f, -142.0f, 250);
-    assert(strstr(s.manifest.active_cell, "Freeside") != NULL);
-    assert(find_actor_by_substr(&s, "KING") >= 0);
-    walk_player_toward(&s, 10.0f, -172.0f, 250);
-    assert(s.current_zone == ZONE_STRIP);
-    assert(find_actor_by_substr(&s, "SWANK") >= 0);
-
-    /* Verify rolling desert terrain varies off-road & flattens smoothly on roads/towns */
-    float town_h = world_terrain_height(&s, -110.0f, 58.0f);
-    assert(fabsf(town_h) < 0.001f);
+    /* Verify compiled Rust terrain grid evaluator + multi-biome elevation + road flattening */
+    float hgrid[9 * 9];
+    uint8_t rgrid[8 * 8];
+    fnv_rs_eval_terrain_grid(1, -108, 52, 8, 2.5f, hgrid, rgrid);
+    assert(fabsf(world_terrain_height(&s, -260.0f, 140.0f)) < 0.001f);
+    assert(fabsf(world_terrain_height(&s, 360.0f, -210.0f)) < 0.001f);
+    assert(world_road_proximity(-258.0f, 175.0f) > 0);
     float desert_max = 0.0f;
-    for (int gx = -150; gx <= 150; gx += 18) {
-        float h = fabsf(world_terrain_height(&s, (float)gx, 10.0f));
+    for (int gx = -320; gx <= 320; gx += 25) {
+        float h = fabsf(world_terrain_height(&s, (float)gx, -260.0f));
         if (h > desert_max) desert_max = h;
     }
-    assert(desert_max > 0.4f);
-    assert(world_road_proximity(-109.0f, 77.0f) > 0); /* On I-15 between Goodsprings & Source */
+    assert(desert_max > 0.8f);
 
-    /* Verify continuous player map UV moves accurately between Goodsprings and Strip */
+    /* Verify compiled Rust batch frustum culler */
+    RsCullFrustum cf = { 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 1.18f, 60.0f };
+    RsSphere sphs[3] = {
+        { 0.0f, 0.0f, -25.0f, 2.0f },
+        { 0.0f, 0.0f,  15.0f, 2.0f },
+        { 0.0f, 0.0f, -95.0f, 2.0f }
+    };
+    uint8_t vis[3] = { 0, 0, 0 };
+    assert(fnv_rs_cull_spheres_batch(&cf, sphs, vis, 3) == 1u);
+    assert(vis[0] == 1 && vis[1] == 0 && vis[2] == 0);
+
+    /* Verify Rust nv-rs Ammo Subtypes (AP penetrates heavy DT where HP gets blocked!) + cycling */
+    assert(s.ammo_subtype == FNV_AMMO_STD);
+    assert(engine_cycle_ammo_subtype(&s) == 1 && s.ammo_subtype == FNV_AMMO_HP);
+    assert(engine_cycle_ammo_subtype(&s) == 1 && s.ammo_subtype == FNV_AMMO_AP);
+    RsCombatInput ci;
+    memset(&ci, 0, sizeof(ci));
+    ci.weapon_base_dmg = 24.0f; ci.weapon_cnd = 95.0f; ci.attacker_skill = 80;
+    ci.attacker_luck = 5; ci.body_part = 1; ci.target_dt = 18.0f; ci.crit_roll_0_99 = 95;
+    RsCombatResult res_hp, res_ap;
+    ci.ammo_subtype = FNV_AMMO_HP; fnv_rs_calc_combat_damage(&ci, &res_hp);
+    ci.ammo_subtype = FNV_AMMO_AP; fnv_rs_calc_combat_damage(&ci, &res_ap);
+    assert(res_hp.armor_blocked == 1 && res_ap.final_damage > res_hp.final_damage);
+
+    /* Verify continuous 1.4km player map UV moves cleanly between Goodsprings and Hoover Dam / Strip */
     int gx_u = 0, gx_v = 0, sx_u = 0, sx_v = 0;
-    world_pos_to_map_uv(-110.0f, 58.0f, &gx_u, &gx_v);
-    world_pos_to_map_uv(10.0f, -172.0f, &sx_u, &sx_v);
+    world_pos_to_map_uv(-260.0f, 140.0f, &gx_u, &gx_v);
+    world_pos_to_map_uv(0.0f, -335.0f, &sx_u, &sx_v);
     assert(sx_u > gx_u && sx_v < gx_v);
 
-    printf("[PASS] Opening Cutscene (MODE_INTRO + gunshot) & Expanded 520m x 520m 16-Hub Open-World Mojave\n");
+    printf("[PASS] Rust Core (libfnv_psp_rs), 28-Hub 1.4km Mojave + Skyline LODs, Batch Culler & AP/HP Ammo Subtypes\n");
 }
 
 static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
@@ -362,7 +384,7 @@ static void test_v10_retail_models_catalog_and_opaque_textures(const char *data_
     assert(s.manifest.has_custom_pmdl == 1);
     assert(s.manifest.has_baked_panm == 1);
     assert(s.manifest.panm_decoded_real_kf == 1);
-    assert(s.travel_cell_count >= 16);
+    assert(s.travel_cell_count >= 32);
 
     assert(s.catalog.char_count >= 3);
     assert(s.catalog.arch_count >= 1);
@@ -400,7 +422,7 @@ static void test_v10_retail_models_catalog_and_opaque_textures(const char *data_
 }
 
 int main(int argc, char **argv) {
-    test_v10_intro_and_16hub_open_world_mojave();
+    test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;

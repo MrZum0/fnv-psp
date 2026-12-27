@@ -10,6 +10,8 @@ dist/
 PARAM.SFO
 pipeline_core/fnv-pipeline
 macos_app/Resources/AppIcon.iconset/
+psp_rust_core/target/
+psp_rust_core/Cargo.lock
 
 # Local third-party checkouts & game files (never commit copyrighted assets)
 external/

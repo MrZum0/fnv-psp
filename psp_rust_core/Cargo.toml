@@ -1,0 +1,17 @@
+[package]
+name = "fnv_psp_rs"
+version = "0.11.0"
+edition = "2021"
+license = "MIT"
+description = "no_std Rust acceleration core for Fallout: New Vegas PSP (mipsel-sony-psp + host), inspired by slaterain/nv-rs, AndrewAltimit/rust-psp, and hobbo91/ReSA-PSP-DX."
+
+[lib]
+name = "fnv_psp_rs"
+crate-type = ["staticlib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false

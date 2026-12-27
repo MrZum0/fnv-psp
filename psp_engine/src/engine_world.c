@@ -17,57 +17,23 @@ float engine_wrap_angle(float a) {
 }
 
 /* ============================================================================
- * CONTINUOUS OPEN-WORLD MOJAVE WASTELAND GEOGRAPHY (350m x 350m WALKABLE)
+ * VAST 1,400m x 1,400m OPEN-WORLD MOJAVE WASTELAND (28 HUBS, RUST-ACCELERATED)
+ * Coordinates, terrain & ReSA-PSP-DX multi-ring streaming live in `psp_rust_core`.
  * ============================================================================ */
 
-typedef struct MojaveHubDef {
-    const char *name;
-    ZoneId      zone;
-    float       ax;
-    float       az;
-    int         is_settlement;
-} MojaveHubDef;
+#define MOJAVE_HUB_COUNT FNV_RS_MOJAVE_HUB_COUNT
 
-#define MOJAVE_HUB_COUNT 16
-#define MOJAVE_ROAD_COUNT 16
-
-static const MojaveHubDef kMojaveHubs[MOJAVE_HUB_COUNT] = {
-    { "Goodsprings",          ZONE_GOODSPRINGS,  -110.0f,   58.0f, 1 },
-    { "Goodsprings Source",   ZONE_GOODSPRINGS,  -108.0f,   96.0f, 0 },
-    { "Jean Sky Diving",      ZONE_GOODSPRINGS,   -98.0f,  134.0f, 0 },
-    { "Mojave Outpost (NCR)", ZONE_PRIMM,        -124.0f,  186.0f, 0 },
-    { "Primm (I-15)",         ZONE_PRIMM,         -72.0f,  172.0f, 1 },
-    { "Nipton Hwy 95",        ZONE_PRIMM,          18.0f,  152.0f, 0 },
-    { "Wolfhorn Ranch",       ZONE_NOVAC,          78.0f,  122.0f, 0 },
-    { "Novac (Dinky)",        ZONE_NOVAC,         126.0f,   78.0f, 1 },
-    { "REPCONN Test Site",    ZONE_NOVAC,          84.0f,   52.0f, 0 },
-    { "Helios One Ridge",     ZONE_NOVAC,         132.0f,    6.0f, 0 },
-    { "El Dorado Substation", ZONE_BOULDER_CITY,  128.0f,  -42.0f, 0 },
-    { "Boulder City",         ZONE_BOULDER_CITY,  122.0f,  -88.0f, 1 },
-    { "Gun Runners Kiosk",    ZONE_GUN_RUNNERS,    64.0f, -124.0f, 1 },
-    { "Freeside East Gate",   ZONE_STRIP,          26.0f, -142.0f, 0 },
-    { "New Vegas Strip",      ZONE_STRIP,          10.0f, -172.0f, 1 },
-    { "Sloan / Quarry Rd",    ZONE_GOODSPRINGS,   -52.0f,  -46.0f, 0 }
-};
-
-/* Paved Mojave highway segments (I-15 South + Mojave Outpost + US-95 + REPCONN + Freeside + Quarry) */
-static const float kRoadSegs[MOJAVE_ROAD_COUNT][4] = {
-    { -110.0f,   58.0f, -108.0f,   96.0f }, /* Goodsprings -> Goodsprings Source */
-    { -108.0f,   96.0f,  -98.0f,  134.0f }, /* Goodsprings Source -> Jean */
-    {  -98.0f,  134.0f,  -72.0f,  172.0f }, /* Jean -> Primm */
-    {  -72.0f,  172.0f, -124.0f,  186.0f }, /* Primm -> Mojave Outpost */
-    {  -72.0f,  172.0f,   18.0f,  152.0f }, /* Primm -> Nipton Hwy 95 */
-    {   18.0f,  152.0f,   78.0f,  122.0f }, /* Nipton -> Wolfhorn Ranch */
-    {   78.0f,  122.0f,  126.0f,   78.0f }, /* Wolfhorn -> Novac */
-    {  126.0f,   78.0f,   84.0f,   52.0f }, /* Novac -> REPCONN Test Site */
-    {  126.0f,   78.0f,  132.0f,    6.0f }, /* Novac -> Helios One */
-    {  132.0f,    6.0f,  128.0f,  -42.0f }, /* Helios -> El Dorado Substation */
-    {  128.0f,  -42.0f,  122.0f,  -88.0f }, /* El Dorado -> Boulder City */
-    {  122.0f,  -88.0f,   64.0f, -124.0f }, /* Boulder City -> Gun Runners */
-    {   64.0f, -124.0f,   26.0f, -142.0f }, /* Gun Runners -> Freeside */
-    {   26.0f, -142.0f,   10.0f, -172.0f }, /* Freeside -> New Vegas Strip */
-    { -110.0f,   58.0f,  -52.0f,  -46.0f }, /* Goodsprings -> Sloan / Quarry Shortcut */
-    {  -52.0f,  -46.0f,   10.0f, -172.0f }  /* Sloan -> New Vegas Strip */
+static const char *const kMojaveHubNames[MOJAVE_HUB_COUNT] = {
+    "Goodsprings",          "Goodsprings Source",   "Jean Sky Diving",
+    "Mojave Outpost (NCR)", "Primm (I-15)",         "Nipton Hwy 95",
+    "Wolfhorn Ranch",       "Novac (Dinky)",        "REPCONN Test Site",
+    "HELIOS One",           "El Dorado Substation", "Boulder City",
+    "Gun Runners Kiosk",    "Freeside East Gate",   "New Vegas Strip",
+    "Sloan / Quarry Rd",    "Camp Searchlight",     "Cottonwood Cove",
+    "Nelson (Legion)",      "Camp Forlorn Hope",    "Hoover Dam",
+    "The Fort (Caesar)",    "Camp Golf (Rangers)",  "Black Mountain Radio",
+    "Hidden Valley (BoS)",  "Camp McCarran (NCR)",  "Nellis AFB (Boomers)",
+    "Red Rock & Jacobstown"
 };
 
 int world_is_mojave_zone(ZoneId zone) {
@@ -76,99 +42,43 @@ int world_is_mojave_zone(ZoneId zone) {
 }
 
 void world_mojave_zone_anchor(ZoneId zone, float *out_x, float *out_z) {
-    float ax = -110.0f, az = 58.0f;
+    uint32_t hub = 0;
     switch (zone) {
-        case ZONE_GOODSPRINGS:  ax = -110.0f; az =   58.0f; break;
-        case ZONE_PRIMM:        ax =  -72.0f; az =  172.0f; break;
-        case ZONE_NOVAC:        ax =  126.0f; az =   78.0f; break;
-        case ZONE_BOULDER_CITY: ax =  122.0f; az =  -88.0f; break;
-        case ZONE_GUN_RUNNERS:  ax =   64.0f; az = -124.0f; break;
-        case ZONE_STRIP:        ax =   10.0f; az = -172.0f; break;
-        default:                ax =    0.0f; az =    0.0f; break;
+        case ZONE_GOODSPRINGS:  hub = 0;  break;
+        case ZONE_PRIMM:        hub = 4;  break;
+        case ZONE_NOVAC:        hub = 7;  break;
+        case ZONE_BOULDER_CITY: hub = 11; break;
+        case ZONE_GUN_RUNNERS:  hub = 12; break;
+        case ZONE_STRIP:        hub = 14; break;
+        default:
+            if (out_x) *out_x = 0.0f;
+            if (out_z) *out_z = 0.0f;
+            return;
     }
-    if (out_x) *out_x = ax;
-    if (out_z) *out_z = az;
+    RsHubMeta hm;
+    if (fnv_rs_get_hub_meta(hub, &hm) == 0) {
+        if (out_x) *out_x = hm.ax;
+        if (out_z) *out_z = hm.az;
+    }
 }
 
-static float point_to_seg_dist_sq(float px, float pz, float x1, float z1, float x2, float z2) {
-    float dx = x2 - x1, dz = z2 - z1;
-    float len2 = dx * dx + dz * dz;
-    float t = 0.0f;
-    if (len2 > 1e-4f) {
-        t = ((px - x1) * dx + (pz - z1) * dz) / len2;
-        if (t < 0.0f) t = 0.0f;
-        if (t > 1.0f) t = 1.0f;
-    }
-    float cx = x1 + t * dx;
-    float cz = z1 + t * dz;
-    float ex = px - cx, ez = pz - cz;
-    return ex * ex + ez * ez;
-}
-
-static float min_road_dist_sq(float x, float z) {
-    float best = 1e9f;
-    for (int i = 0; i < MOJAVE_ROAD_COUNT; i++) {
-        float d2 = point_to_seg_dist_sq(x, z, kRoadSegs[i][0], kRoadSegs[i][1], kRoadSegs[i][2], kRoadSegs[i][3]);
-        if (d2 < best) best = d2;
-    }
-    return best;
-}
-
-/* 0 = desert, 1 = paved asphalt highway shoulder/lane, 2 = amber centerline (ZERO sqrtf!) */
+/* 0 = desert, 1 = paved asphalt highway shoulder/lane, 2 = amber centerline (compiled Rust!) */
 int world_road_proximity(float x, float z) {
-    float d2 = min_road_dist_sq(x, z);
-    if (d2 < 0.7225f) return 2;
-    if (d2 < 19.36f)  return 1;
-    return 0;
+    return fnv_rs_road_proximity(x, z);
 }
 
-/* Smooth rolling desert hills/valleys with fast squared-distance rejections (10x faster on MIPS!) */
+/* Smooth rolling desert hills/valleys & northwest canyon ridges (compiled Rust!) */
 float world_terrain_height(const EngineState *s, float x, float z) {
     if (!s || s->in_interior) return 0.0f;
-
-    if (!s->open_world_active) {
-        float r2 = x * x + z * z;
-        if (r2 <= 400.0f) return 0.0f;
-        float blend = (r2 >= 1444.0f) ? 1.0f : ((sqrtf(r2) - 20.0f) / 18.0f);
-        float h = 1.4f * sinf(x * 0.055f) * cosf(z * 0.055f) + 0.7f * cosf((x - z) * 0.07f);
-        return h * blend;
-    }
-
-    float flat = 1.0f;
-    for (int i = 0; i < MOJAVE_HUB_COUNT; i++) {
-        float dx = x - kMojaveHubs[i].ax;
-        float dz = z - kMojaveHubs[i].az;
-        float d2 = dx * dx + dz * dz;
-        float inner = kMojaveHubs[i].is_settlement ? 24.0f : 14.0f;
-        float outer = inner + 16.0f;
-        if (d2 >= outer * outer) continue;
-        if (d2 <= inner * inner) return 0.0f;
-        float f = (sqrtf(d2) - inner) / 16.0f;
-        if (f < flat) flat = f;
-    }
-    float rd2 = min_road_dist_sq(x, z);
-    if (rd2 <= 30.25f) return 0.0f;
-    if (rd2 < 182.25f) {
-        float rf = (sqrtf(rd2) - 5.5f) / 8.0f;
-        if (rf < flat) flat = rf;
-    }
-
-    float h = 1.85f * sinf(x * 0.028f) * cosf(z * 0.026f)
-            + 0.95f * sinf((x + z) * 0.048f)
-            + 0.45f * cosf((x - z) * 0.072f);
-    return h * flat;
+    return fnv_rs_terrain_height(s->open_world_active ? 1 : 0, x, z);
 }
 
-/* Convert continuous 520m x 520m Mojave world (x, z) to 0..100 Pip-Boy tactical map coordinates */
+/* Convert continuous 1,400m x 1,400m Mojave world (x, z) to 0..100 Pip-Boy tactical map coordinates */
 void world_pos_to_map_uv(float x, float z, int *out_mx, int *out_my) {
-    float u = ((x + 150.0f) / 310.0f) * 84.0f + 8.0f;
-    float v = ((z + 195.0f) / 400.0f) * 84.0f + 8.0f;
-    if (u < 6.0f) u = 6.0f;
-    if (u > 94.0f) u = 94.0f;
-    if (v < 6.0f) v = 6.0f;
-    if (v > 94.0f) v = 94.0f;
-    if (out_mx) *out_mx = (int)(u + 0.5f);
-    if (out_my) *out_my = (int)(v + 0.5f);
+    int32_t mx = 50, my = 50;
+    fnv_rs_world_to_map_uv(x, z, &mx, &my);
+    if (out_mx) *out_mx = (int)mx;
+    if (out_my) *out_my = (int)my;
 }
 
 static void add_prop_styled(EngineState *s, float ax, float az,
@@ -539,9 +449,112 @@ static void build_freeside_gate(EngineState *s, float ax, float az) {
     add_actor(s, ax, az, "FREESIDE RAIDER", 1, 0, 0, -4.5f,-10.5f, 105, 5, 0.09f, 6);
 }
 
+static void build_camp_searchlight(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -8.5f, 0.0f, -8.0f, 7.2f, 4.0f, 5.2f, 0.0f, 0xFF4C6848u, 0, "SEARCHLIGHT FIRE STA");
+    add_prop(s, ax, az,  8.5f, 0.0f, -7.5f, 6.2f, 3.6f, 4.8f, 0.1f, 0xFF54684Cu, 0, "NCR POLICE STATION");
+    add_prop(s, ax, az,  0.0f, 0.0f, -4.5f, 1.2f, 0.9f, 1.2f, 0.0f, 0xFF56CC64u, 5, "RADIATION CACHE");
+    add_actor(s, ax, az, "FERAL GHOUL TROOPER", 1, 0, 0, -3.5f, -2.5f, 108, 4, 0.08f, 6);
+    add_actor(s, ax, az, "GLOWING ONE",         1, 0, 0,  4.5f, -3.5f, 155, 6, 0.12f, 8);
+}
+
+static void build_cottonwood_cove(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -9.0f, 0.0f, -8.0f, 7.2f, 3.8f, 5.0f, 0.0f, 0xFF3E346Eu, 0, "LEGION HEADQUARTERS");
+    add_prop(s, ax, az,  9.5f, 0.0f, -5.0f, 5.8f, 1.2f, 9.0f, 0.0f, 0xFF5E748Cu, 4, "COLORADO FERRY PIER");
+    add_prop(s, ax, az,  0.0f, 0.0f, -4.0f, 1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "LEGION SUPPLY CHEST");
+    add_actor(s, ax, az, "CURSOR LUCULLUS",   0, 0, 0,  4.0f,  1.5f, 175, 10, 0.14f, 8);
+    add_actor(s, ax, az, "LEGION DECURION",   1, 0, 0, -4.0f, -3.0f, 138, 10, 0.15f, 7);
+    add_actor(s, ax, az, "LEGION RECRUIT",    1, 0, 0,  2.0f, -7.0f, 105,  6, 0.10f, 6);
+}
+
+static void build_nelson_outpost(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -8.0f, 0.0f, -8.0f, 6.8f, 3.6f, 5.0f, 0.0f, 0xFF42386Au, 0, "NELSON BARRACKS");
+    add_prop(s, ax, az,  7.5f, 0.0f, -6.5f, 5.6f, 3.2f, 4.4f, 0.1f, 0xFF4A3C60u, 0, "LEGION COMMAND");
+    add_prop(s, ax, az,  0.0f, 0.0f, -3.5f, 1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "NELSON ARMORY");
+    add_actor(s, ax, az, "DEAD SEA (LEGION)", 1, 0, 0, -2.5f, -3.0f, 165, 12, 0.16f, 8);
+    add_actor(s, ax, az, "LEGION VEXILLARIUS",1, 0, 0,  4.5f, -4.5f, 140, 10, 0.14f, 7);
+}
+
+static void build_forlorn_hope(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -9.5f, 0.0f, -7.5f, 7.6f, 3.6f, 5.4f, 0.0f, 0xFF4E6254u, 0, "NCR COMMAND TENT");
+    add_prop(s, ax, az,  9.5f, 0.0f, -7.5f, 7.2f, 3.6f, 5.2f, 0.0f, 0xFF566858u, 0, "FIELD MEDICAL TENT");
+    add_prop(s, ax, az,  0.0f, 0.0f,  5.0f, 1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "NCR SUPPLY CRATE");
+    add_actor(s, ax, az, "MAJOR POLATLI",    0, 0, 0, -4.5f,  1.5f, 175, 10, 0.14f, 7);
+    add_actor(s, ax, az, "DR. RICHARDS",     0, 0, 1,  5.0f,  1.5f, 125,  4, 0.08f, 5);
+    add_actor(s, ax, az, "NCR TROOPER",      0, 0, 0,  0.0f, -5.0f, 140, 10, 0.14f, 6);
+}
+
+static void build_hoover_dam(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -15.5f, 22.0f, 11.0f, 4.2f, 0.0f, 0xFF9EA6AAu, 0, "HOOVER DAM CREST");
+    add_prop(s, ax, az, -8.5f, 0.0f, -12.5f,  3.2f, 14.5f, 3.2f, 0.0f, 0xFF88949Cu, 1, "INTAKE TOWER W");
+    add_prop(s, ax, az,  8.5f, 0.0f, -12.5f,  3.2f, 14.5f, 3.2f, 0.0f, 0xFF88949Cu, 1, "INTAKE TOWER E");
+    add_prop(s, ax, az,  0.0f, 0.0f,  -4.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "DAM SECURITY LOCKER");
+    add_actor(s, ax, az, "RANGER GRANT",       0, 0, 0, -5.0f,  1.5f, 210, 16, 0.20f, 9);
+    add_actor(s, ax, az, "NCR HEAVY TROOPER",  0, 0, 0,  5.5f,  1.0f, 220, 20, 0.22f, 9);
+    add_actor(s, ax, az, "LEGION ASSASSIN",    1, 0, 0,  2.0f, -8.5f, 175, 14, 0.18f, 9);
+}
+
+static void build_the_fort(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -13.5f, 10.5f, 5.2f, 7.2f, 0.0f, 0xFF34287Cu, 0, "CAESAR'S PAVILION");
+    add_prop(s, ax, az, -11.0f,0.0f,  -6.0f,  5.6f, 4.2f, 5.2f, 0.0f, 0xFF3E2E68u, 0, "WEATHER STATION");
+    add_prop(s, ax, az,  10.5f,0.0f,  -5.5f,  6.4f, 3.2f, 6.4f, 0.0f, 0xFF60544Cu, 4, "FORT ARENA PIT");
+    add_prop(s, ax, az,  0.0f, 0.0f,  -3.5f,  1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "PRAETORIAN CHEST");
+    add_actor(s, ax, az, "CENTURION SILUS",   1, 0, 0, -4.0f, -3.5f, 195, 16, 0.20f, 10);
+    add_actor(s, ax, az, "PRAETORIAN GUARD",  1, 0, 0,  4.5f, -4.5f, 210, 18, 0.20f, 10);
+}
+
+static void build_camp_golf(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -12.5f, 11.5f, 5.4f, 7.0f, 0.0f, 0xFF9EAAB8u, 0, "HOUSE RESORT HQ");
+    add_prop(s, ax, az, -10.5f,0.0f,  -3.0f,  6.0f, 3.2f, 4.8f, 0.1f, 0xFF546858u, 0, "RANGER BARRACKS");
+    add_prop(s, ax, az,  4.0f, 0.0f,  -3.5f,  1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "RANGER GEAR CRATE");
+    add_actor(s, ax, az, "CHIEF HANLON",      0, 0, 0, -3.0f,  1.5f, 180, 14, 0.16f, 8);
+    add_actor(s, ax, az, "NCR VETERAN RANGER",0, 0, 0,  5.0f,  0.5f, 230, 20, 0.22f, 10);
+}
+
+static void build_black_mountain(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -12.0f,  2.4f, 18.0f, 2.4f, 0.0f, 0xFF6A727Au, 1, "BLACK MTN TOWER");
+    add_prop(s, ax, az, -8.5f, 0.0f,  -8.0f,  6.8f,  3.8f, 5.0f, 0.0f, 0xFF56626Cu, 0, "BROADCAST BLDG");
+    add_prop(s, ax, az,  4.0f, 0.0f,  -4.0f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "MUTANT FOOTLOCKER");
+    add_actor(s, ax, az, "SUPER MUTANT BRUTE",1, 0, 0, -3.5f, -3.0f, 215, 14, 0.18f, 9);
+    add_actor(s, ax, az, "NIGHTKIN MASTER",   1, 0, 0,  5.0f, -5.5f, 230, 16, 0.18f, 10);
+}
+
+static void build_hidden_valley(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -11.5f,  8.4f,  3.4f, 6.2f, 0.0f, 0xFF626C76u, 0, "BOS BUNKER HATCH");
+    add_prop(s, ax, az, -9.5f, 0.0f,  -5.5f,  4.2f,  2.2f, 3.8f, 0.2f, 0xFF6C84A0u, 2, NULL);
+    add_prop(s, ax, az,  9.5f, 0.0f,  -5.5f,  4.2f,  2.2f, 3.8f,-0.2f, 0xFF6C84A0u, 2, NULL);
+    add_prop(s, ax, az,  2.5f, 0.0f,  -3.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "BOS ENERGY CRATE");
+    add_actor(s, ax, az, "ELDER MCNAMARA",    0, 0, 0, -3.5f,  1.5f, 195, 22, 0.24f, 9);
+    add_actor(s, ax, az, "BOS PALADIN",       0, 0, 0,  4.5f,  0.5f, 240, 22, 0.25f, 10);
+}
+
+static void build_camp_mccarran(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -14.5f, 16.0f,  6.4f, 7.6f, 0.0f, 0xFF7C8A94u, 0, "MCCARRAN TERMINAL");
+    add_prop(s, ax, az, -12.0f,0.0f,  -4.0f,  6.2f,  3.4f, 4.8f, 0.0f, 0xFF566858u, 0, "NCR CONCOURSE");
+    add_prop(s, ax, az,  5.0f, 0.0f,  -4.0f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "QUARTERMASTER BOX");
+    add_actor(s, ax, az, "COLONEL HSU",       0, 0, 0, -4.0f,  1.5f, 175, 10, 0.14f, 8);
+    add_actor(s, ax, az, "FIEND SCOUT",       1, 0, 0,  6.5f,  8.5f, 115,  5, 0.10f, 7);
+}
+
+static void build_nellis_afb(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -13.5f, 14.0f,  6.2f, 8.2f, 0.0f, 0xFF6E7A82u, 0, "NELLIS HANGAR");
+    add_prop(s, ax, az, -10.5f,0.0f,  -5.5f,  6.2f,  3.6f, 4.8f, 0.0f, 0xFF586670u, 0, "BOOMER MESS HALL");
+    add_prop(s, ax, az,  3.5f, 0.0f,  -3.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "BOOMER MUNITIONS");
+    add_actor(s, ax, az, "PEARL (BOOMERS)",   0, 0, 0, -3.5f,  1.5f, 165,  8, 0.12f, 7);
+    add_actor(s, ax, az, "BOOMER GUARD",      0, 0, 0,  5.0f,  0.5f, 185, 14, 0.16f, 8);
+}
+
+static void build_jacobstown(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -13.0f, 11.0f,  5.2f, 7.2f, 0.0f, 0xFF645A4Eu, 0, "JACOBSTOWN LODGE");
+    add_prop(s, ax, az, -10.0f,0.0f,  -4.5f,  5.8f,  3.6f, 4.6f, 0.1f, 0xFF5C5248u, 0, "RED ROCK CAMP");
+    add_prop(s, ax, az,  3.0f, 0.0f,  -3.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "LODGE FOOTLOCKER");
+    add_actor(s, ax, az, "MARCUS (MUTANT)",   0, 0, 0, -3.5f,  1.5f, 260, 16, 0.20f, 10);
+    add_actor(s, ax, az, "NIGHTSTALKER",      1, 0, 0,  6.5f,  7.0f, 145,  7, 0.12f, 8);
+}
+
 static void populate_mojave_hub(EngineState *s, int hub_idx) {
-    float ax = kMojaveHubs[hub_idx].ax;
-    float az = kMojaveHubs[hub_idx].az;
+    RsHubMeta hm;
+    if (fnv_rs_get_hub_meta((uint32_t)hub_idx, &hm) != 0) return;
+    float ax = hm.ax, az = hm.az;
     switch (hub_idx) {
         case 0:  build_goodsprings_exterior(s, ax, az); break;
         case 1:  build_goodsprings_source(s, ax, az); break;
@@ -559,12 +572,23 @@ static void populate_mojave_hub(EngineState *s, int hub_idx) {
         case 13: build_freeside_gate(s, ax, az); break;
         case 14: build_strip_exterior(s, ax, az); break;
         case 15: build_sloan_quarry(s, ax, az); break;
+        case 16: build_camp_searchlight(s, ax, az); break;
+        case 17: build_cottonwood_cove(s, ax, az); break;
+        case 18: build_nelson_outpost(s, ax, az); break;
+        case 19: build_forlorn_hope(s, ax, az); break;
+        case 20: build_hoover_dam(s, ax, az); break;
+        case 21: build_the_fort(s, ax, az); break;
+        case 22: build_camp_golf(s, ax, az); break;
+        case 23: build_black_mountain(s, ax, az); break;
+        case 24: build_hidden_valley(s, ax, az); break;
+        case 25: build_camp_mccarran(s, ax, az); break;
+        case 26: build_nellis_afb(s, ax, az); break;
+        case 27: build_jacobstown(s, ax, az); break;
         default: break;
     }
 }
 
 static void scatter_desert_perimeter(EngineState *s, float cx, float cz) {
-    /* Deterministic boulders & Joshua/saguaro cacti around current Mojave sector */
     for (int i = 0; i < 10 && s->prop_count < MAX_PROPS; i++) {
         float ang = (float)i * 0.628318f + 0.35f;
         float rad = 26.0f + (float)((i * 7) % 14);
@@ -579,63 +603,75 @@ static void scatter_desert_perimeter(EngineState *s, float cx, float cz) {
     }
 }
 
+static void scatter_mojave_roadside_details(EngineState *s, float cx, float cz) {
+    static const float offsets[6][2] = {
+        {-18.0f, -14.0f}, { 18.0f, -16.0f}, {-20.0f, 12.0f},
+        { 22.0f,  10.0f}, {  0.0f, -28.0f}, {  0.0f, 26.0f}
+    };
+    for (int i = 0; i < 6 && s->prop_count < MAX_PROPS - 4; i++) {
+        float wx = cx + offsets[i][0];
+        float wz = cz + offsets[i][1];
+        if (world_road_proximity(wx, wz) > 0) wx += (offsets[i][0] >= 0.0f ? 8.0f : -8.0f);
+        if ((i % 3) == 0) {
+            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 1.4f, 8.2f, 1.4f, 0.0f, 0xFF5E6A74u, 1, "POWER PYLON");
+        } else if ((i % 3) == 1) {
+            add_prop_styled(s, wx, wz, 0.0f, 0.0f, 0.0f, 3.8f, 1.4f, 1.7f, 0.4f * (float)i, 0xFF56687Au, 4, 9, INT_NONE, "RUINED SEDAN");
+        } else {
+            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 0.45f, 2.7f, 0.45f, 0.0f, 0xFF3E6E44u, 3, NULL);
+        }
+    }
+}
+
 /*
- * Seamless Open-World Mojave Streamer:
- * Continuously tracks player (x, z) across the 350m x 350m Mojave desert.
- * As you walk out of Goodsprings south along I-15 to Jean & Primm, east along
- * US-95 to Nipton & Novac, or north to Helios, Boulder City, Sloan, Gun Runners,
- * and the New Vegas Strip, the active sector & nearest neighboring hub stream in
- * smoothly with zero invisible walls or loading screens!
+ * ReSA-PSP-DX Multi-Ring Open-World Streamer (1,400m x 1,400m, 28 Mojave Hubs):
+ *  - Driven by compiled Rust `fnv_rs_plan_stream()` (O(1) sector + 2 neighbors + 8 skyline LODs!)
+ *  - Rebuilds sector cleanly on hub change OR 65m wilderness scroll (ZERO disk I/O while walking!)
  */
 void world_stream_mojave_if_needed(EngineState *s, int force) {
     if (!s || s->in_interior || !s->open_world_active) return;
 
-    int best = 0;
-    float best_d = 1e9f;
-    int second = -1;
-    float second_d = 1e9f;
+    RsStreamPlan plan;
+    fnv_rs_plan_stream(s->player_pos.x, s->player_pos.z, 135.0f, 480.0f, &plan);
+    s->stream_plan = plan;
 
-    for (int i = 0; i < MOJAVE_HUB_COUNT; i++) {
-        float dx = s->player_pos.x - kMojaveHubs[i].ax;
-        float dz = s->player_pos.z - kMojaveHubs[i].az;
-        float d = sqrtf(dx * dx + dz * dz);
-        if (d < best_d) {
-            second = best;
-            second_d = best_d;
-            best = i;
-            best_d = d;
-        } else if (d < second_d) {
-            second = i;
-            second_d = d;
-        }
-    }
+    int best = plan.primary_hub;
+    if (best < 0 || best >= MOJAVE_HUB_COUNT) best = 0;
 
-    /* Only rebuild sector when actually entering a different hub — ZERO stutter while walking! */
-    if (!force && best == s->active_hub_idx) return;
+    float dxs = s->player_pos.x - s->last_stream_pos.x;
+    float dzs = s->player_pos.z - s->last_stream_pos.z;
+    int far_wilderness_scroll = (plan.primary_dist > 48.0f && (dxs * dxs + dzs * dzs) > 4225.0f);
+
+    if (!force && best == s->active_hub_idx && !far_wilderness_scroll) return;
 
     int changed_hub = (best != s->active_hub_idx);
     s->active_hub_idx = best;
     s->last_stream_pos = s->player_pos;
 
-    ZoneId new_zone = kMojaveHubs[best].zone;
-    int first_discover = (kMojaveHubs[best].is_settlement &&
+    RsHubMeta hm;
+    fnv_rs_get_hub_meta((uint32_t)best, &hm);
+    ZoneId new_zone = (ZoneId)hm.zone_id;
+    int first_discover = (hm.is_settlement &&
                           ((s->discovered_mask & (1u << (unsigned)new_zone)) == 0));
 
     s->current_zone = new_zone;
     s->discovered_mask |= (1u << (unsigned)new_zone);
     snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", kMojaveHubs[best].name);
+    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", kMojaveHubNames[best]);
 
-    /* Rebuild active sector props + actors at true world coordinates (100% pure RAM, ZERO disk I/O!) */
     s->prop_count = 0;
     s->enemy_count = 0;
     populate_mojave_hub(s, best);
-    if (second >= 0 && second_d < 74.0f) {
-        populate_mojave_hub(s, second);
+    if (plan.neighbor_a >= 0 && plan.neighbor_a < MOJAVE_HUB_COUNT) {
+        populate_mojave_hub(s, plan.neighbor_a);
     }
-    scatter_desert_perimeter(s, kMojaveHubs[best].ax, kMojaveHubs[best].az);
+    if (plan.neighbor_b >= 0 && plan.neighbor_b < MOJAVE_HUB_COUNT) {
+        populate_mojave_hub(s, plan.neighbor_b);
+    }
+    if (plan.primary_dist > 34.0f) {
+        scatter_mojave_roadside_details(s, s->player_pos.x, s->player_pos.z);
+    }
+    scatter_desert_perimeter(s, hm.ax, hm.az);
 
-    /* Only stream XTEL door metadata from disk on explicit door/fast-travel loads (NEVER during walking!) */
     if (force) {
         uint32_t match_cell = 0;
         for (int ti = 0; ti < s->travel_cell_count; ti++) {
@@ -654,11 +690,11 @@ void world_stream_mojave_if_needed(EngineState *s, int force) {
     if (first_discover && !force) {
         int lv = fnv_award_xp(&s->player_stats, 25);
         (void)lv;
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "DISCOVERED: %.22s +25XP", kMojaveHubs[best].name);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "DISCOVERED: %.22s +25XP", kMojaveHubNames[best]);
         s->vats.banner_timer = 2.0f;
         audio_play_sfx(SFX_LEVELUP);
     } else if (changed_hub && !force) {
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "ENTERING: %.24s", kMojaveHubs[best].name);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "ENTERING: %.24s", kMojaveHubNames[best]);
         s->vats.banner_timer = 1.5f;
     }
 }
@@ -980,6 +1016,9 @@ void engine_init_defaults(EngineState *s) {
 
     s->cam_pitch = 0.16f;
     s->cam_dist = 4.6f;
+    s->gfx_preset = 1;    /* BALANCED (60m + 480m Skyline LODs) */
+    s->perf_monitor = 0;
+    s->ammo_subtype = FNV_AMMO_STD;
 
     snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
     s->current_zone = ZONE_GOODSPRINGS;
@@ -1004,6 +1043,23 @@ void engine_swap_weapon(EngineState *s) {
     audio_play_sfx(SFX_UI_TICK);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED: %s", s->weapon.name);
     s->vats.banner_timer = 0.9f;
+}
+
+int engine_cycle_ammo_subtype(EngineState *s) {
+    int is_energy = (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) ? 1 : 0;
+    if (is_energy) {
+        if (s->ammo_subtype == FNV_AMMO_STD) s->ammo_subtype = FNV_AMMO_OC;
+        else if (s->ammo_subtype == FNV_AMMO_OC) s->ammo_subtype = FNV_AMMO_MC;
+        else s->ammo_subtype = FNV_AMMO_STD;
+    } else {
+        if (s->ammo_subtype == FNV_AMMO_STD) s->ammo_subtype = FNV_AMMO_HP;
+        else if (s->ammo_subtype == FNV_AMMO_HP) s->ammo_subtype = FNV_AMMO_AP;
+        else s->ammo_subtype = FNV_AMMO_STD;
+    }
+    audio_play_sfx(SFX_RELOAD);
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "AMMO LOADED: %s", fnv_rs_ammo_name(s->ammo_subtype));
+    s->vats.banner_timer = 1.2f;
+    return 1;
 }
 
 int engine_cycle_armor(EngineState *s) {
@@ -1200,11 +1256,14 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
     engine_load_zone(s, z);
     if (s->open_world_active) {
         for (int hi = 0; hi < MOJAVE_HUB_COUNT; hi++) {
-            if (strcasecmp(kMojaveHubs[hi].name, tc->name) == 0) {
-                s->player_pos.x = kMojaveHubs[hi].ax;
-                s->player_pos.z = kMojaveHubs[hi].az + 5.5f;
-                s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
-                world_stream_mojave_if_needed(s, 1);
+            if (strcasecmp(kMojaveHubNames[hi], tc->name) == 0) {
+                RsHubMeta hm;
+                if (fnv_rs_get_hub_meta((uint32_t)hi, &hm) == 0) {
+                    s->player_pos.x = hm.ax;
+                    s->player_pos.z = hm.az + 5.5f;
+                    s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
+                    world_stream_mojave_if_needed(s, 1);
+                }
                 break;
             }
         }
@@ -1475,7 +1534,11 @@ void engine_free_assets(EngineState *s) {
 }
 
 static void start_reload(EngineState *s) {
-    if (s->reload_timer > 0.0f || s->player_ammo >= s->weapon.clip_size) return;
+    if (s->reload_timer > 0.0f) return;
+    if (s->player_ammo >= s->weapon.clip_size) {
+        engine_cycle_ammo_subtype(s);
+        return;
+    }
     if (fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name) <= 0) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "OUT OF %s!", s->weapon.ammo_name);
         s->vats.banner_timer = 1.0f;
@@ -1524,10 +1587,28 @@ static void fire_hipfire_shot(EngineState *s) {
     Vec3 end = { muzzle.x + dir.x * best_t, muzzle.y + dir.y * best_t, muzzle.z + dir.z * best_t };
     if (hit_idx >= 0) {
         ActorEntity *e = &s->enemies[hit_idx];
-        int eff = fnv_calc_weapon_eff_damage(&s->weapon, &s->player_stats);
         int is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;
-        if (is_sneak_crit) eff = (int)((float)eff * (1.85f + (float)s->player_stats.sneak_skill * 0.005f));
-        int dmg = fnv_calc_damage_after_dt_dr(eff, &e->stats, FNV_PART_TORSO, is_sneak_crit);
+        uint8_t sk = s->player_stats.guns_skill;
+        if (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
+        RsCombatInput ci;
+        memset(&ci, 0, sizeof(ci));
+        ci.weapon_base_dmg = (float)s->weapon.base_damage;
+        ci.weapon_cnd = s->weapon.condition;
+        ci.attacker_skill = sk;
+        ci.attacker_luck = s->player_stats.special[6];
+        ci.ammo_subtype = s->ammo_subtype;
+        ci.body_part = (uint8_t)FNV_PART_TORSO;
+        ci.is_sneak_crit = (uint8_t)is_sneak_crit;
+        ci.is_vats = 0;
+        ci.has_better_crits = fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED) ? 1 : 0;
+        ci.has_bloody_mess = fnv_has_perk(&s->player_stats, FNV_PERK_BLOODY_MESS) ? 1 : 0;
+        ci.target_dt = (float)fnv_calc_effective_dt(&e->stats);
+        ci.target_dr = e->stats.dr;
+        ci.crit_roll_0_99 = (uint8_t)((s->frame_count * 37 + hit_idx * 13) % 100);
+        RsCombatResult cr;
+        fnv_rs_calc_combat_damage(&ci, &cr);
+        int dmg = cr.final_damage;
+        if (cr.armor_blocked) s->armor_blocked_timer = 0.85f;
         e->stats.hp -= dmg;
         e->hit_flash_timer = 0.14f;
         e->stagger_timer = 0.25f;
@@ -1673,8 +1754,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             return;
         }
 
-        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 6; audio_play_sfx(SFX_UI_TICK); }
-        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 5) % 6; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 8; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 7) % 8; audio_play_sfx(SFX_UI_TICK); }
         if (in->fire_pressed || in->interact_pressed) {
             if (s->pause_cursor == 0) {
                 s->paused = 0;
@@ -1687,9 +1768,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
                 s->pause_submode = 2;
                 s->save_slot_cursor = 0;
             } else if (s->pause_cursor == 3) {
-                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                s->gfx_preset = (uint8_t)((s->gfx_preset + 1) % 4);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 4) {
+                s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pause_cursor == 5) {
+                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pause_cursor == 6) {
                 s->player_stats.hardcore = (uint8_t)(1 - s->player_stats.hardcore);
                 audio_play_sfx(SFX_UI_TICK);
             } else {
@@ -1699,6 +1786,11 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             }
         }
         return;
+    }
+
+    if (in->perf_toggle_pressed) {
+        s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
+        audio_play_sfx(SFX_UI_TICK);
     }
 
     if (in->pipboy_pressed && !s->vats.active) {
@@ -1845,6 +1937,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->player_recoil > 0.0f) s->player_recoil -= dt * 5.0f;
     if (s->player_recoil < 0.0f) s->player_recoil = 0.0f;
     if (s->hit_marker_timer > 0.0f) s->hit_marker_timer -= dt;
+    if (s->armor_blocked_timer > 0.0f) s->armor_blocked_timer -= dt;
 
     if (!s->vats.executing && in->fire_held && s->fire_cooldown <= 0.0f) {
         fire_hipfire_shot(s);

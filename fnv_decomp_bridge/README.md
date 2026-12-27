@@ -16,11 +16,13 @@ Run:
 ```
 The script verifies the checkout exists and prints a portability inventory of candidate logic units (`Actor`, `Combat`, `VATS`, `Quest`, `TESForm`, `Inventory`). In the initial scaffold, `psp_engine/src/engine_logic_bridge.c` supplies clean, MIPS-safe implementations of the core combat/V.A.T.S./DT-DR formulas so `EBOOT.PBP` compiles and runs standalone today.
 
-## Status Matrix (`v0.10.0`)
+## Status Matrix (`v0.11.0`)
 | Subsystem | Current Status | Notes |
 |---|---|---|
-| Opening Intro Cutscene (`MODE_INTRO`) | Working (v0.10) | 2.35:1 widescreen 3D Strip twilight → Hoover Dam → Benny Goodsprings Cemetery ambush + Maria gunshot flash into Doc Mitchell's House |
-| 4-Slot Persistent Save/Load & Auto-Save (v3) | Working (v0.10) | `AUTOSAVE` + `SLOT 1..3` with Level/Caps/Cell/Playtime/Hardcore metadata, Pause 4-slot picker, Title `CONTINUE` & auto-save hooks |
+| `no_std` Rust PSP Core (`psp_rust_core` → `mipsel-sony-psp`) | Working (v0.11) | Real compiled Rust MIPS2 core (inspired by `nv-rs` & `rust-psp`), build-time audited (`prepare_rust_psp_obj.py`) & linked into `EBOOT.PBP` via EABI32↔O32 trampoline (`rust_o32_trampoline.S`) for batch culling, 1-call `44×44` terrain grid, `.pmdl` limb skinning, O(1) sector planning & FNV ballistics |
+| Vast `1,400m × 1,400m` 28-Hub Mojave & Skyline Horizon LODs | Working (v0.11) | `ReSA-PSP-DX` multi-ring streaming (Primary + 2 neighbors + in-between highway ruins + 480m mega-landmarks: Lucky 38, HELIOS, Dinky, Hoover Dam, Black Mountain) + 12 new frontier hubs |
+| Graphics Presets, Live Perf Monitor & Live Ammo Subtypes | Working (v0.11) | `LOW/BALANCED/HIGH/HORIZON` presets, `[L+R+SELECT]` Perf Monitor (`CPU ms`, Sector, Culled %, VRAM KB) & full-mag Reload `STD/HP/AP/OC/MC` ammo swapping |
+| Opening Intro Cutscene (`MODE_INTRO`) & 4-Slot Saves (v3) | Working (v0.10) | 2.35:1 widescreen 3D Benny cemetery ambush + `AUTOSAVE` & `SLOT 1..3` with auto-save hooks |
 | Fixed Visible Courier 6, High-Res Diffuse Alpha Fix & 8 FNV Armors | Working (v0.10) | Disabled 3D alpha-blend (`GU_TCC_RGB`), forced opaque alpha=255 on non-UI diffuse DDS (doubling CLUT8 RGB fidelity), `256px` char textures, `128×128` fallbacks, 8 FNV Armors + 5 Headgears + Pip-Boy 3000 wrist + 10 Weapons |
 | 13 Original FNV Skills, Difficulty, Hardcore & 16-Hub Mojave | Working (v0.10) | All 13 FNV skills, Normal/Hard/Very Hard, Hardcore `H2O`/`FOD`, `2.0×` Sneak Crits, expanded `520m × 520m` Mojave w/ 6 new in-between hubs & dashed asphalt highways |
 | Subtle Mojave Distance Fog, FOV Culling & Zero-Stutter Streaming | Working (v0.9+) | PSP `GU_FOG` (`18m–52m`) + `55m` far cull + 2D FOV cone culling + scrolling cached `2.5m` terrain (zero guard-band holes) + zero mid-walk disk I/O |

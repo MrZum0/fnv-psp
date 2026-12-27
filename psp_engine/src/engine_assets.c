@@ -726,53 +726,49 @@ void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const 
 
 void assets_populate_travel_defaults(EngineState *s) {
     if (s->travel_cell_count > 0) return;
-    struct {
-        const char *cell;
-        const char *world;
-        int gx, gy;
-        ZoneId zone;
-        uint8_t mx, my;
-        uint8_t on_mojave;
-    } defs[16] = {
-        { "Goodsprings",          "Mojave Wasteland", -17,   1, ZONE_GOODSPRINGS,  19, 61, 1 },
-        { "Goodsprings Source",   "Mojave Wasteland", -17,  -3, ZONE_GOODSPRINGS,  19, 69, 1 },
-        { "Mojave Outpost (NCR)", "Mojave Wasteland", -20, -16, ZONE_PRIMM,        15, 88, 1 },
-        { "Primm (I-15)",         "Mojave Wasteland", -14, -12, ZONE_PRIMM,        29, 85, 1 },
-        { "Nipton Hwy 95",        "Mojave Wasteland",  -2, -14, ZONE_PRIMM,        54, 81, 1 },
-        { "Wolfhorn Ranch",       "Mojave Wasteland",   6, -12, ZONE_NOVAC,        70, 75, 1 },
-        { "Novac (Dinky)",        "Mojave Wasteland",  12, -10, ZONE_NOVAC,        83, 65, 1 },
-        { "REPCONN Test Site",    "Mojave Wasteland",   8,  -8, ZONE_NOVAC,        71, 60, 1 },
-        { "El Dorado Substation", "Mojave Wasteland",  14,  -1, ZONE_BOULDER_CITY, 83, 40, 1 },
-        { "Boulder City",         "Mojave Wasteland",  16,   4, ZONE_BOULDER_CITY, 82, 30, 1 },
-        { "Gun Runners Kiosk",    "Mojave Wasteland",   7,  13, ZONE_GUN_RUNNERS,  66, 23, 1 },
-        { "Freeside East Gate",   "Mojave Wasteland",   5,  14, ZONE_STRIP,        56, 19, 1 },
-        { "New Vegas Strip",      "Mojave Wasteland",   4,  15, ZONE_STRIP,        51, 13, 1 },
-        { "Villa Piazza",         "Sierra Madre",       0,   0, ZONE_SIERRA_MADRE, 12, 18, 0 },
-        { "Sorrows Camp",         "Zion Canyon",        2,  -1, ZONE_ZION,         88, 14, 0 },
-        { "The Think Tank",       "Big MT",             4,   3, ZONE_BIG_MT,       14, 90, 0 },
+    static const char *const kNames[FNV_RS_MOJAVE_HUB_COUNT] = {
+        "Goodsprings",          "Goodsprings Source",   "Jean Sky Diving",
+        "Mojave Outpost (NCR)", "Primm (I-15)",         "Nipton Hwy 95",
+        "Wolfhorn Ranch",       "Novac (Dinky)",        "REPCONN Test Site",
+        "HELIOS One",           "El Dorado Substation", "Boulder City",
+        "Gun Runners Kiosk",    "Freeside East Gate",   "New Vegas Strip",
+        "Sloan / Quarry Rd",    "Camp Searchlight",     "Cottonwood Cove",
+        "Nelson (Legion)",      "Camp Forlorn Hope",    "Hoover Dam",
+        "The Fort (Caesar)",    "Camp Golf (Rangers)",  "Black Mountain Radio",
+        "Hidden Valley (BoS)",  "Camp McCarran (NCR)",  "Nellis AFB (Boomers)",
+        "Red Rock & Jacobstown"
     };
-    for (int i = 0; i < 16 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
+    for (uint32_t i = 0; i < FNV_RS_MOJAVE_HUB_COUNT && s->travel_cell_count < MAX_FAST_CELLS; i++) {
+        RsHubMeta hm;
+        if (fnv_rs_get_hub_meta(i, &hm) != 0) continue;
         FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
         memset(tc, 0, sizeof(*tc));
-        tc->form_id = (uint32_t)(0x00010000u + i);
-        snprintf(tc->name, sizeof(tc->name), "%s", defs[i].cell);
-        snprintf(tc->world_name, sizeof(tc->world_name), "%s", defs[i].world);
-        tc->grid_x = (int16_t)defs[i].gx;
-        tc->grid_y = (int16_t)defs[i].gy;
-        tc->zone_id = (uint8_t)defs[i].zone;
-        tc->map_x = defs[i].mx;
-        tc->map_y = defs[i].my;
-        tc->on_mojave = defs[i].on_mojave;
+        tc->form_id = 0x00010000u + i;
+        snprintf(tc->name, sizeof(tc->name), "%s", kNames[i]);
+        snprintf(tc->world_name, sizeof(tc->world_name), "Mojave Wasteland");
+        tc->grid_x = (int16_t)(hm.ax / 32.0f);
+        tc->grid_y = (int16_t)(-hm.az / 32.0f);
+        tc->zone_id = hm.zone_id;
+        tc->map_x = hm.map_x;
+        tc->map_y = hm.map_y;
+        tc->on_mojave = 1;
     }
-    if (s->travel_cell_count < MAX_FAST_CELLS) {
+    struct { const char *cell; const char *world; ZoneId zone; uint8_t mx, my; } dlcs[4] = {
+        { "Villa Piazza",   "Sierra Madre", ZONE_SIERRA_MADRE, 12, 18 },
+        { "Sorrows Camp",   "Zion Canyon",  ZONE_ZION,         88, 14 },
+        { "The Think Tank", "Big MT",       ZONE_BIG_MT,       14, 90 },
+        { "Hopeville Silo", "The Divide",   ZONE_DIVIDE,       10, 44 },
+    };
+    for (int i = 0; i < 4 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
         FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
         memset(tc, 0, sizeof(*tc));
-        tc->form_id = 0x00010010u;
-        snprintf(tc->name, sizeof(tc->name), "Hopeville Silo");
-        snprintf(tc->world_name, sizeof(tc->world_name), "The Divide");
-        tc->grid_x = -6; tc->grid_y = -2;
-        tc->zone_id = (uint8_t)ZONE_DIVIDE;
-        tc->map_x = 10; tc->map_y = 44; tc->on_mojave = 0;
+        tc->form_id = 0x00020000u + (uint32_t)i;
+        snprintf(tc->name, sizeof(tc->name), "%s", dlcs[i].cell);
+        snprintf(tc->world_name, sizeof(tc->world_name), "%s", dlcs[i].world);
+        tc->zone_id = (uint8_t)dlcs[i].zone;
+        tc->map_x = dlcs[i].mx;
+        tc->map_y = dlcs[i].my;
+        tc->on_mojave = 0;
     }
 }
 

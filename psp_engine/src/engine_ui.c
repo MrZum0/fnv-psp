@@ -275,13 +275,20 @@ static void draw_fnv_bottom_right_hud(const EngineState *s, uint32_t acc) {
     hud_rect(x0 + 20, y_info + 4, 34, 4, 0x55201812u);
     hud_rect(x0 + 20, y_info + 4, (int)(s->weapon.condition * 0.34f), 4, acc);
 
-    snprintf(buf, sizeof(buf), "%2d/%d", s->player_ammo, reserve);
-    hud_text_shadow(x0 + 70, y_info + 1, 1, 0xFFFFFFFFu, buf);
+    const char *atag = (s->ammo_subtype == FNV_AMMO_HP) ? "HP" :
+                       ((s->ammo_subtype == FNV_AMMO_AP) ? "AP" :
+                       ((s->ammo_subtype == FNV_AMMO_OC) ? "OC" :
+                       ((s->ammo_subtype == FNV_AMMO_MC) ? "MC" : "STD")));
+    snprintf(buf, sizeof(buf), "%2d/%d [%s]", s->player_ammo, reserve, atag);
+    hud_text_shadow(x0 + 58, y_info + 1, 1, 0xFFFFFFFFu, buf);
 
     /* Weapon Name + [L] VATS / [R] FIRE subtle key hints above bracket */
     snprintf(buf, sizeof(buf), "%.14s  [L]VATS [R]FIRE",
              s->reload_timer > 0.0f ? "RELOADING..." : s->weapon.name);
     hud_text_shadow(x0 - 20, y_ap - 10, 1, acc, buf);
+    if (s->armor_blocked_timer > 0.0f) {
+        hud_text_shadow(x0 + 4, y_ap - 20, 1, 0xFF4242FFu, "[DT SHIELDED - USE AP!]");
+    }
 }
 
 static void draw_vault_boy_limbs(const EngineState *s, int cx, int y0, uint32_t acc) {
@@ -361,18 +368,14 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text_shadow(74, 46, 3, acc, "FALLOUT");
     hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(82, 90, 1, acc, "SONY PSP-2000/3000 OPEN-WORLD PORT  V0.10.0");
+    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 RUST-ACCELERATED PORT  V0.11.0");
 
     hud_rect(58, 108, 364, 48, 0xB80A0806u);
     hud_frame(58, 108, 364, 48, acc);
-    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u HUBS:16",
-             (unsigned)s->manifest.plugin_count, (unsigned)s->manifest.cell_count,
-             (unsigned)s->manifest.char_models_loaded);
+    snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
     hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "PMDL:%u TRIS CLUT8:%u MIP:%u 4-SLOT SAVE",
-             (unsigned)s->manifest.custom_pmdl_tris,
-             (unsigned)s->manifest.tex_clut8_count,
-             (unsigned)s->manifest.tex_mipmapped_count);
+    snprintf(buf, sizeof(buf), "MOJAVE: 28 HUBS (1.4KM)  CLUT8:%u  4-SLOT SAVE",
+             (unsigned)s->manifest.tex_clut8_count);
     hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
@@ -501,7 +504,7 @@ void engine_ui_draw_hud(const EngineState *s) {
     snprintf(buf, sizeof(buf), "%.38s", s->quest.completed ? "QUEST COMPLETE" : s->quest.objective);
     hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
 
-    /* Subtle Top-Right Level / Caps / FPS + Auto-Save / Hardcore Warning */
+    /* Subtle Top-Right Level / Caps / FPS + Auto-Save / Hardcore Warning / Perf Monitor */
     snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
              (int)s->player_stats.level, (int)s->player_stats.caps,
              s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
@@ -513,6 +516,30 @@ void engine_ui_draw_hud(const EngineState *s) {
                  (int)s->player_stats.dehydration, (int)s->player_stats.starvation);
         uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600) ? 0xFF4242FFu : acc;
         hud_text_shadow(348, 18, 1, hc_col, buf);
+    }
+
+    /* ReSA-PSP-DX style Live Performance & Rust Streaming Telemetry Monitor (L+R+SELECT or Pause) */
+    if (s->perf_monitor) {
+        hud_rect(276, 30, 194, 62, 0xCC0A0805u);
+        hud_frame(276, 30, 194, 62, acc);
+        snprintf(buf, sizeof(buf), "%.28s", fnv_rs_backend_name());
+        hud_text(282, 35, 1, acc, buf);
+        snprintf(buf, sizeof(buf), "CPU:%2.1fMS  SECTOR:(%d,%d)  HUB:%d/28",
+                 (float)s->perf_cpu_us * 0.001f, (int)s->stream_plan.sector_gx,
+                 (int)s->stream_plan.sector_gz, (int)s->stream_plan.primary_hub + 1);
+        hud_text(282, 47, 1, 0xFFFFFFFFu, buf);
+        uint32_t culled_pct = (s->perf_props_total > 0)
+            ? ((s->perf_props_total - s->perf_props_visible) * 100u) / s->perf_props_total : 0u;
+        snprintf(buf, sizeof(buf), "PROPS:%u/%u (-%u%%) ACT:%u LOD:%u",
+                 (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
+                 (unsigned)culled_pct, (unsigned)s->perf_actors_visible,
+                 (unsigned)s->stream_plan.landmark_count);
+        hud_text(282, 59, 1, 0xFFD8E4D8u, buf);
+        snprintf(buf, sizeof(buf), "VRAM:%uKB/2048  MEM:64MB  PRESET:%u",
+                 (unsigned)((512u * 272u * 6u + s->manifest.vram_tex_used_bytes) / 1024u),
+                 (unsigned)s->gfx_preset);
+        hud_text(282, 71, 1, acc, buf);
+        hud_text(282, 82, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
     }
 
     /* Faction Reputation Toast / Level-Up Ready Prompt */
@@ -780,8 +807,8 @@ void engine_ui_draw_hud(const EngineState *s) {
             for (int gy = 1; gy < 4; gy++) hud_rect(mx0 + 2, my0 + 14 + ((mh - 16) * gy) / 4, mw - 4, 1, 0x3042B6FFu);
 
             const int route_pts[10][2] = {
-                {19, 61}, {19, 69}, {29, 85}, {54, 81}, {70, 75},
-                {83, 65}, {83, 40}, {82, 30}, {66, 23}, {51, 13}
+                {22, 62}, {22, 68}, {28, 84}, {44, 83}, {57, 76},
+                {68, 66}, {67, 45}, {71, 35}, {58, 28}, {48, 19}
             };
             for (int r = 0; r < 9; r++) {
                 int x1 = mx0 + 8 + (route_pts[r][0] * (mw - 16)) / 100;
@@ -790,13 +817,6 @@ void engine_ui_draw_hud(const EngineState *s) {
                 int y2 = my0 + 16 + (route_pts[r + 1][1] * (mh - 24)) / 100;
                 for (int st = 0; st <= 10; st++) {
                     hud_rect(x1 + ((x2 - x1) * st) / 10, y1 + ((y2 - y1) * st) / 10, 2, 2, 0x8042B6FFu);
-                }
-            }
-            {
-                int x1 = mx0 + 8 + (19 * (mw - 16)) / 100, y1 = my0 + 16 + (61 * (mh - 24)) / 100;
-                int x2 = mx0 + 8 + (51 * (mw - 16)) / 100, y2 = my0 + 16 + (13 * (mh - 24)) / 100;
-                for (int st = 0; st <= 12; st++) {
-                    hud_rect(x1 + ((x2 - x1) * st) / 12, y1 + ((y2 - y1) * st) / 12, 1, 1, 0x705070C0u);
                 }
             }
             int qzone = quest_target_zone(s);
@@ -808,14 +828,15 @@ void engine_ui_draw_hud(const EngineState *s) {
                 int is_q = ((int)tc->zone_id == qzone);
                 int is_sel = (ci == s->pipboy_cursor);
                 uint32_t mc = is_q ? 0xFFFFFFFFu : acc;
-                hud_rect(px - 2, py - 2, 4, 4, mc);
-                if (is_sel) hud_frame(px - 5, py - 5, 10, 10, 0xFFFFFFFFu);
-                if (strstr(tc->name, "Goodsprings") && !strstr(tc->name, "Source")) hud_text(px + 4, py - 3, 1, mc, "GS");
-                else if (strstr(tc->name, "Primm")) hud_text(px + 4, py - 3, 1, mc, "PRM");
-                else if (strstr(tc->name, "Novac")) hud_text(px + 4, py - 3, 1, mc, "NOV");
-                else if (strstr(tc->name, "Boulder")) hud_text(px + 4, py - 3, 1, mc, "BC");
-                else if (strstr(tc->name, "Strip")) hud_text(px + 4, py - 3, 1, mc, "NV");
-                else if (strstr(tc->name, "Outpost")) hud_text(px - 10, py + 4, 1, mc, "NCR");
+                hud_rect(px - 1, py - 1, 3, 3, mc);
+                if (is_sel) hud_frame(px - 4, py - 4, 9, 9, 0xFFFFFFFFu);
+                if (strstr(tc->name, "Goodsprings") && !strstr(tc->name, "Source")) hud_text(px + 3, py - 3, 1, mc, "GS");
+                else if (strstr(tc->name, "Primm")) hud_text(px + 3, py - 3, 1, mc, "PRM");
+                else if (strstr(tc->name, "Novac")) hud_text(px + 3, py - 3, 1, mc, "NOV");
+                else if (strstr(tc->name, "Hoover")) hud_text(px - 12, py - 7, 1, mc, "DAM");
+                else if (strstr(tc->name, "Strip")) hud_text(px + 3, py - 3, 1, mc, "NV");
+                else if (strstr(tc->name, "Nellis")) hud_text(px + 3, py - 2, 1, mc, "AFB");
+                else if (strstr(tc->name, "Jacobstown")) hud_text(px + 3, py - 2, 1, mc, "JT");
             }
             if (s->open_world_active) {
                 int pmx = 50, pmy = 50;
@@ -891,24 +912,29 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(68, 198, 1, acc, "[UP/DN] PICK SLOT   [R/ACT] CONFIRM   [L] BACK");
         } else {
+            const char *gfx_s = (s->gfx_preset == 0) ? "LOW (45M)" :
+                                ((s->gfx_preset == 2) ? "HIGH (78M)" :
+                                ((s->gfx_preset == 3) ? "HORIZON (96M)" : "BALANCED (60M)"));
             const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
                                  (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
-            hud_rect(108, 52, 264, 152, 0xEE0B0906u);
-            hud_brackets(108, 52, 264, 152, 10, acc);
-            hud_text(194, 62, 2, acc, "PAUSED");
-            char opt3[48], opt4[48];
-            snprintf(opt3, sizeof(opt3), "DIFFICULTY: %s", diff_s);
-            snprintf(opt4, sizeof(opt4), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
-            const char *opts[6] = {
+            hud_rect(96, 38, 288, 178, 0xEE0B0906u);
+            hud_brackets(96, 38, 288, 178, 10, acc);
+            hud_text(194, 47, 2, acc, "PAUSED");
+            char opt3[48], opt4[48], opt5[48], opt6[48];
+            snprintf(opt3, sizeof(opt3), "GRAPHICS: %s", gfx_s);
+            snprintf(opt4, sizeof(opt4), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
+            snprintf(opt5, sizeof(opt5), "DIFFICULTY: %s", diff_s);
+            snprintf(opt6, sizeof(opt6), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
+            const char *opts[8] = {
                 "RESUME GAME", "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
-                opt3, opt4, "SAVE & MAIN TITLE"
+                opt3, opt4, opt5, opt6, "SAVE & MAIN TITLE"
             };
-            for (int i = 0; i < 6; i++) {
-                int py = 88 + i * 17;
+            for (int i = 0; i < 8; i++) {
+                int py = 72 + i * 17;
                 int sel = (i == s->pause_cursor);
-                if (sel) hud_rect(116, py - 3, 248, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
+                if (sel) hud_rect(104, py - 3, 272, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);
-                hud_text(122, py, 1, sel ? 0xFFFFFFFFu : acc, buf);
+                hud_text(110, py, 1, sel ? 0xFFFFFFFFu : acc, buf);
             }
         }
     }

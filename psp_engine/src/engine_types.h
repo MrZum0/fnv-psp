@@ -7,9 +7,10 @@
 #endif
 #include "../../common/fnvpsp_formats.h"
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
+#include "../../psp_rust_core/include/fnv_psp_rs.h"
 
-#define MAX_ENEMIES       24
-#define MAX_PROPS         96
+#define MAX_ENEMIES       32
+#define MAX_PROPS         128
 #define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
 #define MAX_LOADED_QUESTS 10
@@ -17,7 +18,7 @@
 #define MAX_LOADED_MODELS 48
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
-#define MAX_FAST_CELLS    20
+#define MAX_FAST_CELLS    36
 #define MAX_DLG_CHOICES   4
 #define MAX_VENDOR_STOCK  12
 #define MAX_ZONES         10
@@ -25,7 +26,7 @@
 #define MAX_CAT_TEX       12
 #define SAVE_SLOT_COUNT   4
 
-#define MOJAVE_WORLD_LIMIT 260.0f
+#define MOJAVE_WORLD_LIMIT 660.0f
 
 typedef enum GameMode {
     MODE_TITLE = 0,
@@ -151,6 +152,7 @@ typedef struct InputState {
     int   part_prev;
     int   target_next;
     int   target_prev;
+    int   perf_toggle_pressed;
 } InputState;
 
 typedef struct WorldProp {
@@ -379,6 +381,15 @@ typedef struct EngineState {
     int                  in_interior;
     int                  open_world_active;
     int                  active_hub_idx;
+    RsStreamPlan         stream_plan;      /* ReSA-PSP-DX multi-ring streaming + distant skyline LOD plan */
+    uint8_t              gfx_preset;       /* 0=LOW(45m), 1=BALANCED(60m), 2=HIGH(78m), 3=HORIZON(96m) */
+    uint8_t              perf_monitor;     /* ReSA-PSP-DX live Performance Monitor HUD toggle */
+    uint8_t              ammo_subtype;     /* nv-rs style live ammo subtype: STD / HP / AP / OC / MC */
+    float                armor_blocked_timer;
+    uint32_t             perf_props_visible;
+    uint32_t             perf_props_total;
+    uint32_t             perf_actors_visible;
+    uint32_t             perf_cpu_us;
     Vec3                 last_stream_pos;
     Vec3                 ext_return_pos;
     float                ext_return_yaw;
@@ -500,6 +511,7 @@ int  engine_resolve_and_load_assets(EngineState *s);
 void engine_free_assets(EngineState *s);
 void engine_step_simulation(EngineState *s, const InputState *in, float dt);
 void engine_swap_weapon(EngineState *s);
+int  engine_cycle_ammo_subtype(EngineState *s);
 int  engine_cycle_armor(EngineState *s);
 int  engine_cycle_helm(EngineState *s);
 int  engine_consume_food_water(EngineState *s);

@@ -48,6 +48,7 @@ jobs:
         run: |
           chmod +x scripts/build_linux.sh
           ./scripts/build_linux.sh
+          (cd psp_rust_core && cargo test && cargo build --release)
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-format-truncation \
             -D_POSIX_C_SOURCE=200809L \
             tests/test_engine_and_pipeline.c \
@@ -63,7 +64,9 @@ jobs:
             psp_engine/src/engine_rpg.c \
             psp_engine/src/engine_save.c \
             psp_engine/src/engine_audio.c \
-            -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -lm -o /tmp/test_fnv_linux
+            psp_rust_core/target/release/libfnv_psp_rs.a \
+            -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include \
+            -lm -lpthread -ldl -o /tmp/test_fnv_linux
           /tmp/test_fnv_linux
 
       - name: Upload Linux workflow artifact

@@ -1,18 +1,15 @@
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
+#include "../../psp_rust_core/include/fnv_psp_rs.h"
 #include <string.h>
 
 /*
- * Portable Fallout: New Vegas game-logic bridge (v0.4.0).
- * Implements S.P.E.C.I.A.L., Perks, Faction Reputation (Fame/Infamy titles),
- * Limb Condition, Radiation, Weapon CND, Ammo pools, Barter pricing, and V.A.T.S./DT/DR.
+ * Portable Fallout: New Vegas game-logic bridge (v0.11.0).
+ * Delegates hot ballistics, V.A.T.S., culling, terrain & streaming math to
+ * compiled no_std Rust (`psp_rust_core/libfnv_psp_rs.a`).
  */
 
 const char *fnv_bridge_backend_name(void) {
-#ifdef FNVPSP_USE_UPSTREAM_DECOMP
-    return "fnv_decomp (hybrid C++ linked)";
-#else
-    return "fnv_decomp-abi v5 (portable C)";
-#endif
+    return fnv_rs_backend_name();
 }
 
 int fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk) {
@@ -290,26 +287,15 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
                                  const FnvWeaponDef *weapon,
                                  float distance,
                                  FnvBodyPart part) {
-    float per_bonus = (float)attacker->special[1] * 2.5f;
-    float skill_bonus = (float)attacker->guns_skill * 0.65f;
-    float range_ratio = distance / (weapon->range_units > 1.0f ? weapon->range_units : 30.0f);
-    float dist_penalty = range_ratio * 38.0f;
-    float perk_bonus = fnv_has_perk(attacker, FNV_PERK_COMMANDO) ? 18.0f : 0.0f;
-    float limb_penalty = fnv_has_crippled_arm(attacker) ? 14.0f : 0.0f;
-    if (attacker->limb_cnd[FNV_PART_HEAD] == 0) limb_penalty += 10.0f;
-
-    float part_mod = 0.0f;
-    switch (part) {
-        case FNV_PART_TORSO: part_mod = 12.0f; break;
-        case FNV_PART_HEAD:  part_mod = -26.0f; break;
-        case FNV_PART_L_ARM:
-        case FNV_PART_R_ARM: part_mod = -12.0f; break;
-        case FNV_PART_L_LEG:
-        case FNV_PART_R_LEG: part_mod = -10.0f; break;
-        default: break;
-    }
-
-    int32_t chance = (int32_t)(52.0f + per_bonus + skill_bonus + perk_bonus - dist_penalty - limb_penalty + part_mod);
+    uint8_t sk = attacker->guns_skill;
+    if (strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    int32_t chance = fnv_rs_calc_vats_hit(
+        sk, attacker->special[1], 1.2f,
+        weapon->range_units > 1.0f ? weapon->range_units : 30.0f,
+        distance, (uint8_t)part,
+        fnv_has_perk(attacker, FNV_PERK_COMMANDO) ? 1 : 0);
+    if (fnv_has_crippled_arm(attacker)) chance -= 14;
+    if (attacker->limb_cnd[FNV_PART_HEAD] == 0) chance -= 10;
     if (chance < 5) chance = 5;
     if (chance > 95) chance = 95;
     return chance;

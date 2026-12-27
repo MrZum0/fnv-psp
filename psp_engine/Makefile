@@ -1,12 +1,15 @@
-# Fallout: New Vegas PSP Hybrid Engine Makefile
-# Builds EBOOT.PBP via pspdev (PSP-2000/3000 333 MHz, 64 MB RAM)
+# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.11.0)
+# Builds EBOOT.PBP via pspdev + audited no_std Rust MIPS2 core behind EABI32<->O32 trampoline
+# Targets Sony PSP-2000/3000 (333 MHz, 64 MB RAM, 2 MB EDRAM)
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.10)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.11)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \
+       src/rust_o32_trampoline.o \
+       src/fnv_psp_rs_mips.o \
        src/engine_logic_bridge.o \
        src/engine_audio.o \
        src/engine_save.o \
@@ -22,11 +25,13 @@ OBJS = src/main.o \
        src/engine_gfx.o \
        src/engine_ui.o
 
-INCDIR = src ../common ../fnv_decomp_bridge
-CFLAGS = -O2 -G0 -Wall -Wextra -DTARGET_PSP
+INCDIR = src ../common ../fnv_decomp_bridge ../psp_rust_core/include
+CFLAGS = -O2 -G0 -Wall -Wextra -ffunction-sections -fdata-sections -DTARGET_PSP
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
+RUST_PSP_LIB = ../psp_rust_core/target/mipsel-sony-psp/release/libfnv_psp_rs.a
+LDFLAGS =
 LIBDIR =
 LIBS = -lpspgum -lpspgu -lpspaudio -lpsppower -lpspctrl -lpspdisplay -lm
 
@@ -35,3 +40,6 @@ EXTRA_TARGETS = EBOOT.PBP
 PSPDEV ?= $(shell psp-config --pspdev-path 2>/dev/null || echo $(HOME)/pspdev)
 PSPSDK = $(PSPDEV)/psp/sdk
 include $(PSPSDK)/lib/build.mak
+
+src/fnv_psp_rs_mips.o: $(RUST_PSP_LIB) ../scripts/prepare_rust_psp_obj.py
+	python3 ../scripts/prepare_rust_psp_obj.py $(RUST_PSP_LIB) $@

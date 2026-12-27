@@ -14,10 +14,22 @@ python3 "$ROOT/scripts/make_controls_guide_pdf.py"
 echo "[2/5] Building native Apple Silicon fnv-pipeline..."
 make -C "$ROOT/pipeline_core" clean all
 
-echo "[3/5] Cross-compiling PSP EBOOT.PBP via pspdev..."
+echo "[3/5] Cross-compiling no_std Rust PSP Core (mipsel-sony-psp) & PSP EBOOT.PBP..."
 if [ -d "$HOME/pspdev/bin" ]; then
     export PATH="$HOME/pspdev/bin:$PATH"
     export PSPDEV="$HOME/pspdev"
+fi
+if [ -d "$HOME/.cargo/bin" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if command -v cargo >/dev/null 2>&1; then
+    RUST_NIGHTLY="$(rustup toolchain list | awk '/^nightly/{print $1; exit}')"
+    if [ -n "$RUST_NIGHTLY" ]; then
+        echo "Building psp_rust_core ($RUST_NIGHTLY -> mipsel-sony-psp)..."
+        (cd "$ROOT/psp_rust_core" && cargo +"$RUST_NIGHTLY" build -Z build-std=core --target mipsel-sony-psp --release)
+    else
+        echo "WARNING: Rust nightly toolchain not found; skipping mipsel-sony-psp Rust rebuild."
+    fi
 fi
 if command -v psp-gcc >/dev/null 2>&1; then
     make -C "$ROOT/psp_engine" clean all
@@ -81,9 +93,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.10.0</string>
+    <string>0.11.0</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>11</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>

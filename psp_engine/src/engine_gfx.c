@@ -628,17 +628,92 @@ static void draw_securitron_rig(Vec3 pos, float yaw, const ActorPose *pose, cons
                    (Vec3){ 0.04f, 0.28f, 0.04f }, 0.0f, gyaw, 0xFF9AA4AEu);
 }
 
+/* ReSA-PSP-DX style dynamic graphics preset ranges (fog near/far & Rust cull distance) */
+static void gfx_preset_ranges(uint8_t preset, float *fog_near, float *fog_far, float *cull_d) {
+    switch (preset) {
+        case 0:  *fog_near = 15.0f; *fog_far = 42.0f; *cull_d = 45.0f; break; /* LOW */
+        case 2:  *fog_near = 28.0f; *fog_far = 74.0f; *cull_d = 78.0f; break; /* HIGH */
+        case 3:  *fog_near = 36.0f; *fog_far = 92.0f; *cull_d = 96.0f; break; /* HORIZON */
+        default: *fog_near = 20.0f; *fog_far = 56.0f; *cull_d = 60.0f; break; /* BALANCED */
+    }
+}
+
+/* Ring-2 Distant Mojave Mega-Landmark Skyline LOD Renderer (ReSA-PSP-DX vast horizon!) */
+static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c) {
+    if (s->in_interior || !s->open_world_active || s->stream_plan.landmark_count == 0) return;
+
+    /* Push fog out to true horizon distance (160m..520m) for distant skyline mega-silhouettes! */
+    sceGuFog(140.0f, 520.0f, fog_c);
+    sceGuDisable(GU_TEXTURE_2D);
+
+    for (uint8_t i = 0; i < s->stream_plan.landmark_count; i++) {
+        RsHubMeta hm;
+        if (fnv_rs_get_hub_meta(s->stream_plan.landmark_hubs[i], &hm) != 0) continue;
+        float dx = hm.ax - s->cam_eye.x;
+        float dz = hm.az - s->cam_eye.z;
+        float d = sqrtf(dx * dx + dz * dz);
+        if (d < 42.0f || d > 500.0f) continue;
+
+        /* Project mega-landmark onto 145m skyline sphere when > 145m so Z-buffer stays crisp! */
+        float px = hm.ax, pz = hm.az;
+        float scale = 1.0f;
+        if (d > 140.0f) {
+            scale = 140.0f / d;
+            px = s->cam_eye.x + dx * scale;
+            pz = s->cam_eye.z + dz * scale;
+        }
+        float py = -1.5f;
+        switch (hm.landmark_kind) {
+            case 1: /* Lucky 38 Tower & New Vegas Strip Neon Skyline! */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 7.5f * scale, 48.0f * scale, 7.5f * scale }, 0.0f, 0.0f, 0xFF687082u);
+                draw_box_local((Vec3){ px, py + 38.0f * scale, pz }, (Vec3){ 18.0f * scale, 4.2f * scale, 18.0f * scale }, 0.0f, s->time_sec * 0.15f, 0xFF42B6FFu);
+                draw_box_local((Vec3){ px, py + 48.0f * scale, pz }, (Vec3){ 2.0f * scale, 14.0f * scale, 2.0f * scale }, 0.0f, 0.0f, 0xFF90D8FFu);
+                draw_box_local((Vec3){ px - 14.0f * scale, py, pz + 4.0f * scale }, (Vec3){ 10.0f * scale, 18.0f * scale, 8.0f * scale }, 0.0f, 0.0f, 0xFF564860u);
+                draw_box_local((Vec3){ px + 15.0f * scale, py, pz + 3.0f * scale }, (Vec3){ 10.0f * scale, 16.0f * scale, 8.0f * scale }, 0.0f, 0.0f, 0xFF5A4058u);
+                break;
+            case 2: /* HELIOS One gleaming solar collector tower */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 5.0f * scale, 36.0f * scale, 5.0f * scale }, 0.0f, 0.0f, 0xFF8C949Cu);
+                draw_box_local((Vec3){ px, py + 33.0f * scale, pz }, (Vec3){ 6.8f * scale, 5.5f * scale, 6.8f * scale }, 0.0f, 0.0f, 0xFF88ECFFu);
+                break;
+            case 3: /* Novac Dinky the T-Rex giant dinosaur silhouette */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 6.0f * scale, 18.0f * scale, 10.0f * scale }, 0.0f, 0.0f, 0xFF4C7A52u);
+                draw_box_local((Vec3){ px, py + 17.0f * scale, pz + 4.0f * scale }, (Vec3){ 6.5f * scale, 6.5f * scale, 8.5f * scale }, 0.0f, 0.0f, 0xFF588C5Eu);
+                break;
+            case 4: /* Hoover Dam Monolith & Twin Intake Towers */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 34.0f * scale, 22.0f * scale, 8.0f * scale }, 0.0f, 0.0f, 0xFFA2A8ACu);
+                draw_box_local((Vec3){ px - 10.0f * scale, py, pz }, (Vec3){ 4.5f * scale, 28.0f * scale, 4.5f * scale }, 0.0f, 0.0f, 0xFF8C969Eu);
+                draw_box_local((Vec3){ px + 10.0f * scale, py, pz }, (Vec3){ 4.5f * scale, 28.0f * scale, 4.5f * scale }, 0.0f, 0.0f, 0xFF8C969Eu);
+                break;
+            case 5: /* Mojave Outpost Ranger Unification Statues */
+                draw_box_local((Vec3){ px - 4.5f * scale, py, pz }, (Vec3){ 4.2f * scale, 24.0f * scale, 4.2f * scale }, 0.0f, 0.0f, 0xFF707880u);
+                draw_box_local((Vec3){ px + 4.5f * scale, py, pz }, (Vec3){ 4.2f * scale, 24.0f * scale, 4.2f * scale }, 0.0f, 0.0f, 0xFF707880u);
+                draw_box_local((Vec3){ px, py + 13.0f * scale, pz }, (Vec3){ 11.0f * scale, 2.2f * scale, 3.0f * scale }, 0.0f, 0.0f, 0xFF848C94u);
+                break;
+            case 6: /* Black Mountain Radio Tower + Blinking Aviation Beacon */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 3.2f * scale, 42.0f * scale, 3.2f * scale }, 0.0f, 0.0f, 0xFF6A7078u);
+                if (((int)(s->time_sec * 2.0f)) & 1) {
+                    draw_box_local((Vec3){ px, py + 42.0f * scale, pz }, (Vec3){ 4.2f * scale, 4.2f * scale, 4.2f * scale }, 0.0f, 0.0f, 0xFF3434FFu);
+                }
+                break;
+            case 7: /* REPCONN Launch Dome & Rocket Gantries */
+                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 14.0f * scale, 14.0f * scale, 14.0f * scale }, 0.0f, 0.0f, 0xFF76808Cu);
+                draw_box_local((Vec3){ px - 10.0f * scale, py, pz }, (Vec3){ 3.5f * scale, 20.0f * scale, 3.5f * scale }, 0.0f, 0.0f, 0xFF88929Eu);
+                draw_box_local((Vec3){ px + 10.0f * scale, py, pz }, (Vec3){ 3.5f * scale, 20.0f * scale, 3.5f * scale }, 0.0f, 0.0f, 0xFF88929Eu);
+                break;
+            default: break;
+        }
+    }
+}
+
 /*
- * Fast retail character renderer:
+ * Fast retail character renderer (Rust-accelerated limb & de-T-pose skinning!):
  *  - Uses pre-baked static de-T-posed rest_verts for idle or far (>32m) actors (ZERO CPU loop!)
- *  - Smooth per-vertex de-T-pose + limb swing ONLY for close moving/shooting characters!
+ *  - Calls compiled no_std Rust `fnv_rs_skin_pmdl_verts` for moving/shooting characters!
  */
 static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose,
                                 const LoadedModel *m, uint32_t tint_abgr, int has_gun,
                                 const char *actor_name) {
     if (!m->loaded || !m->verts || !m->indices) return;
-    float max_d = s->in_interior ? 28.0f : EXT_CULL_DIST;
-    if (!sphere_in_frustum(s, pos, 2.2f, max_d)) return;
 
     float min_y = m->bounds_min[1], max_y = m->bounds_max[1];
     float span_y = max_y - min_y;
@@ -664,56 +739,15 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
 
     if (!is_robo && !is_crea && is_moving && d2 < 1024.0f && vc <= 4096u) {
         FnvPspVertex *anim_v = (FnvPspVertex *)sceGuGetMemory(vc * sizeof(FnvPspVertex));
-        float sh_y = min_y + span_y * 0.84f;
-        float hip_y = min_y + span_y * 0.48f;
-        float sh_x = half_x * 0.30f;
-
-        float c_ll = cosf(pose->l_leg_pitch), s_ll = sinf(pose->l_leg_pitch);
-        float c_rl = cosf(pose->r_leg_pitch), s_rl = sinf(pose->r_leg_pitch);
-        float c_la = cosf(pose->l_arm_pitch * 0.75f), s_la = sinf(pose->l_arm_pitch * 0.75f);
         float r_pitch = has_gun ? (-0.72f - pose->gun_kick * 0.45f) : (pose->r_arm_pitch * 0.75f);
-        float c_ra = cosf(r_pitch), s_ra = sinf(r_pitch);
-        float c_dtl = cosf(1.15f),  s_dtl = sinf(1.15f);
-        float c_dtr = cosf(-1.12f), s_dtr = sinf(-1.12f);
-
-        for (uint32_t i = 0; i < vc; i++) {
-            FnvPspVertex v = m->verts[i];
-            float ny = (v.y - min_y) / span_y;
-            float dx = v.x - cx;
-            float dz = v.z - cz;
-
-            if (ny < 0.48f) {
-                float w = (0.48f - ny) / 0.14f;
-                if (w > 1.0f) w = 1.0f;
-                float dy = v.y - hip_y;
-                float c = (dx < 0.0f) ? c_ll : c_rl;
-                float sn = (dx < 0.0f) ? s_ll : s_rl;
-                float ny2 = dy * c - dz * sn;
-                float nz2 = dy * sn + dz * c;
-                v.y = v.y + (hip_y + ny2 - v.y) * w;
-                v.z = v.z + (cz + nz2 - v.z) * w;
-            } else if (m->is_tpose && ny > 0.56f && fabsf(dx) > sh_x) {
-                float w = (fabsf(dx) - sh_x) / (half_x * 0.22f);
-                if (w > 1.0f) w = 1.0f;
-                int is_left = (dx < 0.0f);
-                float px_sh = is_left ? (cx - sh_x) : (cx + sh_x);
-                float ax = v.x - px_sh;
-                float ay = v.y - sh_y;
-                float az = dz;
-                float cd = is_left ? c_dtl : c_dtr;
-                float sd = is_left ? s_dtl : s_dtr;
-                float rx1 = ax * cd - ay * sd;
-                float ry1 = ax * sd + ay * cd;
-                float ca = is_left ? c_la : c_ra;
-                float sa = is_left ? s_la : s_ra;
-                float ry2 = ry1 * ca - az * sa;
-                float rz2 = ry1 * sa + az * ca;
-                v.x = v.x + (px_sh + rx1 - v.x) * w;
-                v.y = v.y + (sh_y + ry2 - v.y) * w;
-                v.z = v.z + (cz + rz2 - v.z) * w;
-            }
-            anim_v[i] = v;
-        }
+        RsSkinParams sp;
+        sp.min_y = min_y; sp.span_y = span_y; sp.cx = cx; sp.cz = cz; sp.half_x = half_x;
+        sp.is_tpose = m->is_tpose;
+        sp.c_ll = cosf(pose->l_leg_pitch); sp.s_ll = sinf(pose->l_leg_pitch);
+        sp.c_rl = cosf(pose->r_leg_pitch); sp.s_rl = sinf(pose->r_leg_pitch);
+        sp.c_la = cosf(pose->l_arm_pitch * 0.75f); sp.s_la = sinf(pose->l_arm_pitch * 0.75f);
+        sp.c_ra = cosf(r_pitch); sp.s_ra = sinf(r_pitch);
+        fnv_rs_skin_pmdl_verts(m->verts, anim_v, vc, &sp);
         draw_v = anim_v;
     }
 
@@ -1183,20 +1217,10 @@ static void update_terrain_cache(const EngineState *s) {
         memcpy(g_tcache.h, tmp_h, sizeof(tmp_h));
         memcpy(g_tcache.road, tmp_r, sizeof(tmp_r));
     } else {
-        for (int gz = 0; gz < TCACHE_VERTS; gz++) {
-            float wz = (float)(cz + gz) * TCACHE_STEP;
-            for (int gx = 0; gx < TCACHE_VERTS; gx++) {
-                float wx = (float)(cx + gx) * TCACHE_STEP;
-                g_tcache.h[gz][gx] = world_terrain_height(s, wx, wz);
-            }
-        }
-        for (int gz = 0; gz < TCACHE_TILES; gz++) {
-            float mz = ((float)(cz + gz) + 0.5f) * TCACHE_STEP;
-            for (int gx = 0; gx < TCACHE_TILES; gx++) {
-                float mx = ((float)(cx + gx) + 0.5f) * TCACHE_STEP;
-                g_tcache.road[gz][gx] = s->open_world_active ? (uint8_t)world_road_proximity(mx, mz) : 0;
-            }
-        }
+        /* Single zero-FFI-overhead compiled Rust pass fills entire 44x44 height & road cache! */
+        fnv_rs_eval_terrain_grid(s->open_world_active ? 1 : 0, cx, cz,
+                                 TCACHE_TILES, TCACHE_STEP,
+                                 &g_tcache.h[0][0], &g_tcache.road[0][0]);
     }
 
     g_tcache.valid = 1;
@@ -1685,6 +1709,7 @@ static void draw_intro_cutscene_3d(const EngineState *s) {
 }
 
 void engine_gfx_render_frame(const EngineState *s) {
+    uint32_t t_start_us = sceKernelGetSystemTimeLow();
     /* Ensure crisp 128x128 multi-surface textures are resident in VRAM on frame 1 */
     if (s->ground_tex_slot < 0 || s->plaster_tex_slot < 0 || s->floor_tex_slot < 0 ||
         s->roof_tex_slot < 0 || s->rock_tex_slot < 0 || s->fabric_tex_slot < 0 ||
@@ -1702,9 +1727,12 @@ void engine_gfx_render_frame(const EngineState *s) {
     /* CRITICAL FIX: Disable alpha blending for ALL opaque 3D world & character rendering! */
     sceGuDisable(GU_BLEND);
 
+    float ext_fog_n = EXT_FOG_NEAR, ext_fog_f = EXT_FOG_FAR, ext_cull = EXT_CULL_DIST;
+    gfx_preset_ranges(s->gfx_preset, &ext_fog_n, &ext_fog_f, &ext_cull);
+
     uint32_t fog_c = s->in_interior ? (s->fog_abgr ? s->fog_abgr : 0xFF28343Eu) : get_exterior_fog_color(s);
-    float fog_near = s->in_interior ? 11.0f : EXT_FOG_NEAR;
-    float fog_far  = s->in_interior ? 28.0f : EXT_FOG_FAR;
+    float fog_near = s->in_interior ? 11.0f : ext_fog_n;
+    float fog_far  = s->in_interior ? 28.0f : ext_fog_f;
     sceGuFog(fog_near, fog_far, fog_c);
     sceGuClearColor(fog_c);
     sceGuClearDepth(0);
@@ -1712,7 +1740,7 @@ void engine_gfx_render_frame(const EngineState *s) {
 
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    sceGumPerspective(58.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 32.0f : 165.0f);
+    sceGumPerspective(58.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 32.0f : 185.0f);
 
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
@@ -1728,13 +1756,33 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 
+    /* Ring-2 Distant Mojave Mega-Landmark Skyline LODs (Lucky 38, HELIOS, Hoover Dam, Dinky!) */
+    draw_distant_horizon_landmarks(s, fog_c);
+    sceGuFog(fog_near, fog_far, fog_c);
+
     draw_desert_ground(s);
 
-    float prop_cull_d = s->in_interior ? 28.0f : EXT_CULL_DIST;
+    /* Batch-cull ALL props & actors in ONE compiled Rust pass (fnv_rs_cull_spheres_batch)! */
+    float prop_cull_d = s->in_interior ? 28.0f : ext_cull;
+    RsCullFrustum cf;
+    cf.eye_x = s->cam_eye.x; cf.eye_z = s->cam_eye.z;
+    cf.fwd_x = sinf(s->cam_yaw); cf.fwd_z = -cosf(s->cam_yaw);
+    cf.right_x = cosf(s->cam_yaw); cf.right_z = sinf(s->cam_yaw);
+    cf.fov_tan_pad = 1.18f;
+    cf.max_dist = prop_cull_d;
+
+    static RsSphere prop_sph[MAX_PROPS];
+    static uint8_t  prop_vis[MAX_PROPS];
     for (int i = 0; i < s->prop_count; i++) {
         const WorldProp *p = &s->props[i];
-        float bound_r = (p->scale.x > p->scale.z ? p->scale.x : p->scale.z) * 0.75f + 2.0f;
-        if (!sphere_in_frustum(s, p->pos, bound_r, prop_cull_d)) continue;
+        float br = (p->scale.x > p->scale.z ? p->scale.x : p->scale.z) * 0.75f + 2.0f;
+        prop_sph[i].x = p->pos.x; prop_sph[i].y = p->pos.y; prop_sph[i].z = p->pos.z; prop_sph[i].r = br;
+    }
+    uint32_t vis_props = fnv_rs_cull_spheres_batch(&cf, prop_sph, prop_vis, (uint32_t)s->prop_count);
+
+    for (int i = 0; i < s->prop_count; i++) {
+        if (!prop_vis[i]) continue;
+        const WorldProp *p = &s->props[i];
         if (p->style > 0) {
             draw_furniture_prop(s, p);
         } else if (p->kind == 6) {
@@ -1775,11 +1823,18 @@ void engine_gfx_render_frame(const EngineState *s) {
         draw_courier_armor_rig(s);
     }
 
-    /* Render Mojave NPCs & Enemies (100% solid opaque, culled outside FOV & fog distance!) */
+    /* Batch-cull ALL Mojave NPCs & Enemies via compiled Rust */
+    static RsSphere act_sph[MAX_ENEMIES];
+    static uint8_t  act_vis[MAX_ENEMIES];
+    for (int i = 0; i < s->enemy_count; i++) {
+        act_sph[i].x = s->enemies[i].pos.x; act_sph[i].y = s->enemies[i].pos.y;
+        act_sph[i].z = s->enemies[i].pos.z; act_sph[i].r = 2.1f;
+    }
+    uint32_t vis_actors = fnv_rs_cull_spheres_batch(&cf, act_sph, act_vis, (uint32_t)s->enemy_count);
+
     for (int i = 0; i < s->enemy_count; i++) {
         const ActorEntity *e = &s->enemies[i];
-        if (!e->active) continue;
-        if (!sphere_in_frustum(s, e->pos, 2.0f, prop_cull_d)) continue;
+        if (!e->active || !act_vis[i]) continue;
         int is_vats_sel = (s->vats.active && s->vats.target_idx == i);
 
         uint32_t tint = 0xFFFFFFFFu;
@@ -1812,6 +1867,12 @@ void engine_gfx_render_frame(const EngineState *s) {
                                  tc, 0xFF3A3530u, 0xFF9AC2E4u, e->is_hostile, e->name);
         }
     }
+
+    /* Record ReSA-PSP-DX live performance telemetry before drawing 2D HUD */
+    ((EngineState *)s)->perf_props_visible  = vis_props;
+    ((EngineState *)s)->perf_props_total    = (uint32_t)s->prop_count;
+    ((EngineState *)s)->perf_actors_visible = vis_actors;
+    ((EngineState *)s)->perf_cpu_us         = sceKernelGetSystemTimeLow() - t_start_us;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
