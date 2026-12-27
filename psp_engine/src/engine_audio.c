@@ -568,11 +568,14 @@ void audio_set_radio_station(int station, const char *data_dir) {
     g_radio_station = station;
     g_music_dirty = 1;
     if (station == 0) {
-        snprintf(g_now_playing, sizeof(g_now_playing), g_amb_count > 0 ? "MOJAVE AMBIENT" : "RADIO OFF");
+        if (g_amb_count > 0) clean_track_label(g_amb_list[0], g_now_playing, sizeof(g_now_playing));
+        else snprintf(g_now_playing, sizeof(g_now_playing), "RADIO OFF");
     } else if (station == 1) {
-        snprintf(g_now_playing, sizeof(g_now_playing), "RADIO NEW VEGAS");
+        if (g_rnv_count > 0) clean_track_label(g_rnv_list[0], g_now_playing, sizeof(g_now_playing));
+        else snprintf(g_now_playing, sizeof(g_now_playing), "RADIO NEW VEGAS");
     } else {
-        snprintf(g_now_playing, sizeof(g_now_playing), "MOJAVE MUSIC RADIO");
+        if (g_moj_count > 0) clean_track_label(g_moj_list[0], g_now_playing, sizeof(g_now_playing));
+        else snprintf(g_now_playing, sizeof(g_now_playing), "MOJAVE MUSIC RADIO");
     }
 }
 

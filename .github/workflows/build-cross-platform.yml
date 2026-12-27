@@ -125,7 +125,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           gh release download "${{ steps.tag.outputs.name }}" -p "EBOOT.PBP" -D dist
-          if ($LASTEXITCODE -ne 0) { Write-Host "No EBOOT.PBP on release yet; continuing." }
+          if ($LASTEXITCODE -ne 0) { Write-Host "No EBOOT.PBP on release yet; continuing."; exit 0 }
 
       - name: Build, self-test & package Windows x64 builder (.exe + .zip)
         shell: pwsh

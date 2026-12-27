@@ -949,7 +949,7 @@ static int decode_sfx_to_wav(const char *ff_path, const char *src_path, const ch
              ff_path, src_path, dst_wav);
     return (system(cmd) == 0 && fs_file_size(dst_wav) > 44) ? 0 : -1;
 #else
-    const char *argv[16];
+    const char *argv[24];
     int k = 0;
     argv[k++] = ff_path;
     argv[k++] = "-nostdin";
