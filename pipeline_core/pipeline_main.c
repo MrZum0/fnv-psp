@@ -54,7 +54,7 @@ void fnv_default_options(PipelineOptions *opts) {
     opts->psp_model = 3000;
     opts->target_fps = 30;
     opts->max_world_tex = 128;
-    opts->max_char_tex = 128;
+    opts->max_char_tex = 256;
     opts->max_ui_tex = 256;
     opts->tex_format = FNVPSP_PSM_T8; /* CLUT8: 32-bit palette quality at HALF the VRAM of 16-bit! */
     opts->swizzle_textures = 1;
@@ -507,7 +507,12 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
 
         NifConvertStats ns;
         memset(&ns, 0, sizeof(ns));
-        int r = nif_convert_to_pmdl(spath, out_pmdl, c->opts->decimation_pct, &ns);
+        int mesh_keep = c->opts->decimation_pct;
+        if ((strstr(rel_pmdl, "characters") || strstr(rel_pmdl, "armor") ||
+             strstr(rel_pmdl, "weapons") || strstr(rel_pmdl, "creatures")) && mesh_keep < 75) {
+            mesh_keep = 75;
+        }
+        int r = nif_convert_to_pmdl(spath, out_pmdl, mesh_keep, &ns);
         if (r == 0) {
             c->stats->nif_parsed++;
             c->stats->nif_converted++;

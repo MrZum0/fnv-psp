@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.9.0")
+                    Text("FNV PSP Builder v0.10.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -453,23 +453,39 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 5. Roadmap & Honest Status
+    // MARK: - 5. Roadmap & Original-Game Gap Analysis
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.9.0)",
-                        subtitle: "Subtle Mojave Distance Fog & Culling, Zero-Stutter Open-World Streaming, Full-Surface Interior/Exterior Textures & Symmetric Full-Body Characters.") {
-                roadmapRow("Subtle Mojave Distance Fog & FOV/Distance Culling", "Working (v0.9)", .green,
-                           "PSP hardware linear fog (18m-52m) seamlessly hides far culling (55m + 2D FOV cone), cutting transform load ~70% with zero pop-in; cached 2.5m terrain eliminates guard-band holes.")
-                roadmapRow("Zero-Stutter Open-World Streaming & Preloaded Assets", "Working (v0.9)", .green,
-                           "All core models & textures preload once at boot; walking across the Mojave performs zero synchronous disk I/O and zero mid-walk hub rebuilds, with pre-baked idle de-T-pose verts.")
-                roadmapRow("Color-Verified Multi-Surface Interior & Exterior Textures", "Working (v0.9)", .green,
-                           "Decoded RGBA brightness/hue filtering for GROUND/WOOD/PLASTER/FLOOR/ROCK/METAL + 8 swizzled 64x64 CLUT8 VRAM fallbacks texture every wall, floorboard, ceiling, roof, road & furniture piece.")
-                roadmapRow("Symmetric Full-Body Characters, Rounded Heads & Securitrons", "Working (v0.9)", .green,
-                           "Trimmed torso-mass & left/right symmetry validator rejects broken single-limb/sliver meshes on the Courier & NPCs; proportionally rounded heads & yaw-aligned weapons.")
-                roadmapRow("Authentic FNV 480×272 HUD, 5 Enclosed Interiors & 8 Quests", "Working (v0.8+)", .green,
-                           "Mojave Amber open-bracket HUD, Pip-Boy 3000 Vault-Boy limbs, Doc Mitchell's House → Lucky 38 Act II (Mr. House vs Yes Man), 15× faster audio & Windows/Linux/macOS builders.")
-                roadmapRow("Skeletal Skinning, MP3 Radio & GECK Script VM", "Next (v0.10)", .orange,
-                           "Hardware NiSkinInstance bone weights, streamed MP3 Radio New Vegas playback & clean-room MIPS GECK script VM.")
+            SectionCard("Current Implementation Status (v0.10.0)",
+                        subtitle: "Opening Intro Cutscene, 4-Slot Save/Load + Auto-Save, Fixed Opaque Player + 8 FNV Armors & 5 Headgears, 13 FNV Skills, Difficulty/Hardcore, 16-Hub Mojave (520m×520m) & High-Res Diffuse Alpha Fix. Full wiki: github.com/MrZum0/fnv-psp/wiki") {
+                roadmapRow("Opening Cutscene & Goodsprings Cemetery Ambush", "Working (v0.10)", .green,
+                           "Widescreen 2.35:1 3D opening sequence (Strip twilight → Hoover Dam → Benny & Great Khans over your grave → Maria gunshot flash into Doc Mitchell's House).")
+                roadmapRow("4-Slot Persistent Save/Load & Auto-Save (v3)", "Working (v0.10)", .green,
+                           "AUTOSAVE + 3 manual slots with Level/Caps/Cell/Playtime/Hardcore metadata, Pause 4-slot picker, Title Screen CONTINUE, and automatic saving on doors, fast travel, quests & level-up.")
+                roadmapRow("Fixed Visible Courier 6, 8 FNV Armors & 5 Headgears", "Working (v0.10)", .green,
+                           "Disabled 3D alpha-blend & forced opaque diffuse alpha (eliminating invisible player & wood alpha holes + doubling CLUT8 RGB fidelity). 8 iconic FNV armors (Vault 21 → NCR Ranger Duster → T-45d Power Armor) + Pip-Boy 3000 wrist + 5 headgears.")
+                roadmapRow("Expanded 16-Hub Mojave (520m×520m) & RPG Challenge", "Working (v0.10)", .green,
+                           "Added 6 in-between Mojave locations (Goodsprings Source, Mojave Outpost, Wolfhorn Ranch, REPCONN, El Dorado, Freeside East Gate), all 13 FNV skills, Normal/Hard/Very Hard, Hardcore H2O/FOD, Sneak Crits & 10 iconic weapons.")
+                roadmapRow("Fog, Zero-Stutter Streaming, 5 Interiors & Cross-Platform Builders", "Working (v0.8-0.9)", .green,
+                           "18m–52m Mojave distance fog, 55m/FOV culling, 2.5m cached terrain, 128×128 swizzled fallback textures, 256px default char/weapon textures, 5 enclosed interiors, 8 quests, Folder/ISO/CSO/ZSO & macOS/Win/Linux builders.")
+            }
+
+            SectionCard("Future Roadmap — Original Game Elements Not Yet Implemented (v0.11 → v1.0+)",
+                        subtitle: "Complete audit of every retail Fallout: New Vegas + 5 DLC system & content area targeted for upcoming iterations (also published in the GitHub Wiki & docs/ROADMAP.md).") {
+                roadmapRow("v0.11 — True Retail Models, Skinning & ESM Terrain", "Planned (v0.11)", .orange,
+                           "NiNode multi-submesh .pmdl baking (exact retail buildings/outfits/weapons), VFPU NiSkinInstance skeletal skinning + .kf animation states, ESM LAND 33×33 heightmap terrain streaming & 256px VRAM LRU.")
+                roadmapRow("v0.12 — Real FMV Cutscenes, Streamed Voice & Radio", "Planned (v0.12)", .orange,
+                           "Transcoded retail .bik videos → PSP Media Engine hardware playback (Intro, DLC intros, Ending slides); streamed MP3/AT3 Radio New Vegas, Mojave Music Radio, Mr. New Vegas, ambient score & voiced NPC dialogue.")
+                roadmapRow("v0.13 — Full Character Creation, Crafting, Minigames & Crime", "Planned (v0.13)", .orange,
+                           "Doc Mitchell S.P.E.C.I.A.L./Rorschach/Tag/Traits; Lockpicking & RobCo Terminal Hacking minigames; Campfire/Reloading/Workbench crafting; 3-slot Weapon Mods, Ammo Subtypes, Explosives/Melee V.A.T.S.; Crime/Karma/Pickpocket/Faction Disguises & full Hardcore Sleep/Weighted Ammo.")
+                roadmapRow("v0.14 — 8 Companions, Casinos, Caravan & 25+ Side Quests", "Planned (v0.14)", .orange,
+                           "Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily & Rex + 8-slice PSP Companion Wheel & personal quests; Blackjack/Roulette/Slots + Caravan card game; Come Fly With Me, Volare!, Still in the Dark, Beyond the Beef, G.I. Blues, Vaults 3/11/19/22/34.")
+                roadmapRow("v0.15 — Full Act II–III Story, 4 Faction Endings & Living World", "Planned (v0.15)", .orange,
+                           "Complete NCR, Caesar's Legion, Mr. House & Yes Man Act II alliances; Dynamic 24h Day/Night cycle, Wait/Sleep, Weather, Swimming & Radiant AI NPC schedules; Second Battle of Hoover Dam (4 endings) + dynamic Ending Slideshow.")
+                roadmapRow("v0.16 — All 5 Major DLC Full Campaigns & Mechanics", "Planned (v0.16)", .orange,
+                           "Dead Money (Collar/Cloud/Ghost People/Holograms/Vault), Honest Hearts (Zion Canyon + rain), Old World Blues (Big MT + Sink AIs), Lonesome Road (Divide + Warheads/Ulysses) & GRA (all 27 unique weapons, 40+ mods & challenges).")
+                roadmapRow("v1.0+ — Full fnv_decomp & Clean-Room GECK Script VM", "Planned (v1.0+)", .orange,
+                           "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST bytecode VM running all ~187 Mojave locations, ~75+ side quests & 88 original perks straight from user ESMs at 30 FPS.")
             }
         }
     }

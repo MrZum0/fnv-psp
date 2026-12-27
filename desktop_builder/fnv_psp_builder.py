@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -138,7 +138,7 @@ class FnvPspBuilderApp:
         self.var_include_dlc = tk.BooleanVar(value=True)
 
         self.var_psp_model = tk.IntVar(value=3000)
-        self.var_char_tex = tk.IntVar(value=128)
+        self.var_char_tex = tk.IntVar(value=256)
         self.var_world_tex = tk.IntVar(value=128)
         self.var_ui_tex = tk.IntVar(value=256)
         self.var_tex_fmt = tk.StringVar(value="t8")
@@ -449,27 +449,52 @@ class FnvPspBuilderApp:
         self.log_box.pack(fill="both", expand=True)
 
     def _build_about_tab(self):
-        c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Work In Progress (Open Source / MIT)",
-                        "Disclaimer: This is an active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled — you must supply your own legal Fallout: New Vegas installation.")
+        c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Full Roadmap & Original-Game Gap Analysis (MIT / WIP)",
+                        "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Wiki: https://github.com/MrZum0/fnv-psp/wiki")
         txt = (
-            "What's New in v0.9.0:\n"
-            "  • Subtle Mojave distance fog (18m-52m) + 55m far-object & FOV culling (zero pop-in!)\n"
-            "  • Eliminated mid-walk stuttering: zero disk I/O during exploration + cached 2.5m terrain\n"
-            "  • Multi-surface interior & exterior textures (RGBA color-verified + swizzled VRAM fallback)\n"
-            "  • Symmetric full-body character validator (fixes player sliver mesh) + rounded heads\n"
-            "  * Fixed Character Models (Heads + De-T-Pose Animation): Filters out sliver/glove/ground fragments,\n"
-            "    loads retail headhuman.pmdl (or sculpted head+hair/hat), lowers T-pose arms naturally, and animates\n"
-            "    legs, arms & weapons every frame — plus iconic monowheel Securitron rigs for Victor & Yes Man.\n"
-            "  * Complete 4-Walled Furnished Interiors & Western Mojave Visuals: Ceilings, timber rafters, hanging\n"
-            "    lamps, sunlit windows, flush doors & detailed furniture across 5 interiors (Doc Mitchell's House,\n"
-            "    Prospector Saloon, Vikki & Vance, The Tops, Lucky 38 Penthouse) + western porches, sky dome & warm sand.\n"
-            "  * Authentic Fallout: New Vegas 480x272 HUD: Unified Mojave Amber open corner brackets, 22-tick HP & AP,\n"
-            "    integrated bottom-left Compass, top-center Target HP bar, [HIDDEN/CAUTION/DANGER] & Pip-Boy 3000 bezel.\n"
-            "  * Expanded Act I -> Act II Storyline (8 Quests): Doc Mitchell Vigor Tester, Chet militia armor,\n"
-            "    Boone's One for My Baby, Helios One (Fantastic) & Lucky 38 Penthouse (Mr. House vs Yes Man!).\n\n"
-            "GitHub Repository: https://github.com/MrZum0/fnv-psp"
+            "=== IMPLEMENTED IN v0.10.0 ===\n"
+            "  * Opening Intro Cutscene: Widescreen 2.35:1 3D intro (Strip twilight -> Hoover Dam -> Benny's\n"
+            "    Goodsprings Cemetery ambush & spinning Platinum Chip -> Maria gunshot flash into Doc Mitchell's).\n"
+            "  * 4-Slot Persistent Save/Load & Auto-Save: AUTOSAVE + SLOT 1..3 with Level/Caps/Cell/Playtime/\n"
+            "    Hardcore metadata, Pause 4-slot picker, Title CONTINUE & auto-saves on doors/travel/quests/level-up.\n"
+            "  * Fixed Visible Courier 6 & High-Res Diffuse Fix: Disabled 3D alpha-blend & forced opaque alpha on\n"
+            "    non-UI diffuse DDS (eliminates invisible player & wood holes + doubles CLUT8 RGB detail; 256px char).\n"
+            "  * Full Iconic Armor, Headgear & Weapon Systems: 8 FNV Armors (Vault 21 -> Leather -> Powder -> NCR\n"
+            "    Trooper -> Metal -> Combat Mk II -> NCR Ranger Duster -> T-45d Power Armor), 5 Headgears (incl.\n"
+            "    crimson-visor Ranger Riot Helm), Pip-Boy 3000 wrist unit & 10 FNV Weapons (up to Anti-Materiel/Laser).\n"
+            "  * Deeper RPG Challenge & 16-Hub Mojave (520m x 520m): All 13 original FNV skills, Normal/Hard/Very Hard,\n"
+            "    Hardcore Mode (H2O/FOD), Sneak Attack Criticals (2x), 6 new in-between Mojave hubs (Goodsprings\n"
+            "    Source, Mojave Outpost, Wolfhorn Ranch, REPCONN Test Site, El Dorado Substation, Freeside East Gate).\n\n"
+            "=== FUTURE ROADMAP: EVERY UNIMPLEMENTED ORIGINAL FNV + 5 DLC ELEMENT ===\n"
+            "  [v0.11] True Retail Models, Skinning & ESM Terrain: NiNode multi-submesh .pmdl baking, VFPU\n"
+            "          NiSkinInstance skeletal skinning + .kf animation states, ESM LAND 33x33 heightmap streaming.\n"
+            "  [v0.12] Real FMV Cutscenes, Streamed Voice & Radio: Transcoded retail .bik videos -> PSP sceMpeg\n"
+            "          hardware playback (Opening, DLC intros, Ending slides); streamed MP3/AT3 Radio New Vegas,\n"
+            "          Mojave Music Radio, Mr. New Vegas, Inon Zur score & original voiced NPC dialogue.\n"
+            "  [v0.13] Character Creation, Crafting, Minigames & Crime: Doc Mitchell S.P.E.C.I.A.L./Rorschach/\n"
+            "          Traits; Lockpicking & Terminal Hacking minigames; Campfire/Reloading/Workbench crafting;\n"
+            "          3-slot Weapon Mods, Ammo Subtypes (AP/HP/JHP/Max Charge), Explosives/Melee V.A.T.S.;\n"
+            "          Crime, Karma, Pickpocketing, Faction Disguises & full Hardcore Sleep/Weighted Ammo.\n"
+            "  [v0.14] Companions, Casinos, Caravan & 25+ Side Quests: All 8 companions (Boone, ED-E, Veronica,\n"
+            "          Cass, Arcade, Raul, Lily, Rex) + 8-slice PSP Companion Wheel & personal quests; Blackjack,\n"
+            "          Roulette, Slots & Caravan card game; Come Fly With Me, Volare!, Still in the Dark,\n"
+            "          Beyond the Beef, G.I. Blues, Three-Card Bounty, Vaults 3/11/19/22/34 & Star Bottle Caps.\n"
+            "  [v0.15] Full Act II-III Story & 4 Faction Endings: Complete NCR, Caesar's Legion, Mr. House &\n"
+            "          Yes Man Act II alliances; Dynamic 24h Day/Night, Wait/Sleep, Weather, Swimming & Radiant AI\n"
+            "          NPC schedules; Second Battle of Hoover Dam (4 endings) + dynamic Ending Slideshow.\n"
+            "  [v0.16] All 5 Major DLC Full Campaigns: Dead Money (Collar/Cloud/Ghost People/Holograms/Vault),\n"
+            "          Honest Hearts (Zion + rain), Old World Blues (Big MT + Sink AIs), Lonesome Road (Divide +\n"
+            "          Warheads/Ulysses) & GRA (all 27 unique weapons, 40+ mods & 1/2/3-star challenges).\n"
+            "  [v1.0+] Full fnv_decomp & Clean-Room GECK Script VM: Direct MIPS fnv_decomp logic compilation +\n"
+            "          SCPT/CTDA/DIAL/INFO/QUST bytecode VM running all ~187 Mojave locations, ~75+ side quests\n"
+            "          and all 88 original perks straight from user ESMs at locked 30 FPS.\n\n"
+            "GitHub Repo & Wiki: https://github.com/MrZum0/fnv-psp/wiki   |   Local Doc: docs/ROADMAP.md"
         )
-        ttk.Label(c1, text=txt, style="Card.TLabel", justify="left").pack(anchor="w", pady=6)
+        box = scrolledtext.ScrolledText(c1, height=22, bg=BG_INPUT, fg="#E8E4DC",
+                                        font=("Courier", 9), borderwidth=0, wrap="word")
+        box.pack(fill="both", expand=True, pady=(4, 0))
+        box.insert("1.0", txt)
+        box.configure(state="disabled")
 
     def _log(self, msg: str):
         if self.log_box is not None:

@@ -15,7 +15,7 @@ final class PipelineRunner: ObservableObject {
     @Published var pspModel: PspModel = .psp3000
     @Published var includeDLC: Bool = true
     @Published var maxWorldTex: Int = 128
-    @Published var maxCharTex: Int = 128
+    @Published var maxCharTex: Int = 256
     @Published var maxUiTex: Int = 256
     @Published var texFormat: TexFormatOption = .clut8
     @Published var swizzleTextures: Bool = true

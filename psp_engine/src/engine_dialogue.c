@@ -309,13 +309,19 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     if (a->is_vendor) {
         if (strstr(a->name, "CLIFF")) {
             snprintf(d->subtitle, sizeof(d->subtitle),
-                     "Welcome to Dino Bite Gift Shop! Got T-Rex toys - plus a rare 5.56 'That Gun' in the back!");
+                     "Welcome to Dino Bite! Got Metal Armor, NCR Helmets, and a rare 5.56 'That Gun' in the back!");
         } else if (strstr(a->name, "VENDORTRON")) {
             snprintf(d->subtitle, sizeof(d->subtitle),
-                     "WELCOME TO GUN RUNNERS. FINEST FIREARMS AND AMMUNITION IN THE MOJAVE.");
+                     "GUN RUNNERS ARSENAL: ANTI-MATERIEL RIFLES, COMBAT ARMOR, NCR RANGER & T-45D POWER ARMOR.");
+        } else if (strstr(a->name, "MICK")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Welcome to Mick & Ralph's in Freeside! Service Rifles, Laser Rifles & Ranger Riot Helmets!");
+        } else if (strstr(a->name, "LACEY")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Mojave Outpost barracks! Stock up on NCR Trooper Armor, Service Rifles & Purified Water.");
         } else {
             snprintf(d->subtitle, sizeof(d->subtitle),
-                     "Need ammo, Sunset Sarsaparilla, Stimpaks, or RadAway? Got plenty of stock.");
+                     "Need .357 Magnums, Leather Armor, Mojave Cowboy Hats, water, or ammo? Take a look.");
         }
         add_opt(d, "Show me what you have for sale. (BARTER)",
                 "Take a look at my inventory.", 0, 0, 1, 1, 0);
@@ -364,8 +370,20 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 16. DLC Icons & Generic Mojave NPCs */
-    if (strstr(a->name, "JOSHUA")) {
+    /* 16. New In-Between Mojave Icons, DLC Icons & Generic Mojave NPCs */
+    if (strstr(a->name, "RANGER GHOST")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Smoke rising over Nipton to the east. Watch the I-15 roads, Courier - Legion scouts are active.");
+    } else if (strstr(a->name, "THE KING")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hey there, welcome to Freeside! Stop by Mick & Ralph's before heading through the Strip North Gate.");
+    } else if (strstr(a->name, "JASON BRIGHT")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Greetings, smoothskin. The Great Journey awaits at REPCONN, if the Nightkin in the shadows allow it.");
+    } else if (strstr(a->name, "BARTON")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Geckos took over Goodsprings Source! Clear them out and grab the prospector stash by the spring.");
+    } else if (strstr(a->name, "JOSHUA")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "I survived because the fire inside burned brighter than the fire around me. Welcome to Zion.");
     } else if (strstr(a->name, "KLEIN")) {

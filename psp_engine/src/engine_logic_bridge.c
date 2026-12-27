@@ -114,8 +114,81 @@ int32_t fnv_calc_max_hp(const FnvActorStats *actor) {
     return 100 + (20 * end) + ((lvl - 1) * 5);
 }
 
+static const FnvArmorDef kFnvArmors[FNV_ARMOR_COUNT] = {
+    { 0, "VAULT 21 JUMPSUIT",  2,  2.0f,  45, 0xFF8C4E22u, 0xFF6E3A18u, 0xFFE6ECF8u, "+2 SPEECH" },
+    { 1, "LEATHER ARMOR",      6, 15.0f, 160, 0xFF344C6Eu, 0xFF283A52u, 0xFFD8C2A8u, "LIGHT MOJAVE" },
+    { 2, "POWDER GUARD ARMOR", 6, 14.0f, 140, 0xFF564A42u, 0xFF3A342Eu, 0xFFC8C2BCu, "NCRCF SURPLUS" },
+    { 3, "NCR TROOPER ARMOR", 10, 20.0f, 260, 0xFF506C78u, 0xFF3E525Cu, 0xFFD4DAC0u, "REPUBLIC ISSUE" },
+    { 4, "METAL ARMOR",       12, 30.0f, 340, 0xFF7C848Cu, 0xFF525A62u, 0xFFCCD4DCu, "HEAVY PLATES" },
+    { 5, "COMBAT ARMOR MK II",17, 25.0f, 580, 0xFF425E48u, 0xFF324636u, 0xFFB8D0BCu, "GUN RUNNERS" },
+    { 6, "NCR RANGER ARMOR",  20, 30.0f, 950, 0xFF2E3C4Eu, 0xFF222830u, 0xFFBAA896u, "ICONIC DUSTER" },
+    { 7, "T-45D POWER ARMOR", 22, 45.0f,1400, 0xFF727C84u, 0xFF5A626Au, 0xFFD8DEE4u, "+2 STR / BOS" }
+};
+
+static const FnvHelmDef kFnvHelms[FNV_HELM_COUNT] = {
+    { 0, "NO HEADGEAR",      0, 0,   0, 0x00000000u, 0 },
+    { 1, "MOJAVE COWBOY HAT",1, 0,  60, 0xFF304B6Eu, 0 },
+    { 2, "1ST RECON BERET",  1, 5, 180, 0xFF22229Au, 0 },
+    { 3, "NCR TROOPER HELM", 2, 0, 120, 0xFF425E74u, 0 },
+    { 4, "RANGER RIOT HELM", 4, 2, 420, 0xFF2A2E34u, 1 }
+};
+
+const FnvArmorDef *fnv_get_armor(uint8_t armor_id) {
+    if (armor_id >= FNV_ARMOR_COUNT) armor_id = 0;
+    return &kFnvArmors[armor_id];
+}
+
+const FnvHelmDef *fnv_get_helm(uint8_t helm_id) {
+    if (helm_id >= FNV_HELM_COUNT) helm_id = 0;
+    return &kFnvHelms[helm_id];
+}
+
+const char *fnv_difficulty_name(uint8_t diff) {
+    switch (diff) {
+        case 1: return "HARD";
+        case 2: return "VERY HARD";
+        default: return "NORMAL";
+    }
+}
+
+const char *fnv_skill_name(int skill_idx) {
+    static const char *const kNames[FNV_SKILL_COUNT] = {
+        "GUNS", "SPEECH", "MEDICINE", "BARTER", "SCIENCE", "REPAIR",
+        "ENERGY WPN", "EXPLOSIVES", "LOCKPICK", "MELEE WPN",
+        "SNEAK", "SURVIVAL", "UNARMED"
+    };
+    if (skill_idx < 0 || skill_idx >= FNV_SKILL_COUNT) return "SKILL";
+    return kNames[skill_idx];
+}
+
+uint8_t *fnv_skill_ptr(FnvActorStats *actor, int skill_idx) {
+    if (!actor) return NULL;
+    switch (skill_idx) {
+        case 0:  return &actor->guns_skill;
+        case 1:  return &actor->speech_skill;
+        case 2:  return &actor->medicine_skill;
+        case 3:  return &actor->barter_skill;
+        case 4:  return &actor->science_skill;
+        case 5:  return &actor->repair_skill;
+        case 6:  return &actor->energy_skill;
+        case 7:  return &actor->explosives_skill;
+        case 8:  return &actor->lockpick_skill;
+        case 9:  return &actor->melee_skill;
+        case 10: return &actor->sneak_skill;
+        case 11: return &actor->survival_skill;
+        case 12: return &actor->unarmed_skill;
+        default: return NULL;
+    }
+}
+
 int32_t fnv_calc_effective_dt(const FnvActorStats *actor) {
     int32_t dt = actor->dt;
+    if (actor->owned_armor_mask != 0) {
+        dt += fnv_get_armor(actor->equipped_armor)->dt;
+    }
+    if (actor->equipped_helm > 0) {
+        dt += fnv_get_helm(actor->equipped_helm)->dt;
+    }
     if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS)) dt += 3;
     return dt;
 }
@@ -176,7 +249,11 @@ int32_t fnv_calc_weapon_eff_damage(const FnvWeaponDef *weapon, const FnvActorSta
     if (cnd < 0.0f) cnd = 0.0f;
     if (cnd > 100.0f) cnd = 100.0f;
     float cnd_mul = (cnd >= 75.0f) ? 1.0f : (0.5f + 0.5f * (cnd / 75.0f));
-    float skill_mul = 0.65f + 0.35f * ((float)attacker->guns_skill / 100.0f);
+    uint8_t sk = attacker->guns_skill;
+    if (strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    else if (strstr(weapon->name, "MACHETE") || strstr(weapon->name, "BLADE")) sk = attacker->melee_skill;
+    else if (strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    float skill_mul = 0.65f + 0.35f * ((float)sk / 100.0f);
     float dmg = (float)weapon->base_damage * cnd_mul * skill_mul;
     if (fnv_has_perk(attacker, FNV_PERK_BLOODY_MESS)) dmg *= 1.05f;
     if (fnv_has_perk(attacker, FNV_PERK_CONFIRMED))   dmg *= 1.10f;

@@ -115,10 +115,12 @@ void quest_on_story_beat(EngineState *s, uint32_t story_bit) {
     }
 
     if (story_bit == STORY_GOODSPRINGS_ARMOR && newly_set) {
-        s->player_stats.dt += 3;
+        s->player_stats.owned_armor_mask |= (1u << 1); /* Leather Armor (DT 6) */
+        if (s->player_stats.equipped_armor == 0) s->player_stats.equipped_armor = 1;
         leveled |= fnv_award_xp(&s->player_stats, 60);
         rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 20, 0);
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LEATHER ARMOR EQUIPPED (+3 DT)!");
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LEATHER ARMOR EQUIPPED (DT %d)!",
+                 (int)fnv_calc_effective_dt(&s->player_stats));
         s->vats.banner_timer = 1.8f;
     }
 
@@ -194,10 +196,12 @@ void quest_on_story_beat(EngineState *s, uint32_t story_bit) {
         snprintf(s->quests[5].objective, sizeof(s->quests[5].objective), "1st Recon Beret earned!");
         if (newly_set) {
             if (s->player_stats.special[1] < 10) s->player_stats.special[1]++;
+            s->player_stats.owned_helm_mask |= (1u << 2); /* 1st Recon Red Beret */
+            s->player_stats.equipped_helm = 2;
             s->weapon.crit_bonus_pct += 5;
             leveled |= fnv_award_xp(&s->player_stats, 220);
             rpg_add_faction_rep(s, FNV_FAC_NCR, 25, 0);
-            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "1ST RECON BERET (+1 PER, +5%% CRIT)!");
+            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "1ST RECON BERET EQUIPPED (+1 PER +5%% CRIT)!");
             s->vats.banner_timer = 2.0f;
         }
     }
@@ -253,12 +257,18 @@ void quest_on_story_beat(EngineState *s, uint32_t story_bit) {
 
     quest_sync_active(s);
     check_levelup_banner(s, leveled);
+    if (newly_set) save_autosave(s);
 }
 
 void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     int leveled = fnv_award_xp(&s->player_stats, 75);
     ZoneId z = s->current_zone;
     if ((int)z >= 0 && (int)z < MAX_ZONES) s->zone_kills[z]++;
+
+    if (enemy_name && strstr(enemy_name, "JOE COBB")) {
+        s->player_stats.owned_armor_mask |= (1u << 2); /* Powder Guard Armor (DT 6) */
+        if (s->player_stats.equipped_armor == 0) s->player_stats.equipped_armor = 2;
+    }
 
     if (enemy_name && strstr(enemy_name, "BENNY")) {
         s->story_mask |= STORY_BENNY_DEFEATED;

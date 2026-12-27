@@ -361,26 +361,33 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     if (!m->is_sliver && is_body_mesh && ey > 1e-4f) {
         float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
         float tx_min = 1e9f, tx_max = -1e9f, tz_min = 1e9f, tz_max = -1e9f;
+        float lx_min = 1e9f, lx_max = -1e9f;
         uint32_t left_cnt = 0, right_cnt = 0, upper_cnt = 0, lower_cnt = 0;
         for (uint32_t i = 0; i < mh.vertex_count; i++) {
             float ny = (v[i].y - m->bounds_min[1]) / ey;
             if (v[i].x < cx - ey * 0.035f) left_cnt++;
             if (v[i].x > cx + ey * 0.035f) right_cnt++;
-            if (ny >= 0.52f && ny <= 0.88f) {
+            if (ny >= 0.40f && ny <= 0.88f) {
                 upper_cnt++;
                 if (v[i].x < tx_min) tx_min = v[i].x;
                 if (v[i].x > tx_max) tx_max = v[i].x;
                 if (v[i].z < tz_min) tz_min = v[i].z;
                 if (v[i].z > tz_max) tz_max = v[i].z;
             }
-            if (ny >= 0.04f && ny <= 0.46f) lower_cnt++;
+            if (ny <= 0.46f) {
+                lower_cnt++;
+                if (v[i].x < lx_min) lx_min = v[i].x;
+                if (v[i].x > lx_max) lx_max = v[i].x;
+            }
         }
         float torso_x = (tx_max > tx_min) ? (tx_max - tx_min) : 0.0f;
         float torso_z = (tz_max > tz_min) ? (tz_max - tz_min) : 0.0f;
-        /* Reject asymmetric single-limb / skinny-tube / floating-dot fragments! */
-        if (torso_x < ey * 0.21f || torso_z < ey * 0.085f ||
-            left_cnt < mh.vertex_count / 9u || right_cnt < mh.vertex_count / 9u ||
-            upper_cnt < mh.vertex_count / 7u || lower_cnt < mh.vertex_count / 10u) {
+        float leg_x   = (lx_max > lx_min) ? (lx_max - lx_min) : 0.0f;
+        /* Strict full-body check: reject skinny ribbons, hollow/single-leg scraps, or floating dots! */
+        if (mh.vertex_count < 16u || mh.index_count < 48u ||
+            torso_x < ey * 0.25f || torso_z < ey * 0.095f || leg_x < ey * 0.16f ||
+            left_cnt < mh.vertex_count / 7u || right_cnt < mh.vertex_count / 7u ||
+            upper_cnt < mh.vertex_count / 6u || lower_cnt < mh.vertex_count / 8u) {
             m->is_sliver = 1;
         }
     }
@@ -726,19 +733,25 @@ void assets_populate_travel_defaults(EngineState *s) {
         ZoneId zone;
         uint8_t mx, my;
         uint8_t on_mojave;
-    } defs[10] = {
-        { "Goodsprings",       "Mojave Wasteland", -17,   1, ZONE_GOODSPRINGS,  24, 62, 1 },
-        { "Primm (I-15)",      "Mojave Wasteland", -14, -12, ZONE_PRIMM,        31, 86, 1 },
-        { "Novac (Dinky)",     "Mojave Wasteland",  12, -10, ZONE_NOVAC,        81, 68, 1 },
-        { "Boulder City",      "Mojave Wasteland",  16,   4, ZONE_BOULDER_CITY, 82, 34, 1 },
-        { "New Vegas Strip",   "Mojave Wasteland",   4,  15, ZONE_STRIP,        53, 14, 1 },
-        { "Gun Runners Kiosk", "Mojave Wasteland",   7,  13, ZONE_GUN_RUNNERS,  66, 24, 1 },
-        { "Villa Piazza",      "Sierra Madre",       0,   0, ZONE_SIERRA_MADRE, 12, 18, 0 },
-        { "Sorrows Camp",      "Zion Canyon",        2,  -1, ZONE_ZION,         88, 14, 0 },
-        { "The Think Tank",    "Big MT",             4,   3, ZONE_BIG_MT,       14, 90, 0 },
-        { "Hopeville Silo",    "The Divide",        -6,  -2, ZONE_DIVIDE,       10, 44, 0 },
+    } defs[16] = {
+        { "Goodsprings",          "Mojave Wasteland", -17,   1, ZONE_GOODSPRINGS,  19, 61, 1 },
+        { "Goodsprings Source",   "Mojave Wasteland", -17,  -3, ZONE_GOODSPRINGS,  19, 69, 1 },
+        { "Mojave Outpost (NCR)", "Mojave Wasteland", -20, -16, ZONE_PRIMM,        15, 88, 1 },
+        { "Primm (I-15)",         "Mojave Wasteland", -14, -12, ZONE_PRIMM,        29, 85, 1 },
+        { "Nipton Hwy 95",        "Mojave Wasteland",  -2, -14, ZONE_PRIMM,        54, 81, 1 },
+        { "Wolfhorn Ranch",       "Mojave Wasteland",   6, -12, ZONE_NOVAC,        70, 75, 1 },
+        { "Novac (Dinky)",        "Mojave Wasteland",  12, -10, ZONE_NOVAC,        83, 65, 1 },
+        { "REPCONN Test Site",    "Mojave Wasteland",   8,  -8, ZONE_NOVAC,        71, 60, 1 },
+        { "El Dorado Substation", "Mojave Wasteland",  14,  -1, ZONE_BOULDER_CITY, 83, 40, 1 },
+        { "Boulder City",         "Mojave Wasteland",  16,   4, ZONE_BOULDER_CITY, 82, 30, 1 },
+        { "Gun Runners Kiosk",    "Mojave Wasteland",   7,  13, ZONE_GUN_RUNNERS,  66, 23, 1 },
+        { "Freeside East Gate",   "Mojave Wasteland",   5,  14, ZONE_STRIP,        56, 19, 1 },
+        { "New Vegas Strip",      "Mojave Wasteland",   4,  15, ZONE_STRIP,        51, 13, 1 },
+        { "Villa Piazza",         "Sierra Madre",       0,   0, ZONE_SIERRA_MADRE, 12, 18, 0 },
+        { "Sorrows Camp",         "Zion Canyon",        2,  -1, ZONE_ZION,         88, 14, 0 },
+        { "The Think Tank",       "Big MT",             4,   3, ZONE_BIG_MT,       14, 90, 0 },
     };
-    for (int i = 0; i < 10 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
+    for (int i = 0; i < 16 && s->travel_cell_count < MAX_FAST_CELLS; i++) {
         FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
         memset(tc, 0, sizeof(*tc));
         tc->form_id = (uint32_t)(0x00010000u + i);
@@ -750,6 +763,16 @@ void assets_populate_travel_defaults(EngineState *s) {
         tc->map_x = defs[i].mx;
         tc->map_y = defs[i].my;
         tc->on_mojave = defs[i].on_mojave;
+    }
+    if (s->travel_cell_count < MAX_FAST_CELLS) {
+        FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
+        memset(tc, 0, sizeof(*tc));
+        tc->form_id = 0x00010010u;
+        snprintf(tc->name, sizeof(tc->name), "Hopeville Silo");
+        snprintf(tc->world_name, sizeof(tc->world_name), "The Divide");
+        tc->grid_x = -6; tc->grid_y = -2;
+        tc->zone_id = (uint8_t)ZONE_DIVIDE;
+        tc->map_x = 10; tc->map_y = 44; tc->on_mojave = 0;
     }
 }
 

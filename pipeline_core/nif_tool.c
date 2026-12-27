@@ -202,7 +202,7 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
         for (uint32_t i = 0; i < num_verts; i++) {
             float cr, cg, cb, ca;
             if (!br_f32(&r, &cr) || !br_f32(&r, &cg) || !br_f32(&r, &cb) || !br_f32(&r, &ca)) goto fail;
-            col[i] = pack_abgr(cr, cg, cb, ca);
+            col[i] = pack_abgr(cr, cg, cb, 1.0f);
         }
     }
 

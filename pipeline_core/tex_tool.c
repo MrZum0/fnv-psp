@@ -534,6 +534,17 @@ int tex_convert_dds_to_ptex_ex(const char *dds_path,
     }
     free(data);
 
+    /* Retail FNV DXT5 diffuse textures store a specular gloss mask in Alpha (not transparency!).
+     * Forcing opaque alpha=255 on all non-UI diffuse textures prevents specular-alpha invisibility
+     * bugs AND devotes 100% of the 256-color CLUT8 palette to crisp RGB color fidelity! */
+    if (!is_ui_sprite) {
+        size_t total_px = (size_t)sw * sh;
+        for (size_t i = 0; i < total_px; i++) {
+            rgba[i * 4 + 3] = 255;
+        }
+        has_alpha = 0;
+    }
+
     if (max_dim < 16) max_dim = 16;
     if (max_dim > 512) max_dim = 512;
     uint16_t dw = clamp_pow2(sw, (uint32_t)max_dim);

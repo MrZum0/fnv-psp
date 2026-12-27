@@ -3,23 +3,24 @@
 #include <string.h>
 
 /*
- * Core Fallout: New Vegas RPG Systems (v0.4.0):
- *  - Barter / Vendor trading (Chet's General Store, Trudy's Saloon)
- *  - Level-Up Skill Point allocation & Perk selection
- *  - Faction Reputation Fame/Infamy notifications
- *  - Limb crippling, Radiation, Doctor's Bag, RadAway, Weapon Repair
+ * Expanded Fallout: New Vegas RPG Systems (v0.10.0):
+ *  - Original FNV Armor, Headgear & Iconic Weapon Vendors (Chet, Lacey, Cliff, Mick & Ralph, Vendortron)
+ *  - Full 13-Skill Level-Up Allocation & Perk Selection
+ *  - Difficulty Scaling (Normal / Hard / Very Hard) + Hardcore Mode support
+ *  - Faction Reputation Fame/Infamy notifications, Limb Crippling, Radiation, Repair
  */
 
 static void add_stock(BarterState *b, const char *name, FnvItemKind kind,
-                      int qty, float wt, int val) {
+                      int qty, float wt, int val, int effect_id) {
     if (b->stock_count >= MAX_VENDOR_STOCK) return;
     FnvInventoryItem *it = &b->stock[b->stock_count++];
     memset(it, 0, sizeof(*it));
-    snprintf(it->name, sizeof(it->name), "%s", name);
+    snprintf(it->name, sizeof(it->name), "%.27s", name);
     it->kind = kind;
     it->quantity = qty;
     it->weight = wt;
     it->value = val;
+    it->effect_power = effect_id;
 }
 
 void rpg_open_barter(EngineState *s, const char *vendor_name) {
@@ -27,19 +28,43 @@ void rpg_open_barter(EngineState *s, const char *vendor_name) {
     memset(b, 0, sizeof(*b));
     b->active = 1;
     snprintf(b->vendor_name, sizeof(b->vendor_name), "%.27s", vendor_name ? vendor_name : "CHET");
-    b->vendor_caps = 550;
+    b->vendor_caps = 950;
+
     if (vendor_name && strstr(vendor_name, "CLIFF")) {
-        add_stock(b, "THAT GUN (5.56)",  FNV_ITEM_WEAPON, 1,  4.5f, 150);
+        add_stock(b, "THAT GUN (5.56)",      FNV_ITEM_WEAPON, 1,  4.5f, 180, 1);
+        add_stock(b, "METAL ARMOR (DT 12)",  FNV_ITEM_ARMOR,  1, 30.0f, 340, 4);
+        add_stock(b, "NCR TROOPER HELM",     FNV_ITEM_HELM,   1,  3.0f, 120, 3);
     } else if (vendor_name && strstr(vendor_name, "VENDORTRON")) {
-        add_stock(b, "COWBOY REPEATER",  FNV_ITEM_WEAPON, 1,  5.0f, 180);
+        add_stock(b, "COWBOY REPEATER",      FNV_ITEM_WEAPON, 1,  5.0f, 220, 2);
+        add_stock(b, "ANTI-MATERIEL RIFLE",  FNV_ITEM_WEAPON, 1, 20.0f, 680, 5);
+        add_stock(b, "COMBAT ARMOR MK II",   FNV_ITEM_ARMOR,  1, 25.0f, 580, 5);
+        add_stock(b, "NCR RANGER ARMOR",     FNV_ITEM_ARMOR,  1, 30.0f, 950, 6);
+        add_stock(b, "RANGER RIOT HELM",     FNV_ITEM_HELM,   1,  4.0f, 420, 4);
+        add_stock(b, "T-45D POWER ARMOR",    FNV_ITEM_ARMOR,  1, 45.0f,1400, 7);
+    } else if (vendor_name && strstr(vendor_name, "MICK")) {
+        add_stock(b, "SERVICE RIFLE (5.56)", FNV_ITEM_WEAPON, 1,  8.5f, 280, 3);
+        add_stock(b, "LASER RIFLE (MFC)",    FNV_ITEM_WEAPON, 1,  8.0f, 360, 4);
+        add_stock(b, "NCR TROOPER ARMOR",    FNV_ITEM_ARMOR,  1, 20.0f, 260, 3);
+        add_stock(b, "RANGER RIOT HELM",     FNV_ITEM_HELM,   1,  4.0f, 420, 4);
+    } else if (vendor_name && strstr(vendor_name, "LACEY")) {
+        add_stock(b, "SERVICE RIFLE (5.56)", FNV_ITEM_WEAPON, 1,  8.5f, 260, 3);
+        add_stock(b, "NCR TROOPER ARMOR",    FNV_ITEM_ARMOR,  1, 20.0f, 240, 3);
+        add_stock(b, "NCR TROOPER HELM",     FNV_ITEM_HELM,   1,  3.0f, 110, 3);
+    } else {
+        /* Chet's General Store in Goodsprings */
+        add_stock(b, ".357 MAGNUM REVOLVER", FNV_ITEM_WEAPON, 1,  2.5f, 130, 6);
+        add_stock(b, "LEATHER ARMOR (DT 6)", FNV_ITEM_ARMOR,  1, 15.0f, 160, 1);
+        add_stock(b, "MOJAVE COWBOY HAT",    FNV_ITEM_HELM,   1,  1.0f,  60, 1);
     }
-    add_stock(b, "STIMPAK",             FNV_ITEM_AID,    4,  0.0f,  50);
-    add_stock(b, "SUNSET SARSAPARILLA", FNV_ITEM_AID,    4,  0.5f,  15);
-    add_stock(b, "RADAWAY",             FNV_ITEM_AID,    3,  0.5f,  40);
-    add_stock(b, "DOCTOR'S BAG",        FNV_ITEM_AID,    2,  1.0f,  65);
-    add_stock(b, "9MM ROUNDS",          FNV_ITEM_AMMO,  30,  0.02f,  2);
-    add_stock(b, "5.56MM ROUNDS",       FNV_ITEM_AMMO,  24,  0.03f,  3);
-    add_stock(b, "20 GAUGE SHELL",      FNV_ITEM_AMMO,  16,  0.05f,  3);
+
+    add_stock(b, "STIMPAK",             FNV_ITEM_AID,    4,  0.0f,  50, 0);
+    add_stock(b, "PURIFIED WATER",      FNV_ITEM_AID,    4,  1.0f,  20, 0);
+    add_stock(b, "GECKO STEAK",         FNV_ITEM_AID,    3,  1.0f,  24, 0);
+    add_stock(b, "DOCTOR'S BAG",        FNV_ITEM_AID,    2,  1.0f,  65, 0);
+    add_stock(b, "9MM ROUNDS",          FNV_ITEM_AMMO,  30,  0.02f,  2, 0);
+    add_stock(b, "5.56MM ROUNDS",       FNV_ITEM_AMMO,  24,  0.03f,  3, 0);
+    add_stock(b, "20 GAUGE SHELL",      FNV_ITEM_AMMO,  16,  0.05f,  3, 0);
+    add_stock(b, "MICROFUSION CELL",    FNV_ITEM_AMMO,  20,  0.04f,  4, 0);
     audio_play_sfx(SFX_UI_TICK);
 }
 
@@ -61,19 +86,39 @@ int rpg_barter_buy_selected(EngineState *s) {
     b->vendor_caps += price;
     if (it->kind == FNV_ITEM_WEAPON) {
         if (strstr(it->name, "THAT GUN")) {
-            engine_unlock_weapon(s, 0x000E2C86u, "THAT GUN (5.56)", "5.56MM ROUNDS", 30, 18, 5, 42.0f, 0.28f, 22);
+            engine_unlock_weapon(s, 0x000E2C86u, "THAT GUN (5.56)", "5.56MM ROUNDS", 32, 18, 5, 42.0f, 0.28f, 24);
         } else if (strstr(it->name, "COWBOY")) {
-            engine_unlock_weapon(s, 0x0008F21Au, "COWBOY REPEATER", "5.56MM ROUNDS", 34, 21, 7, 50.0f, 0.36f, 15);
+            engine_unlock_weapon(s, 0x0008F21Au, "COWBOY REPEATER", "5.56MM ROUNDS", 36, 20, 7, 50.0f, 0.34f, 16);
+        } else if (strstr(it->name, "SERVICE")) {
+            engine_unlock_weapon(s, 0x000E9C3Bu, "SERVICE RIFLE",   "5.56MM ROUNDS", 26, 16, 20, 52.0f, 0.20f, 12);
+        } else if (strstr(it->name, "LASER")) {
+            engine_unlock_weapon(s, 0x00004336u, "LASER RIFLE",     "MICROFUSION CELL", 34, 17, 24, 54.0f, 0.26f, 22);
+        } else if (strstr(it->name, "ANTI-MATERIEL")) {
+            engine_unlock_weapon(s, 0x0008F21Cu, "ANTI-MATERIEL",   "5.56MM ROUNDS", 88, 32, 8, 65.0f, 0.92f, 28);
+        } else if (strstr(it->name, ".357")) {
+            engine_unlock_weapon(s, 0x0008F218u, ".357 MAGNUM",     "9MM ROUNDS", 28, 19, 6, 40.0f, 0.34f, 16);
         }
+    } else if (it->kind == FNV_ITEM_ARMOR) {
+        uint8_t aid = (uint8_t)(it->effect_power < FNV_ARMOR_COUNT ? it->effect_power : 1);
+        s->player_stats.owned_armor_mask |= (1u << aid);
+        s->player_stats.equipped_armor = aid;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED %s (DT %d)",
+                 fnv_get_armor(aid)->name, (int)fnv_calc_effective_dt(&s->player_stats));
+    } else if (it->kind == FNV_ITEM_HELM) {
+        uint8_t hid = (uint8_t)(it->effect_power < FNV_HELM_COUNT ? it->effect_power : 1);
+        s->player_stats.owned_helm_mask |= (1u << hid);
+        s->player_stats.equipped_helm = hid;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED %s (DT %d)",
+                 fnv_get_helm(hid)->name, (int)fnv_calc_effective_dt(&s->player_stats));
     } else {
         FnvInventoryItem bought = *it;
         bought.quantity = batch;
         fnv_inv_add(&s->inventory, &bought);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "BOUGHT %dX %s (-%d CAPS)", batch, it->name, price);
     }
     it->quantity -= batch;
     audio_play_sfx(SFX_UI_TICK);
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "BOUGHT %dX %s (-%d CAPS)", batch, it->name, price);
-    s->vats.banner_timer = 1.1f;
+    s->vats.banner_timer = 1.3f;
     return 1;
 }
 
@@ -106,17 +151,8 @@ void rpg_open_levelup(EngineState *s) {
 
 int rpg_levelup_spend_skill(EngineState *s, int skill_idx) {
     if (s->player_stats.pending_skill_pts == 0) return 0;
-    uint8_t *slot = NULL;
-    switch (skill_idx) {
-        case 0: slot = &s->player_stats.guns_skill; break;
-        case 1: slot = &s->player_stats.speech_skill; break;
-        case 2: slot = &s->player_stats.medicine_skill; break;
-        case 3: slot = &s->player_stats.barter_skill; break;
-        case 4: slot = &s->player_stats.science_skill; break;
-        case 5: slot = &s->player_stats.repair_skill; break;
-        default: return 0;
-    }
-    if (*slot >= 100) return 0;
+    uint8_t *slot = fnv_skill_ptr(&s->player_stats, skill_idx);
+    if (!slot || *slot >= 100) return 0;
     int add = (s->player_stats.pending_skill_pts >= 3) ? 3 : s->player_stats.pending_skill_pts;
     if (*slot + add > 100) add = 100 - *slot;
     *slot = (uint8_t)(*slot + add);
@@ -128,6 +164,7 @@ int rpg_levelup_spend_skill(EngineState *s, int skill_idx) {
             s->levelup.cursor = 0;
         } else {
             s->levelup.active = 0;
+            save_autosave(s);
         }
     }
     return 1;
@@ -140,13 +177,16 @@ int rpg_levelup_pick_perk(EngineState *s, FnvPerkId perk) {
     audio_play_sfx(SFX_LEVELUP);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "PERK ADDED: %s", fnv_perk_name(perk));
     s->vats.banner_timer = 1.6f;
-    if (s->player_stats.pending_perk_picks == 0) s->levelup.active = 0;
+    if (s->player_stats.pending_perk_picks == 0) {
+        s->levelup.active = 0;
+        save_autosave(s);
+    }
     return 1;
 }
 
 void rpg_levelup_update(EngineState *s, const InputState *in) {
     if (!s->levelup.active) return;
-    int count = (s->levelup.page == 0) ? 6 : FNV_PERK_COUNT;
+    int count = (s->levelup.page == 0) ? FNV_SKILL_COUNT : FNV_PERK_COUNT;
     if (in->part_next) { s->levelup.cursor = (s->levelup.cursor + 1) % count; audio_play_sfx(SFX_UI_TICK); }
     if (in->part_prev) { s->levelup.cursor = (s->levelup.cursor + count - 1) % count; audio_play_sfx(SFX_UI_TICK); }
     if (in->fire_pressed || in->interact_pressed) {
@@ -164,20 +204,25 @@ void rpg_add_faction_rep(EngineState *s, FnvFactionId fac, int fame, int infamy)
 }
 
 void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part) {
-    int dmg = fnv_calc_damage_after_dt_dr(raw_damage, &s->player_stats, part, 0);
+    /* Scale incoming Mojave damage by Difficulty (Normal 1.0x / Hard 1.35x / Very Hard 1.75x) */
+    float mult = (s->player_stats.difficulty == 2) ? 1.75f :
+                 ((s->player_stats.difficulty == 1) ? 1.35f : 1.0f);
+    int scaled = (int)((float)raw_damage * mult + 0.5f);
+    int dmg = fnv_calc_damage_after_dt_dr(scaled, &s->player_stats, part, 0);
     s->player_stats.hp -= dmg;
-    s->player_hurt_flash = 0.25f;
+    s->player_hurt_flash = 0.28f;
     int crippled = fnv_apply_limb_damage(&s->player_stats, part, dmg * 2);
     if (crippled) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s CRIPPLED!", fnv_body_part_name(part));
         s->vats.banner_timer = 1.6f;
     }
     if (s->player_stats.hp <= 0) {
-        /* Respawn gently at Doc Mitchell's care in Goodsprings rather than hard-locking */
+        /* On defeat, lose a small caps penalty & wake up back at Doc Mitchell's care in Goodsprings */
         s->player_stats.hp = s->player_stats.hp_max;
         fnv_heal_all_limbs(&s->player_stats);
-        s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 8.0f;
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "DOC MITCHELL PATCHED YOU UP");
-        s->vats.banner_timer = 2.0f;
+        if (s->player_stats.caps > 25) s->player_stats.caps -= 25;
+        engine_enter_interior_id(s, INT_DOC_MITCHELL, "DOC MITCHELL'S HOUSE");
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "DOC MITCHELL PATCHED YOU UP (-25 CAPS)");
+        s->vats.banner_timer = 2.2f;
     }
 }

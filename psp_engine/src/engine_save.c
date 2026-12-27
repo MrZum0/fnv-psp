@@ -4,14 +4,30 @@
 #include <sys/stat.h>
 
 /*
- * Persistent Memory Stick Save / Load System (v0.5.0).
- * Always writes to ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav (with recursive
- * directory creation) so saves work identically from Folder, .ISO, .CSO, and .ZSO boots.
+ * Persistent 4-Slot Memory Stick Save / Load & Auto-Save Manager (v0.10.0).
+ *  - Slot 0: autosave.fnvsav (automatic on doors, fast travel, quest complete, level-up)
+ *  - Slots 1..3: slot1.fnvsav, slot2.fnvsav, slot3.fnvsav (manual user slots)
+ *  - Persists full v3 state: all 13 skills, equipped armor & helmet, owned gear masks,
+ *    all 12 weapons, inventory, difficulty, Hardcore H2O/FOD, playtime, quests & world coords.
+ *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
+#define FNV_SAVE_VERSION 3u
+
+typedef struct FnvSaveHeader {
+    uint32_t magic;
+    uint32_t version;
+    int32_t  level;
+    int32_t  caps;
+    uint32_t playtime_sec;
+    uint8_t  difficulty;
+    uint8_t  hardcore;
+    uint16_t reserved;
+    char     active_cell[40];
+} FnvSaveHeader;
+
 typedef struct FnvSaveSnapshot {
-    uint32_t      magic;
-    uint32_t      version;
+    FnvSaveHeader hdr;
     Vec3          player_pos;
     float         player_yaw;
     float         cam_yaw;
@@ -29,7 +45,6 @@ typedef struct FnvSaveSnapshot {
     int32_t       has_platinum_chip;
     int32_t       zone_kills[MAX_ZONES];
     char          active_world[40];
-    char          active_cell[40];
     FnvActorStats player_stats;
     FnvInventory  inventory;
     int32_t       weapon_count;
@@ -47,7 +62,6 @@ static void mkdir_p_parent(const char *file_path) {
     *last = '\0';
 
     char *p = buf;
-    /* Skip PSP device prefix like "ms0:/" if present */
     char *colon = strstr(p, ":/");
     if (colon) p = colon + 2;
     else if (*p == '/') p++;
@@ -62,14 +76,61 @@ static void mkdir_p_parent(const char *file_path) {
     mkdir(buf, 0755);
 }
 
+void save_slot_path(const EngineState *s, int slot_idx, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    if (slot_idx < 0 || slot_idx >= SAVE_SLOT_COUNT) slot_idx = 0;
+
+    /* Derive directory from s->save_path so host tests (/tmp/...) & PSP (ms0:/PSP/SAVEDATA/FNVPSP000/) both work! */
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s", (s && s->save_path[0]) ? s->save_path : "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav");
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = '\0';
+    else snprintf(dir, sizeof(dir), ".");
+
+    if (slot_idx == 0) snprintf(out, out_sz, "%s/autosave.fnvsav", dir);
+    else               snprintf(out, out_sz, "%s/slot%d.fnvsav", dir, slot_idx);
+}
+
 int save_slot_exists(const char *save_path) {
     if (!save_path || !*save_path) return 0;
     FILE *fp = fopen(save_path, "rb");
     if (!fp) return 0;
-    uint32_t magic = 0;
-    size_t n = fread(&magic, 1, sizeof(magic), fp);
+    FnvSaveHeader hdr;
+    size_t n = fread(&hdr, 1, sizeof(hdr), fp);
     fclose(fp);
-    return (n == sizeof(magic) && magic == FNVPSP_MAGIC_SAVE);
+    return (n == sizeof(hdr) && hdr.magic == FNVPSP_MAGIC_SAVE && hdr.version == FNV_SAVE_VERSION);
+}
+
+static int read_slot_meta(const char *path, SaveSlotMeta *out) {
+    memset(out, 0, sizeof(*out));
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    FnvSaveHeader hdr;
+    size_t n = fread(&hdr, 1, sizeof(hdr), fp);
+    fclose(fp);
+    if (n != sizeof(hdr) || hdr.magic != FNVPSP_MAGIC_SAVE || hdr.version != FNV_SAVE_VERSION) {
+        return 0;
+    }
+    out->occupied = 1;
+    out->level = hdr.level;
+    out->caps = hdr.caps;
+    out->playtime_sec = hdr.playtime_sec;
+    out->difficulty = hdr.difficulty;
+    out->hardcore = hdr.hardcore;
+    snprintf(out->cell, sizeof(out->cell), "%.39s", hdr.active_cell);
+    return 1;
+}
+
+void save_refresh_metas(EngineState *s) {
+    if (!s) return;
+    int any = 0;
+    for (int i = 0; i < SAVE_SLOT_COUNT; i++) {
+        char p[300];
+        save_slot_path(s, i, p, sizeof(p));
+        if (read_slot_meta(p, &s->save_metas[i])) any = 1;
+    }
+    if (!any && save_slot_exists(s->save_path)) any = 1;
+    s->has_save_slot = any;
 }
 
 int save_write_slot(const EngineState *s, const char *save_path) {
@@ -78,8 +139,15 @@ int save_write_slot(const EngineState *s, const char *save_path) {
 
     FnvSaveSnapshot snap;
     memset(&snap, 0, sizeof(snap));
-    snap.magic = FNVPSP_MAGIC_SAVE;
-    snap.version = 2u;
+    snap.hdr.magic = FNVPSP_MAGIC_SAVE;
+    snap.hdr.version = FNV_SAVE_VERSION;
+    snap.hdr.level = s->player_stats.level;
+    snap.hdr.caps = s->player_stats.caps;
+    snap.hdr.playtime_sec = (uint32_t)s->playtime_sec;
+    snap.hdr.difficulty = s->player_stats.difficulty;
+    snap.hdr.hardcore = s->player_stats.hardcore;
+    snprintf(snap.hdr.active_cell, sizeof(snap.hdr.active_cell), "%.39s", s->manifest.active_cell);
+
     snap.player_pos = s->player_pos;
     snap.player_yaw = s->player_yaw;
     snap.cam_yaw = s->cam_yaw;
@@ -96,8 +164,7 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.discovered_mask = s->discovered_mask;
     snap.has_platinum_chip = s->has_platinum_chip;
     memcpy(snap.zone_kills, s->zone_kills, sizeof(snap.zone_kills));
-    snprintf(snap.active_world, sizeof(snap.active_world), "%s", s->manifest.active_world);
-    snprintf(snap.active_cell, sizeof(snap.active_cell), "%s", s->manifest.active_cell);
+    snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
     snap.inventory = s->inventory;
     snap.weapon_count = s->weapon_count;
@@ -121,20 +188,21 @@ int save_read_slot(EngineState *s, const char *save_path) {
     FnvSaveSnapshot snap;
     size_t got = fread(&snap, 1, sizeof(snap), fp);
     fclose(fp);
-    if (got != sizeof(snap) || snap.magic != FNVPSP_MAGIC_SAVE || snap.version != 2u) {
+    if (got != sizeof(snap) || snap.hdr.magic != FNVPSP_MAGIC_SAVE || snap.hdr.version != FNV_SAVE_VERSION) {
         return -1;
     }
 
     s->story_mask = snap.story_mask;
     s->discovered_mask = snap.discovered_mask;
     s->has_platinum_chip = snap.has_platinum_chip;
-    memcpy(s->zone_kills, snap.zone_kills, sizeof(s->zone_kills));
+    s->playtime_sec = (float)snap.hdr.playtime_sec;
+    memcpy(s->zone_kills, snap.zone_kills, sizeof(snap.zone_kills));
 
     ZoneId z = (snap.current_zone >= 0 && snap.current_zone < MAX_ZONES)
                ? (ZoneId)snap.current_zone : ZONE_GOODSPRINGS;
     if (snap.in_interior && snap.current_interior > INT_NONE && snap.current_interior <= INT_LUCKY_38) {
         s->current_zone = z;
-        engine_enter_interior_id(s, (InteriorId)snap.current_interior, snap.active_cell);
+        engine_enter_interior_id(s, (InteriorId)snap.current_interior, snap.hdr.active_cell);
     } else {
         engine_load_zone(s, z);
     }
@@ -150,8 +218,8 @@ int save_read_slot(EngineState *s, const char *save_path) {
     s->active_travel_idx = snap.active_travel_idx;
     s->score_kills = snap.score_kills;
     s->radio_station = snap.radio_station;
-    snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "%s", snap.active_world);
-    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%s", snap.active_cell);
+    snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "%.39s", snap.active_world);
+    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%.39s", snap.hdr.active_cell);
     s->player_stats = snap.player_stats;
     s->inventory = snap.inventory;
 
@@ -174,8 +242,44 @@ int save_read_slot(EngineState *s, const char *save_path) {
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     s->mode = MODE_PLAY;
     s->paused = 0;
-    s->has_save_slot = 1;
+    s->pause_submode = 0;
+    save_refresh_metas(s);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOADED: %.24s", s->manifest.active_cell);
     s->vats.banner_timer = 1.5f;
     return 0;
+}
+
+int save_write_index(EngineState *s, int slot_idx) {
+    char p[300];
+    save_slot_path(s, slot_idx, p, sizeof(p));
+    int rc = save_write_slot(s, p);
+    if (rc == 0) save_refresh_metas(s);
+    return rc;
+}
+
+int save_read_index(EngineState *s, int slot_idx) {
+    char p[300];
+    save_slot_path(s, slot_idx, p, sizeof(p));
+    return save_read_slot(s, p);
+}
+
+int save_autosave(EngineState *s) {
+    if (!s || s->mode != MODE_PLAY) return -1;
+    int rc = save_write_index(s, 0);
+    if (rc == 0) s->autosave_toast_timer = 1.6f;
+    return rc;
+}
+
+int save_load_latest(EngineState *s) {
+    save_refresh_metas(s);
+    int best = -1;
+    uint32_t best_pt = 0;
+    for (int i = 0; i < SAVE_SLOT_COUNT; i++) {
+        if (s->save_metas[i].occupied && (best < 0 || s->save_metas[i].playtime_sec >= best_pt)) {
+            best = i;
+            best_pt = s->save_metas[i].playtime_sec;
+        }
+    }
+    if (best >= 0) return save_read_index(s, best);
+    return save_read_slot(s, s->save_path);
 }

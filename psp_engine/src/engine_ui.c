@@ -307,6 +307,51 @@ static void draw_vault_boy_limbs(const EngineState *s, int cx, int y0, uint32_t 
     hud_frame(cx + 1, y0 + 43, 8, 22, crl);
 }
 
+static void draw_intro_overlay(const EngineState *s, uint32_t acc) {
+    float t = s->intro_timer;
+    /* Widescreen 2.35:1 cinema letterbox bars */
+    hud_rect(0, 0, 480, 34, 0xFF040302u);
+    hud_rect(0, 212, 480, 60, 0xFF040302u);
+    hud_rect(0, 34, 480, 1, (acc & 0x00FFFFFFu) | 0x60000000u);
+    hud_rect(0, 212, 480, 1, (acc & 0x00FFFFFFu) | 0x60000000u);
+
+    hud_text(16, 12, 1, acc, "FALLOUT: NEW VEGAS   OPENING SEQUENCE");
+    hud_text(334, 12, 1, 0xFFD0D0D0u, "[START / R] SKIP INTRO");
+
+    const char *speaker = "NARRATOR";
+    const char *l1 = "";
+    const char *l2 = "";
+    if (t < 5.8f) {
+        speaker = "NARRATOR";
+        l1 = "WAR. WAR NEVER CHANGES.";
+        l2 = "EVEN AFTER THE NUCLEAR FIRE, NEW VEGAS SHINES IN THE MOJAVE.";
+    } else if (t < 11.4f) {
+        speaker = "NARRATOR";
+        l1 = "THE NCR AND CAESAR'S LEGION CLASH OVER HOOVER DAM.";
+        l2 = "YOU ARE COURIER SIX, HIRED TO DELIVER A MYSTERIOUS PLATINUM CHIP.";
+    } else if (t < 15.8f) {
+        speaker = "BENNY (GOODSPRINGS CEMETERY)";
+        l1 = "YOU'VE MADE YOUR LAST DELIVERY, KID. SORRY YOU GOT TWISTED UP";
+        l2 = "IN THIS SCENE. FROM WHERE YOU'RE KNEELING IT LOOKS LIKE BAD LUCK.";
+    } else if (t < 19.6f) {
+        speaker = "BENNY (AIMS MARIA)";
+        l1 = "TRUTH IS... THE GAME WAS RIGGED FROM THE START.";
+        l2 = "";
+    } else {
+        /* Muzzle-flash whiteout fading softly into Doc Mitchell's ceiling */
+        float frac = (t - 19.6f) / 1.9f;
+        if (frac > 1.0f) frac = 1.0f;
+        uint32_t alpha = (uint32_t)((1.0f - frac * 0.35f) * 235.0f);
+        hud_rect(0, 0, 480, 272, (alpha << 24) | 0x00F4F4FFu);
+        hud_text_shadow(136, 128, 2, 0xFF181410u, "FALLOUT: NEW VEGAS");
+        return;
+    }
+
+    hud_text(24, 222, 1, acc, speaker);
+    hud_text(24, 236, 1, 0xFFFFFFFFu, l1);
+    if (l2[0]) hud_text(24, 249, 1, 0xFFE2DCD4u, l2);
+}
+
 static void draw_title_screen(const EngineState *s, uint32_t acc) {
     char buf[88];
     hud_rect(0, 0, 480, 272, 0x8C080604u);
@@ -314,91 +359,100 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
     hud_rect(0, 244, 480, 2, acc);
     hud_brackets(28, 36, 424, 196, 16, acc);
 
-    hud_text_shadow(74, 48, 3, acc, "FALLOUT");
-    hud_text_shadow(82, 72, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(82, 92, 1, acc, "SONY PSP-2000/3000 OPEN-WORLD PORT  V0.8.0");
+    hud_text_shadow(74, 46, 3, acc, "FALLOUT");
+    hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
+    hud_text_shadow(82, 90, 1, acc, "SONY PSP-2000/3000 OPEN-WORLD PORT  V0.10.0");
 
-    hud_rect(58, 110, 364, 46, 0xB80A0806u);
-    hud_frame(58, 110, 364, 46, acc);
-    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u HEAD:%s",
+    hud_rect(58, 108, 364, 48, 0xB80A0806u);
+    hud_frame(58, 108, 364, 48, acc);
+    snprintf(buf, sizeof(buf), "PLUG:%u CELLS:%u CHARS:%u HUBS:16",
              (unsigned)s->manifest.plugin_count, (unsigned)s->manifest.cell_count,
-             (unsigned)s->manifest.char_models_loaded,
-             s->head_model_idx >= 0 ? "RETAIL" : "SCULPT");
-    hud_text(68, 119, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "PMDL:%u TRIS CLUT8:%u MIP:%u KF:%s",
+             (unsigned)s->manifest.char_models_loaded);
+    hud_text(68, 117, 1, acc, buf);
+    snprintf(buf, sizeof(buf), "PMDL:%u TRIS CLUT8:%u MIP:%u 4-SLOT SAVE",
              (unsigned)s->manifest.custom_pmdl_tris,
              (unsigned)s->manifest.tex_clut8_count,
-             (unsigned)s->manifest.tex_mipmapped_count,
-             s->manifest.panm_decoded_real_kf ? "REAL" : (s->manifest.has_baked_panm ? "BAKE" : "PROC"));
-    hud_text(68, 136, 1, 0xFFD8D8D8u, buf);
+             (unsigned)s->manifest.tex_mipmapped_count);
+    hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
-        int y0 = 172, y1 = 192;
-        if (s->title_cursor == 0) hud_rect(128, y0 - 3, 224, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
-        else                      hud_rect(128, y1 - 3, 224, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
-        hud_text(152, y0, 1, s->title_cursor == 0 ? 0xFFFFFFFFu : acc, "> CONTINUE SAVED GAME");
-        hud_text(152, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, "> NEW GAME (DOC MITCHELL)");
+        int best = -1;
+        for (int i = 0; i < SAVE_SLOT_COUNT; i++) {
+            if (s->save_metas[i].occupied) { best = i; break; }
+        }
+        int y0 = 170, y1 = 192;
+        if (s->title_cursor == 0) hud_rect(76, y0 - 3, 328, 15, (acc & 0x00FFFFFFu) | 0x45000000u);
+        else                      hud_rect(76, y1 - 3, 328, 15, (acc & 0x00FFFFFFu) | 0x45000000u);
+        if (best >= 0) {
+            snprintf(buf, sizeof(buf), "> CONTINUE  LVL %d - %.20s",
+                     (int)s->save_metas[best].level, s->save_metas[best].cell);
+        } else {
+            snprintf(buf, sizeof(buf), "> CONTINUE SAVED GAME");
+        }
+        hud_text(88, y0, 1, s->title_cursor == 0 ? 0xFFFFFFFFu : acc, buf);
+        hud_text(88, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, "> NEW GAME (PLAY OPENING CUTSCENE)");
     } else {
         if (((int)(s->time_sec * 2.5f) & 1) == 0) {
-            hud_text(130, 182, 1, 0xFFFFFFFFu, "PRESS [START] OR [R] TO PLAY");
+            hud_text(110, 182, 1, 0xFFFFFFFFu, "PRESS [START] OR [R] TO BEGIN NEW GAME");
         }
     }
-    hud_text(88, 252, 1, acc, "THIRD-PERSON ONLY  R:FIRE  L:V.A.T.S.  SELECT:PIP-BOY");
+    hud_text(74, 252, 1, acc, "THIRD-PERSON ONLY  R:FIRE  L:V.A.T.S.  SELECT:PIP-BOY");
 }
 
 static void draw_barter_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
     const BarterState *b = &s->barter;
     char buf[96];
-    hud_rect(36, 34, 408, 192, 0xEE0B0907u);
-    hud_brackets(36, 34, 408, 192, 10, acc);
+    hud_rect(36, 34, 408, 196, 0xEE0B0907u);
+    hud_brackets(36, 34, 408, 196, 10, acc);
     snprintf(buf, sizeof(buf), "BARTER: %.20s", b->vendor_name);
     hud_text(50, 44, 2, acc, buf);
-    snprintf(buf, sizeof(buf), "YOUR CAPS: %d   BARTER: %u",
-             (int)s->player_stats.caps, s->player_stats.barter_skill);
+    snprintf(buf, sizeof(buf), "YOUR CAPS: %d   BARTER: %u   (%d/%d)",
+             (int)s->player_stats.caps, s->player_stats.barter_skill,
+             b->cursor + 1, b->stock_count > 0 ? b->stock_count : 1);
     hud_text(50, 64, 1, 0xFFFFFFFFu, buf);
     hud_rect(48, 76, 384, 1, dim);
 
-    for (int i = 0; i < b->stock_count; i++) {
-        int iy = 84 + i * 16;
+    int start = (b->cursor >= 7) ? (b->cursor - 6) : 0;
+    int shown = 0;
+    for (int i = start; i < b->stock_count && shown < 7; i++, shown++) {
+        int iy = 84 + shown * 16;
         int sel = (i == b->cursor);
         if (sel) hud_rect(46, iy - 3, 388, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
         const FnvInventoryItem *it = &b->stock[i];
         int batch = (it->kind == FNV_ITEM_AMMO) ? (it->quantity >= 10 ? 10 : it->quantity) : 1;
         int price = fnv_calc_barter_buy_price(it->value * (batch > 0 ? batch : 1), &s->player_stats);
-        snprintf(buf, sizeof(buf), "%c %-18s  QTY:%2d   BUY:%3d CAPS",
+        snprintf(buf, sizeof(buf), "%c %-20.20s QTY:%2d  BUY:%3d C",
                  sel ? '>' : ' ', it->name, (int)it->quantity, price);
         hud_text(50, iy, 1, it->quantity > 0 ? (sel ? 0xFFFFFFFFu : acc) : 0xFF777777u, buf);
     }
-    hud_text(50, 208, 1, acc, "[UP/DN] PICK   [R/ACT] BUY   [L] EXIT");
+    hud_text(50, 212, 1, acc, "[UP/DN] SCROLL   [R/ACT] BUY   [L] EXIT");
 }
 
 static void draw_levelup_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
     char buf[96];
-    hud_rect(36, 34, 408, 194, 0xF00B0907u);
-    hud_brackets(36, 34, 408, 194, 10, acc);
+    hud_rect(36, 34, 408, 198, 0xF00B0907u);
+    hud_brackets(36, 34, 408, 198, 10, acc);
     snprintf(buf, sizeof(buf), "LEVEL UP!  LEVEL %d", (int)s->player_stats.level);
     hud_text(50, 44, 2, acc, buf);
     hud_rect(48, 64, 384, 1, dim);
 
     if (s->levelup.page == 0) {
-        snprintf(buf, sizeof(buf), "DISTRIBUTE SKILL POINTS (%u LEFT)",
+        snprintf(buf, sizeof(buf), "ASSIGN SKILL POINTS (%u LEFT)  [ALL 13 FNV SKILLS]",
                  (unsigned)s->player_stats.pending_skill_pts);
         hud_text(50, 72, 1, 0xFFFFFFFFu, buf);
-        const char *names[6] = { "GUNS", "SPEECH", "MEDICINE", "BARTER", "SCIENCE", "REPAIR" };
-        const uint8_t vals[6] = {
-            s->player_stats.guns_skill, s->player_stats.speech_skill,
-            s->player_stats.medicine_skill, s->player_stats.barter_skill,
-            s->player_stats.science_skill, s->player_stats.repair_skill
-        };
-        for (int i = 0; i < 6; i++) {
-            int y = 92 + i * 16;
+        int start = (s->levelup.cursor >= 7) ? (s->levelup.cursor - 6) : 0;
+        int shown = 0;
+        for (int i = start; i < FNV_SKILL_COUNT && shown < 7; i++, shown++) {
+            int y = 90 + shown * 15;
             int sel = (i == s->levelup.cursor);
             if (sel) hud_rect(46, y - 3, 388, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
-            snprintf(buf, sizeof(buf), "%c %-12s   %3u / 100   [+3 PTS]",
-                     sel ? '>' : ' ', names[i], vals[i]);
+            const uint8_t *sp = fnv_skill_ptr((FnvActorStats *)&s->player_stats, i);
+            unsigned val = sp ? (unsigned)(*sp) : 0u;
+            snprintf(buf, sizeof(buf), "%c %-15s   %3u / 100   [+3 PTS]",
+                     sel ? '>' : ' ', fnv_skill_name(i), val);
             hud_text(52, y, 1, sel ? 0xFFFFFFFFu : acc, buf);
         }
-        hud_text(50, 208, 1, acc, "[UP/DN] SKILL   [R/ACT] ASSIGN   [L] LATER");
+        hud_text(50, 214, 1, acc, "[UP/DN] SKILL (13)   [R/ACT] ASSIGN   [L] LATER");
     } else {
         snprintf(buf, sizeof(buf), "CHOOSE A PERK (%u PICK)", (unsigned)s->player_stats.pending_perk_picks);
         hud_text(50, 72, 1, 0xFFFFFFFFu, buf);
@@ -411,8 +465,8 @@ static void draw_levelup_overlay(const EngineState *s, uint32_t acc, uint32_t di
                      sel ? '>' : ' ', fnv_perk_name((FnvPerkId)i), owned ? "[OWNED]" : "");
             hud_text(52, y, 1, owned ? 0xFF888888u : (sel ? 0xFFFFFFFFu : acc), buf);
         }
-        hud_text(50, 198, 1, 0xFFFFFFFFu, fnv_perk_desc((FnvPerkId)s->levelup.cursor));
-        hud_text(50, 212, 1, acc, "[UP/DN] PERK   [R/ACT] SELECT");
+        hud_text(50, 200, 1, 0xFFFFFFFFu, fnv_perk_desc((FnvPerkId)s->levelup.cursor));
+        hud_text(50, 214, 1, acc, "[UP/DN] PERK   [R/ACT] SELECT");
     }
 }
 
@@ -426,6 +480,10 @@ void engine_ui_draw_hud(const EngineState *s) {
 
     if (s->mode == MODE_TITLE) {
         draw_title_screen(s, acc);
+        return;
+    }
+    if (s->mode == MODE_INTRO) {
+        draw_intro_overlay(s, acc);
         return;
     }
 
@@ -443,11 +501,19 @@ void engine_ui_draw_hud(const EngineState *s) {
     snprintf(buf, sizeof(buf), "%.38s", s->quest.completed ? "QUEST COMPLETE" : s->quest.objective);
     hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
 
-    /* Subtle Top-Right Level / Caps / FPS */
+    /* Subtle Top-Right Level / Caps / FPS + Auto-Save / Hardcore Warning */
     snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
              (int)s->player_stats.level, (int)s->player_stats.caps,
              s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
     hud_text_shadow(348, 8, 1, acc, buf);
+    if (s->autosave_toast_timer > 0.0f) {
+        hud_text_shadow(384, 18, 1, 0xFFFFFFFFu, "AUTOSAVING...");
+    } else if (s->player_stats.hardcore) {
+        snprintf(buf, sizeof(buf), "HC  H2O:%d  FOD:%d",
+                 (int)s->player_stats.dehydration, (int)s->player_stats.starvation);
+        uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600) ? 0xFF4242FFu : acc;
+        hud_text_shadow(348, 18, 1, hc_col, buf);
+    }
 
     /* Faction Reputation Toast / Level-Up Ready Prompt */
     if (s->rep_toast_timer > 0.0f && s->rep_toast[0]) {
@@ -608,11 +674,21 @@ void engine_ui_draw_hud(const EngineState *s) {
 
         if (s->pipboy_tab == 0) {
             if (s->pipboy_subtab == 0) {
-                hud_text(44, 56, 1, acc, "STATUS: CONDITION / LIMBS / RADS  [UP/DN SUBTAB]");
+                hud_text(44, 56, 1, acc, "STATUS: LIMBS / DT / HARDCORE  [UP/DN SUBTAB]");
                 draw_vault_boy_limbs(s, 92, 74, acc);
-                snprintf(buf, sizeof(buf), "RADS %d/1000   DT %d",
-                         (int)s->player_stats.rads, (int)fnv_calc_effective_dt(&s->player_stats));
-                hud_text(44, 148, 1, 0xFFFFFFFFu, buf);
+                snprintf(buf, sizeof(buf), "RAD:%d DT:%d%s",
+                         (int)s->player_stats.rads, (int)fnv_calc_effective_dt(&s->player_stats),
+                         s->player_stats.hardcore ? " [HC]" : "");
+                hud_text(44, 146, 1, 0xFFFFFFFFu, buf);
+                if (s->player_stats.hardcore) {
+                    snprintf(buf, sizeof(buf), "H2O:%d/1000  FOD:%d/1000",
+                             (int)s->player_stats.dehydration, (int)s->player_stats.starvation);
+                    hud_text(44, 158, 1, acc, buf);
+                } else {
+                    const FnvArmorDef *ar = fnv_get_armor(s->player_stats.equipped_armor);
+                    snprintf(buf, sizeof(buf), "ARMOR: %.20s", ar->name);
+                    hud_text(44, 158, 1, acc, buf);
+                }
                 for (int p = 0; p < FNV_PART_COUNT; p++) {
                     int ly = 74 + p * 14;
                     uint8_t cnd = s->player_stats.limb_cnd[p];
@@ -621,25 +697,24 @@ void engine_ui_draw_hud(const EngineState *s) {
                     hud_rect(240, ly, 120, 6, 0xAA201812u);
                     hud_rect(240, ly, (cnd * 120) / 100, 6, cnd == 0 ? 0xFF4040FFu : acc);
                 }
-                hud_text(44, 174, 1, 0xFFFFFFFFu, "[UP] STIMPAK    [SQ/LEFT] DOCTOR'S BAG");
+                hud_text(44, 178, 1, 0xFFFFFFFFu, "[UP] STIMPAK    [SQ/LEFT] DOCTOR'S BAG");
             } else if (s->pipboy_subtab == 1) {
-                hud_text(44, 56, 1, acc, "S.P.E.C.I.A.L. & SKILLS");
-                snprintf(buf, sizeof(buf), "XP %d / %d   NEXT LEVEL",
-                         (int)s->player_stats.xp, (int)fnv_calc_xp_for_next_level(s->player_stats.level));
-                hud_text(44, 74, 1, 0xFFFFFFFFu, buf);
-                snprintf(buf, sizeof(buf), "S:%u   P:%u   E:%u   C:%u   I:%u   A:%u   L:%u",
+                hud_text(44, 54, 1, acc, "S.P.E.C.I.A.L. & ALL 13 ORIGINAL FNV SKILLS");
+                snprintf(buf, sizeof(buf), "XP %d/%d  S:%u P:%u E:%u C:%u I:%u A:%u L:%u",
+                         (int)s->player_stats.xp, (int)fnv_calc_xp_for_next_level(s->player_stats.level),
                          s->player_stats.special[0], s->player_stats.special[1], s->player_stats.special[2],
                          s->player_stats.special[3], s->player_stats.special[4], s->player_stats.special[5],
                          s->player_stats.special[6]);
-                hud_text(44, 94, 1, acc, buf);
-                snprintf(buf, sizeof(buf), "GUNS: %u     SPEECH: %u     MEDICINE: %u",
-                         s->player_stats.guns_skill, s->player_stats.speech_skill, s->player_stats.medicine_skill);
-                hud_text(44, 118, 1, 0xFFFFFFFFu, buf);
-                snprintf(buf, sizeof(buf), "BARTER: %u   SCIENCE: %u    REPAIR: %u",
-                         s->player_stats.barter_skill, s->player_stats.science_skill, s->player_stats.repair_skill);
-                hud_text(44, 134, 1, 0xFFFFFFFFu, buf);
-                snprintf(buf, sizeof(buf), "ABI: %s", fnv_bridge_backend_name());
-                hud_text(44, 162, 1, dim, buf);
+                hud_text(44, 67, 1, 0xFFFFFFFFu, buf);
+                for (int i = 0; i < FNV_SKILL_COUNT; i++) {
+                    int col = (i >= 7) ? 1 : 0;
+                    int row = (i >= 7) ? (i - 7) : i;
+                    int sx = 44 + col * 196;
+                    int sy = 82 + row * 14;
+                    const uint8_t *sp = fnv_skill_ptr((FnvActorStats *)&s->player_stats, i);
+                    snprintf(buf, sizeof(buf), "%-14s : %3u", fnv_skill_name(i), sp ? (unsigned)(*sp) : 0u);
+                    hud_text(sx, sy, 1, acc, buf);
+                }
             } else {
                 hud_text(44, 56, 1, acc, "MOJAVE FACTION REPUTATION & PERKS");
                 for (int fi = 0; fi < 4; fi++) {
@@ -660,18 +735,24 @@ void engine_ui_draw_hud(const EngineState *s) {
                 if (shown == 0) hud_text(44, 152, 1, dim, "NONE YET (LEVEL UP TO SELECT PERKS)");
             }
         } else if (s->pipboy_tab == 1) {
-            snprintf(buf, sizeof(buf), "WG %.1f/%.0f   EQUIPPED: %s (CND %.0f%%)",
-                     s->inventory.carry_weight, s->inventory.max_carry_weight,
-                     s->weapon.name, s->weapon.condition);
-            hud_text(44, 56, 1, acc, buf);
+            const FnvArmorDef *ar = fnv_get_armor(s->player_stats.equipped_armor);
+            const FnvHelmDef  *hl = fnv_get_helm(s->player_stats.equipped_helm);
+            snprintf(buf, sizeof(buf), "WPN: %.16s (%.0f%%)  WG %.0f/%.0f",
+                     s->weapon.name, s->weapon.condition,
+                     s->inventory.carry_weight, s->inventory.max_carry_weight);
+            hud_text(44, 54, 1, acc, buf);
+            snprintf(buf, sizeof(buf), "ARM: %.18s (DT+%d)  HLM: %.14s",
+                     ar->name, (int)ar->dt, hl->name);
+            hud_text(44, 67, 1, 0xFFFFFFFFu, buf);
+            hud_rect(42, 78, 396, 1, dim);
             int max_show = s->inventory.count < 7 ? s->inventory.count : 7;
             for (int ii = 0; ii < max_show; ii++) {
-                snprintf(buf, sizeof(buf), "%-20s X%2d  (%.1f LB)",
+                snprintf(buf, sizeof(buf), "%-22.22s X%2d  (%.1f LB)",
                          s->inventory.items[ii].name, (int)s->inventory.items[ii].quantity,
                          s->inventory.items[ii].weight * s->inventory.items[ii].quantity);
-                hud_text(44, 74 + ii * 14, 1, 0xFFFFFFFFu, buf);
+                hud_text(44, 84 + ii * 13, 1, 0xFFE8E2D8u, buf);
             }
-            hud_text(44, 180, 1, acc, "[UP] STIM  [DN/TRI] SWAP  [RLD] REPAIR(15C)  [R] RADAWAY");
+            hud_text(42, 180, 1, acc, "[UP]STIM [DN]WPN [L]ARMOR [CR]HELM [RLD]REP [R]H2O");
         } else if (s->pipboy_tab == 2) {
             snprintf(buf, sizeof(buf), "QUESTS  PLATINUM CHIP: %s",
                      s->has_platinum_chip ? "IN INVENTORY" : "MISSING");
@@ -698,25 +779,27 @@ void engine_ui_draw_hud(const EngineState *s) {
             for (int gx = 1; gx < 4; gx++) hud_rect(mx0 + (mw * gx) / 4, my0 + 14, 1, mh - 16, 0x3042B6FFu);
             for (int gy = 1; gy < 4; gy++) hud_rect(mx0 + 2, my0 + 14 + ((mh - 16) * gy) / 4, mw - 4, 1, 0x3042B6FFu);
 
-            const int route_pts[6][2] = { {24, 62}, {31, 86}, {81, 68}, {82, 34}, {66, 24}, {53, 14} };
-            for (int r = 0; r < 5; r++) {
+            const int route_pts[10][2] = {
+                {19, 61}, {19, 69}, {29, 85}, {54, 81}, {70, 75},
+                {83, 65}, {83, 40}, {82, 30}, {66, 23}, {51, 13}
+            };
+            for (int r = 0; r < 9; r++) {
                 int x1 = mx0 + 8 + (route_pts[r][0] * (mw - 16)) / 100;
                 int y1 = my0 + 16 + (route_pts[r][1] * (mh - 24)) / 100;
                 int x2 = mx0 + 8 + (route_pts[r + 1][0] * (mw - 16)) / 100;
                 int y2 = my0 + 16 + (route_pts[r + 1][1] * (mh - 24)) / 100;
-                for (int st = 0; st <= 12; st++) {
-                    hud_rect(x1 + ((x2 - x1) * st) / 12, y1 + ((y2 - y1) * st) / 12, 2, 2, 0x8042B6FFu);
+                for (int st = 0; st <= 10; st++) {
+                    hud_rect(x1 + ((x2 - x1) * st) / 10, y1 + ((y2 - y1) * st) / 10, 2, 2, 0x8042B6FFu);
                 }
             }
             {
-                int x1 = mx0 + 8 + (24 * (mw - 16)) / 100, y1 = my0 + 16 + (62 * (mh - 24)) / 100;
-                int x2 = mx0 + 8 + (53 * (mw - 16)) / 100, y2 = my0 + 16 + (14 * (mh - 24)) / 100;
+                int x1 = mx0 + 8 + (19 * (mw - 16)) / 100, y1 = my0 + 16 + (61 * (mh - 24)) / 100;
+                int x2 = mx0 + 8 + (51 * (mw - 16)) / 100, y2 = my0 + 16 + (13 * (mh - 24)) / 100;
                 for (int st = 0; st <= 12; st++) {
                     hud_rect(x1 + ((x2 - x1) * st) / 12, y1 + ((y2 - y1) * st) / 12, 1, 1, 0x705070C0u);
                 }
             }
             int qzone = quest_target_zone(s);
-            const char *short_lbl[6] = { "GS", "PRM", "NOV", "BC", "STRIP", "GRA" };
             for (int ci = 0; ci < s->travel_cell_count; ci++) {
                 const FastTravelCell *tc = &s->travel_cells[ci];
                 if (!tc->on_mojave) continue;
@@ -725,9 +808,14 @@ void engine_ui_draw_hud(const EngineState *s) {
                 int is_q = ((int)tc->zone_id == qzone);
                 int is_sel = (ci == s->pipboy_cursor);
                 uint32_t mc = is_q ? 0xFFFFFFFFu : acc;
-                hud_rect(px - 2, py - 2, 5, 5, mc);
-                if (is_sel) hud_frame(px - 5, py - 5, 11, 11, 0xFFFFFFFFu);
-                if (tc->zone_id < 6) hud_text(px + 5, py - 3, 1, mc, short_lbl[tc->zone_id]);
+                hud_rect(px - 2, py - 2, 4, 4, mc);
+                if (is_sel) hud_frame(px - 5, py - 5, 10, 10, 0xFFFFFFFFu);
+                if (strstr(tc->name, "Goodsprings") && !strstr(tc->name, "Source")) hud_text(px + 4, py - 3, 1, mc, "GS");
+                else if (strstr(tc->name, "Primm")) hud_text(px + 4, py - 3, 1, mc, "PRM");
+                else if (strstr(tc->name, "Novac")) hud_text(px + 4, py - 3, 1, mc, "NOV");
+                else if (strstr(tc->name, "Boulder")) hud_text(px + 4, py - 3, 1, mc, "BC");
+                else if (strstr(tc->name, "Strip")) hud_text(px + 4, py - 3, 1, mc, "NV");
+                else if (strstr(tc->name, "Outpost")) hud_text(px - 10, py + 4, 1, mc, "NCR");
             }
             if (s->open_world_active) {
                 int pmx = 50, pmy = 50;
@@ -777,18 +865,51 @@ void engine_ui_draw_hud(const EngineState *s) {
         }
     }
 
-    /* 9. Clean FNV Pause / Save Menu */
+    /* 9. Clean FNV Pause, 4-Slot Save/Load Picker & Difficulty/Hardcore Menu */
     if (s->paused) {
-        hud_rect(140, 74, 200, 112, 0xEE0B0906u);
-        hud_brackets(140, 74, 200, 112, 10, acc);
-        hud_text(194, 84, 2, acc, "PAUSED");
-        const char *opts[4] = { "RESUME GAME", "SAVE GAME (SLOT 0)", "LOAD GAME (SLOT 0)", "MAIN TITLE" };
-        for (int i = 0; i < 4; i++) {
-            int py = 112 + i * 16;
-            int sel = (i == s->pause_cursor);
-            if (sel) hud_rect(148, py - 3, 184, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
-            snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);
-            hud_text(154, py, 1, sel ? 0xFFFFFFFFu : acc, buf);
+        if (s->pause_submode == 1 || s->pause_submode == 2) {
+            hud_rect(54, 48, 372, 168, 0xF20B0906u);
+            hud_brackets(54, 48, 372, 168, 10, acc);
+            hud_text(68, 58, 2, acc, s->pause_submode == 1 ? "SAVE GAME (4 SLOTS)" : "LOAD GAME (4 SLOTS)");
+            hud_rect(66, 78, 348, 1, dim);
+
+            for (int i = 0; i < SAVE_SLOT_COUNT; i++) {
+                int sy = 88 + i * 24;
+                int sel = (i == s->save_slot_cursor);
+                const SaveSlotMeta *m = &s->save_metas[i];
+                if (sel) hud_rect(64, sy - 3, 352, 20, (acc & 0x00FFFFFFu) | 0x45000000u);
+                const char *sname = (i == 0) ? "AUTOSAVE" : (i == 1 ? "SLOT 1  " : (i == 2 ? "SLOT 2  " : "SLOT 3  "));
+                if (m->occupied) {
+                    int mins = (int)(m->playtime_sec / 60u);
+                    snprintf(buf, sizeof(buf), "%c %s LVL%2d %4dC %.15s %02dM%s",
+                             sel ? '>' : ' ', sname, (int)m->level, (int)m->caps,
+                             m->cell, mins, m->hardcore ? " HC" : "");
+                } else {
+                    snprintf(buf, sizeof(buf), "%c %s  [ EMPTY SLOT ]", sel ? '>' : ' ', sname);
+                }
+                hud_text(68, sy + 2, 1, m->occupied ? (sel ? 0xFFFFFFFFu : acc) : (sel ? 0xFFFFFFFFu : 0xFF777777u), buf);
+            }
+            hud_text(68, 198, 1, acc, "[UP/DN] PICK SLOT   [R/ACT] CONFIRM   [L] BACK");
+        } else {
+            const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
+                                 (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
+            hud_rect(108, 52, 264, 152, 0xEE0B0906u);
+            hud_brackets(108, 52, 264, 152, 10, acc);
+            hud_text(194, 62, 2, acc, "PAUSED");
+            char opt3[48], opt4[48];
+            snprintf(opt3, sizeof(opt3), "DIFFICULTY: %s", diff_s);
+            snprintf(opt4, sizeof(opt4), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
+            const char *opts[6] = {
+                "RESUME GAME", "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
+                opt3, opt4, "SAVE & MAIN TITLE"
+            };
+            for (int i = 0; i < 6; i++) {
+                int py = 88 + i * 17;
+                int sel = (i == s->pause_cursor);
+                if (sel) hud_rect(116, py - 3, 248, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
+                snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);
+                hud_text(122, py, 1, sel ? 0xFFFFFFFFu : acc, buf);
+            }
         }
     }
 }

@@ -16,18 +16,14 @@ Run:
 ```
 The script verifies the checkout exists and prints a portability inventory of candidate logic units (`Actor`, `Combat`, `VATS`, `Quest`, `TESForm`, `Inventory`). In the initial scaffold, `psp_engine/src/engine_logic_bridge.c` supplies clean, MIPS-safe implementations of the core combat/V.A.T.S./DT-DR formulas so `EBOOT.PBP` compiles and runs standalone today.
 
-## Status Matrix (`v0.9.0`)
+## Status Matrix (`v0.10.0`)
 | Subsystem | Current Status | Notes |
 |---|---|---|
-| Subtle Mojave Distance Fog, FOV Culling & Zero-Stutter Streaming | Working (v0.9) | PSP `GU_FOG` (`18m–52m`) + `55m` far cull + 2D FOV cone culling + scrolling cached `2.5m` terrain (zero guard-band holes) + zero mid-walk disk I/O |
-| Color-Verified Multi-Surface Interior & Exterior Textures | Working (v0.9) | Decoded RGBA luminance/warmth filtering for `GROUND`/`WOOD`/`PLASTER`/`FLOOR`/`ROCK`/`METAL` + 8 swizzled 64×64 CLUT8 VRAM fallbacks (40 KB total) |
-| Symmetric Full-Body Characters, Rounded Heads & Pre-Baked Idle | Working (v0.9) | Trimmed torso-mass & left/right symmetry validator, pre-baked `rest_verts` de-T-pose cache (0 CPU idle draw), rounded heads & monowheel Securitrons |
-| 5 Enclosed Furnished Interiors & Western Mojave Visuals | Working (v0.8) | 4-walled rooms with ceilings, timber rafters, hanging lamps, sunlit windows, flush doors & multi-part furniture (Doc Mitchell, Saloon, Vikki & Vance, The Tops, Lucky 38) + Mojave sky dome, canyon mesas & warm desert sand |
-| Authentic Fallout: New Vegas 480×272 HUD & Pip-Boy 3000 | Working (v0.8) | Unified Mojave Amber open corner brackets, 22-tick HP/AP meters, integrated bottom-left Compass, top-center Target HP bar, `[HIDDEN/CAUTION/DANGER]` & Vault-Boy limb screen |
-| Act I → Act II Storyline (8 Quests + Lucky 38 Finale) | Working (v0.8) | Vigor Tester, Chet militia armor, Boone (`One for My Baby`), Fantastic (`That Lucky Old Sun`), Benny (`Platinum Chip`) & Lucky 38 (`Mr. House` vs. `Yes Man`) |
-| Retail FNV `user_ver==11` NIF + ESM `MODL` + On-Disk Streaming | Working (v0.7+) | Fixed Skyrim-only `material_crc` over-read & `"meshes/"` ESM prefix; lowercase `disc0:/` paths; `O(log N)` disk binary search across 200k+ refs & 15k+ `pmap` entries |
-| Seamless Walkable Open-World Mojave Wasteland | Working (v0.7+) | Continuous `350m × 350m` rolling desert terrain, paved I-15/US-95 highways, distant skyline landmarks & live Pip-Boy Map tracking |
-| 15× Faster Cross-Platform Batched Audio & Win/Linux/macOS Builders | Working (v0.7+) | Pure-C MPEG header MP3 fast-copy (0 spawns) + 16-file batched `ffmpeg` (`-compression_level 7`, up to 16 workers) + macOS/Windows/Linux GUIs & pure-Python LZ4 `.zso` |
-| PSP Hardware CLUT8 (`GU_PSM_T8`), Mipmaps, Lighting & PDF Guide | Working (v0.6+) | 24-slot LRU EDRAM cache, 256-color palettes, 3-level mipmaps, Mitchell-Netravali sharpening, `GU_LIGHT0` sun & 4-page PDF Controls Guide |
-| Core V.A.T.S., DT/DR, Limbs/RAD, Factions, Perks, Barter & Saves | Working (v0.4+) | 3D-projected V.A.T.S., cover LOS, 7 factions, 8 perks, Level-Up, Barter, `pspaudio` stereo SFX & UMD-safe `ms0:/` `FSAV` v2 saves |
-| Hardware `NiSkinInstance` Skinning, GECK VM & MP3 Radio | Planned (`v0.10.0`) | Multi-bone hardware skinning, MIPS bytecode interpreter & Memory Stick streaming radio/voice playback |
+| Opening Intro Cutscene (`MODE_INTRO`) | Working (v0.10) | 2.35:1 widescreen 3D Strip twilight → Hoover Dam → Benny Goodsprings Cemetery ambush + Maria gunshot flash into Doc Mitchell's House |
+| 4-Slot Persistent Save/Load & Auto-Save (v3) | Working (v0.10) | `AUTOSAVE` + `SLOT 1..3` with Level/Caps/Cell/Playtime/Hardcore metadata, Pause 4-slot picker, Title `CONTINUE` & auto-save hooks |
+| Fixed Visible Courier 6, High-Res Diffuse Alpha Fix & 8 FNV Armors | Working (v0.10) | Disabled 3D alpha-blend (`GU_TCC_RGB`), forced opaque alpha=255 on non-UI diffuse DDS (doubling CLUT8 RGB fidelity), `256px` char textures, `128×128` fallbacks, 8 FNV Armors + 5 Headgears + Pip-Boy 3000 wrist + 10 Weapons |
+| 13 Original FNV Skills, Difficulty, Hardcore & 16-Hub Mojave | Working (v0.10) | All 13 FNV skills, Normal/Hard/Very Hard, Hardcore `H2O`/`FOD`, `2.0×` Sneak Crits, expanded `520m × 520m` Mojave w/ 6 new in-between hubs & dashed asphalt highways |
+| Subtle Mojave Distance Fog, FOV Culling & Zero-Stutter Streaming | Working (v0.9+) | PSP `GU_FOG` (`18m–52m`) + `55m` far cull + 2D FOV cone culling + scrolling cached `2.5m` terrain (zero guard-band holes) + zero mid-walk disk I/O |
+| 5 Enclosed Furnished Interiors, Authentic HUD & 8 Act I→II Quests | Working (v0.8+) | 4-walled rooms w/ ceilings/furniture (Doc Mitchell → Lucky 38 Mr. House vs. Yes Man), Mojave Amber HUD & Pip-Boy 3000 Vault-Boy limbs |
+| Retail FNV `user_ver==11` NIF, ESM `MODL`, CLUT8 & Win/Linux/macOS Builders | Working (v0.6+) | `O(log N)` disk streaming, 15× faster batched audio, Folder/ISO/CSO/ZSO exporter & 4-page PDF Controls Guide |
+| Full Original-Game Roadmap (`v0.11` → `v1.0+`) | Documented | Complete audit of every missing FNV + 5 DLC feature in [`docs/ROADMAP.md`](../docs/ROADMAP.md) & [GitHub Wiki](https://github.com/MrZum0/fnv-psp/wiki) |

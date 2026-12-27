@@ -13,22 +13,24 @@
 #define MAX_TRACERS       16
 #define MAX_VATS_QUEUE    6
 #define MAX_LOADED_QUESTS 10
-#define MAX_WEAPONS       8
+#define MAX_WEAPONS       12
 #define MAX_LOADED_MODELS 48
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
-#define MAX_FAST_CELLS    16
+#define MAX_FAST_CELLS    20
 #define MAX_DLG_CHOICES   4
-#define MAX_VENDOR_STOCK  8
+#define MAX_VENDOR_STOCK  12
 #define MAX_ZONES         10
 #define MAX_CAT_MODELS    16
 #define MAX_CAT_TEX       12
+#define SAVE_SLOT_COUNT   4
 
-#define MOJAVE_WORLD_LIMIT 175.0f
+#define MOJAVE_WORLD_LIMIT 260.0f
 
 typedef enum GameMode {
     MODE_TITLE = 0,
-    MODE_PLAY  = 1
+    MODE_PLAY  = 1,
+    MODE_INTRO = 2
 } GameMode;
 
 typedef enum ZoneId {
@@ -306,6 +308,16 @@ typedef struct BarterState {
     FnvInventoryItem stock[MAX_VENDOR_STOCK];
 } BarterState;
 
+typedef struct SaveSlotMeta {
+    int      occupied;
+    int32_t  level;
+    int32_t  caps;
+    uint32_t playtime_sec;
+    uint8_t  difficulty;
+    uint8_t  hardcore;
+    char     cell[40];
+} SaveSlotMeta;
+
 typedef struct LevelUpState {
     int active;
     int page;   /* 0 = Skills, 1 = Perks */
@@ -347,10 +359,18 @@ typedef struct WorldManifestSummary {
 typedef struct EngineState {
     int                  running;
     GameMode             mode;
-    int                  title_cursor;     /* 0=Continue/New, 1=New Game */
+    int                  title_cursor;     /* 0=Continue/New, 1=New Game, 2=Intro */
     int                  has_save_slot;
+    float                intro_timer;
+    int                  intro_shot_fired;
     int                  paused;
-    int                  pause_cursor;     /* 0=Resume, 1=Save, 2=Load, 3=Title */
+    int                  pause_cursor;     /* 0=Resume, 1=Save Slot, 2=Load Slot, 3=Difficulty, 4=Hardcore, 5=Title */
+    int                  pause_submode;    /* 0=Main Pause, 1=Save Picker, 2=Load Picker */
+    int                  save_slot_cursor; /* 0=AutoSave, 1..3=Slot 1..3 */
+    SaveSlotMeta         save_metas[SAVE_SLOT_COUNT];
+    float                autosave_toast_timer;
+    float                playtime_sec;
+    float                hardcore_tick_acc;
     int                  pipboy_open;
     int                  pipboy_tab;       /* 0=STATS, 1=ITEMS, 2=DATA, 3=MAP, 4=RADIO */
     int                  pipboy_subtab;    /* STATS: 0=CND/RAD, 1=SPECIAL/SKILLS, 2=PERKS/REPUTATION */
@@ -480,6 +500,9 @@ int  engine_resolve_and_load_assets(EngineState *s);
 void engine_free_assets(EngineState *s);
 void engine_step_simulation(EngineState *s, const InputState *in, float dt);
 void engine_swap_weapon(EngineState *s);
+int  engine_cycle_armor(EngineState *s);
+int  engine_cycle_helm(EngineState *s);
+int  engine_consume_food_water(EngineState *s);
 void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
                           int dmg, int ap, int clip, float range, float interval, int crit);
 int  engine_use_stimpak(EngineState *s);
@@ -512,10 +535,16 @@ void rpg_levelup_update(EngineState *s, const InputState *in);
 void rpg_add_faction_rep(EngineState *s, FnvFactionId fac, int fame, int infamy);
 void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part);
 
-/* Save / Load Game (engine_save.c) */
+/* Save / Load Game (4 Slots + Automatic Auto-Save, engine_save.c) */
 int  save_slot_exists(const char *save_path);
 int  save_write_slot(const EngineState *s, const char *save_path);
 int  save_read_slot(EngineState *s, const char *save_path);
+void save_slot_path(const EngineState *s, int slot_idx, char *out, size_t out_sz);
+void save_refresh_metas(EngineState *s);
+int  save_write_index(EngineState *s, int slot_idx);
+int  save_read_index(EngineState *s, int slot_idx);
+int  save_autosave(EngineState *s);
+int  save_load_latest(EngineState *s);
 
 /* Audio (engine_audio.c) */
 void engine_audio_init(void);

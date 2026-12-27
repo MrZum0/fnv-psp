@@ -18,9 +18,12 @@ extern "C" {
  *  - V.A.T.S. AP & Hit-Chance, DT/DR with New Vegas 20% minimum damage floor
  */
 
-#define FNV_MAX_INVENTORY 20
+#define FNV_MAX_INVENTORY 24
 #define FNV_FACTION_COUNT 7
 #define FNV_PERK_COUNT    8
+#define FNV_SKILL_COUNT   13
+#define FNV_ARMOR_COUNT   8
+#define FNV_HELM_COUNT    5
 
 typedef enum FnvBodyPart {
     FNV_PART_TORSO = 0,
@@ -58,6 +61,28 @@ typedef struct FnvFactionRep {
     uint8_t infamy; /* 0..100 */
 } FnvFactionRep;
 
+typedef struct FnvArmorDef {
+    uint8_t  id;
+    char     name[28];
+    int32_t  dt;
+    float    weight;
+    int32_t  value;
+    uint32_t torso_abgr;
+    uint32_t leg_abgr;
+    uint32_t tint_abgr;
+    char     bonus_desc[24];
+} FnvArmorDef;
+
+typedef struct FnvHelmDef {
+    uint8_t  id;
+    char     name[24];
+    int32_t  dt;
+    int32_t  crit_bonus;
+    int32_t  value;
+    uint32_t color_abgr;
+    uint8_t  has_visor; /* 1 = glowing red NCR Ranger Riot visor */
+} FnvHelmDef;
+
 typedef struct FnvActorStats {
     int32_t       hp;
     int32_t       hp_max;
@@ -68,19 +93,35 @@ typedef struct FnvActorStats {
     int32_t       caps;
     int32_t       karma;
     int32_t       rads;               /* 0..1000 */
-    int32_t       dt;                 /* Damage Threshold */
+    int32_t       dehydration;        /* 0..1000 Hardcore H2O */
+    int32_t       starvation;         /* 0..1000 Hardcore FOD */
+    int32_t       dt;                 /* Base/Bonus Damage Threshold */
     float         dr;                 /* Damage Resistance (0.0..0.85) */
     uint8_t       special[7];         /* S, P, E, C, I, A, L */
+    /* All 13 Original Fallout: New Vegas Skills */
     uint8_t       guns_skill;
     uint8_t       medicine_skill;
     uint8_t       speech_skill;
     uint8_t       barter_skill;
     uint8_t       science_skill;
     uint8_t       repair_skill;
+    uint8_t       energy_skill;
+    uint8_t       explosives_skill;
+    uint8_t       lockpick_skill;
+    uint8_t       melee_skill;
+    uint8_t       sneak_skill;
+    uint8_t       survival_skill;
+    uint8_t       unarmed_skill;
     uint8_t       limb_cnd[FNV_PART_COUNT]; /* 0..100 (0 = crippled) */
     uint16_t      pending_skill_pts;
     uint8_t       pending_perk_picks;
+    uint8_t       difficulty;         /* 0=NORMAL, 1=HARD, 2=VERY HARD */
+    uint8_t       hardcore;           /* 0=OFF, 1=HARDCORE MODE */
+    uint8_t       equipped_armor;     /* 0..FNV_ARMOR_COUNT-1 */
+    uint8_t       equipped_helm;      /* 0..FNV_HELM_COUNT-1 */
     uint8_t       reserved;
+    uint32_t      owned_armor_mask;
+    uint32_t      owned_helm_mask;
     uint32_t      perk_mask;          /* bitmask of FnvPerkId */
     FnvFactionRep factions[FNV_FACTION_COUNT];
 } FnvActorStats;
@@ -89,7 +130,9 @@ typedef enum FnvItemKind {
     FNV_ITEM_WEAPON = 0,
     FNV_ITEM_AID    = 1,
     FNV_ITEM_AMMO   = 2,
-    FNV_ITEM_MISC   = 3
+    FNV_ITEM_MISC   = 3,
+    FNV_ITEM_ARMOR  = 4,
+    FNV_ITEM_HELM   = 5
 } FnvItemKind;
 
 typedef struct FnvInventoryItem {
@@ -157,6 +200,13 @@ int32_t     fnv_calc_damage_after_dt_dr(int32_t raw_damage,
 int32_t     fnv_calc_vats_ap_cost(const FnvWeaponDef *weapon,
                                   const FnvActorStats *attacker);
 const char *fnv_body_part_name(FnvBodyPart part);
+
+/* Full 13 Skills, Original FNV Armor & Headgear Systems */
+const char        *fnv_skill_name(int skill_idx);
+uint8_t           *fnv_skill_ptr(FnvActorStats *actor, int skill_idx);
+const FnvArmorDef *fnv_get_armor(uint8_t armor_id);
+const FnvHelmDef  *fnv_get_helm(uint8_t helm_id);
+const char        *fnv_difficulty_name(uint8_t diff);
 
 /* Perks & Faction Reputations */
 const char *fnv_perk_name(FnvPerkId perk);

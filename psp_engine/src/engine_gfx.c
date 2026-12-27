@@ -173,46 +173,45 @@ static uint32_t hash2i(int x, int y) {
     return h ^ (h >> 16);
 }
 
-static void swizzle_64x64_8bit(const uint8_t *src, uint8_t *dst) {
-    /* PSP 16-byte x 8-row tile swizzle for 64x64 8-bit CLUT8 texture */
-    for (int by = 0; by < 8; by++) {
-        for (int bx = 0; bx < 4; bx++) {
+static void swizzle_128x128_8bit(const uint8_t *src, uint8_t *dst) {
+    /* PSP 16-byte x 8-row tile swizzle for crisp 128x128 8-bit CLUT8 texture */
+    for (int by = 0; by < 16; by++) {
+        for (int bx = 0; bx < 8; bx++) {
             for (int y = 0; y < 8; y++) {
-                memcpy(dst, src + (by * 8 + y) * 64 + bx * 16, 16);
+                memcpy(dst, src + (by * 8 + y) * 128 + bx * 16, 16);
                 dst += 16;
             }
         }
     }
 }
 
-static int upload_proc_clut8_64(const char *tag, int kind) {
-    /* Layout: 1024-byte RGBA8888 CLUT + 4096-byte swizzled 64x64 CLUT8 indices = 5120 bytes */
-    uint8_t buf[1024 + 4096];
-    uint8_t lin[4096];
+static int upload_proc_clut8_128(const char *tag, int kind) {
+    /* Layout: 1024-byte RGBA8888 CLUT + 16384-byte swizzled 128x128 CLUT8 indices = 17408 bytes */
+    static uint8_t buf[1024 + 16384];
+    static uint8_t lin[16384];
     uint8_t *clut = buf;
     memset(buf, 0, sizeof(buf));
 
-    /* Build 256-entry gradient palette tailored to each Mojave surface material */
     int r0, g0, b0, r1, g1, b1;
     switch (kind) {
-        case 0: /* Sun-baked Mojave golden sand */
-            r0 = 158; g0 = 128; b0 = 88;  r1 = 224; g1 = 192; b1 = 140; break;
+        case 0: /* Sun-baked Mojave golden sand & desert grit */
+            r0 = 152; g0 = 122; b0 = 84;  r1 = 228; g1 = 196; b1 = 144; break;
         case 1: /* Weathered Mojave pine wood siding/planks */
-            r0 = 96;  g0 = 66;  b0 = 42;  r1 = 172; g1 = 126; b1 = 84;  break;
+            r0 = 92;  g0 = 64;  b0 = 40;  r1 = 178; g1 = 132; b1 = 88;  break;
         case 2: /* Warm interior adobe/plaster wall & ceiling */
-            r0 = 154; g0 = 134; b0 = 108; r1 = 210; g1 = 190; b1 = 158; break;
+            r0 = 152; g0 = 134; b0 = 108; r1 = 216; g1 = 196; b1 = 164; break;
         case 3: /* Interior hardwood floorboards */
-            r0 = 108; g0 = 78;  b0 = 50;  r1 = 178; g1 = 136; b1 = 94;  break;
+            r0 = 104; g0 = 74;  b0 = 48;  r1 = 182; g1 = 140; b1 = 96;  break;
         case 4: /* Corrugated weathered Mojave tin roof */
-            r0 = 78;  g0 = 82;  b0 = 86;  r1 = 158; g1 = 148; b1 = 138; break;
+            r0 = 76;  g0 = 80;  b0 = 84;  r1 = 162; g1 = 152; b1 = 140; break;
         case 5: /* Warm Mojave ochre canyon sandstone */
-            r0 = 126; g0 = 86;  b0 = 56;  r1 = 204; g1 = 152; b1 = 104; break;
+            r0 = 124; g0 = 84;  b0 = 54;  r1 = 208; g1 = 156; b1 = 106; break;
         case 6: /* Woven southwestern fabric / rug */
-            r0 = 112; g0 = 74;  b0 = 48;  r1 = 198; g1 = 148; b1 = 98;  break;
+            r0 = 108; g0 = 72;  b0 = 46;  r1 = 204; g1 = 152; b1 = 102; break;
         case 7: /* Brushed RobCo/Vault-Tec steel cabinet */
-            r0 = 74;  g0 = 84;  b0 = 86;  r1 = 146; g1 = 160; b1 = 162; break;
-        default: /* Weathered Mojave I-15 highway asphalt */
-            r0 = 68;  g0 = 68;  b0 = 70;  r1 = 124; g1 = 122; b1 = 116; break;
+            r0 = 72;  g0 = 82;  b0 = 86;  r1 = 152; g1 = 166; b1 = 168; break;
+        default: /* Weathered cracked Mojave I-15 highway asphalt */
+            r0 = 62;  g0 = 62;  b0 = 66;  r1 = 126; g1 = 124; b1 = 118; break;
     }
     for (int i = 0; i < 256; i++) {
         clut[i * 4 + 0] = (uint8_t)(r0 + ((r1 - r0) * i) / 255);
@@ -221,70 +220,76 @@ static int upload_proc_clut8_64(const char *tag, int kind) {
         clut[i * 4 + 3] = 255;
     }
 
-    for (int y = 0; y < 64; y++) {
-        for (int x = 0; x < 64; x++) {
+    for (int y = 0; y < 128; y++) {
+        for (int x = 0; x < 128; x++) {
             uint32_t h = hash2i(x, y);
-            int n = (int)(h & 63u) - 32;
+            uint32_t h2 = hash2i(x >> 1, y >> 1);
+            int n = ((int)(h & 47u) - 24) + ((int)(h2 & 31u) - 16);
             int v = 128;
             if (kind == 0) {
-                /* Mojave wind-rippled desert sand + tiny scattered pebbles */
-                float rip = sinf((float)y * 0.28f + sinf((float)x * 0.14f) * 1.6f) * 28.0f;
-                float dune = cosf((float)(x + y) * 0.10f) * 18.0f;
-                v = 142 + (int)rip + (int)dune + n;
-                if ((h & 255u) < 7u) v -= 54;
+                /* Crisp wind-rippled Mojave sand, fine gravel & dry desert cracks */
+                float rip = sinf((float)y * 0.16f + sinf((float)x * 0.08f) * 2.0f) * 26.0f;
+                float dune = cosf((float)(x + y) * 0.06f) * 18.0f;
+                v = 144 + (int)rip + (int)dune + n;
+                if ((h & 255u) < 9u) v -= 60;
+                if ((h & 255u) > 250u) v += 38;
             } else if (kind == 1 || kind == 3) {
-                /* Horizontal wood siding / floorboards with dark seams & fine grain */
-                int plank = y / 16;
-                int py = y % 16;
-                int grain = (int)(sinf((float)x * 0.18f + (float)plank * 1.9f) * 16.0f +
-                                  sinf((float)y * 1.15f + (float)x * 0.06f) * 12.0f);
-                int joint_x = ((x + plank * 27) % 64);
-                v = 135 + ((plank & 1) ? 18 : -12) + grain + (n / 2);
-                if (py == 0 || py == 15 || joint_x == 0) v = 24;
+                /* Crisp 128px wood planks with bevel shadow, plank joints, knots & fine grain */
+                int plank = y / 21;
+                int py = y % 21;
+                int grain = (int)(sinf((float)x * 0.12f + (float)plank * 2.1f) * 18.0f +
+                                  sinf((float)y * 0.95f + (float)x * 0.04f) * 14.0f);
+                int joint_x = ((x + plank * 47) % 128);
+                v = 136 + ((plank & 1) ? 16 : -14) + grain + (n / 2);
+                if (py == 0 || py == 20 || joint_x == 0) v = 20;
+                else if (py == 1) v += 24;
             } else if (kind == 2) {
-                /* Warm mottled plaster/stucco with subtle trowel marks */
-                float m1 = sinf((float)x * 0.16f) * cosf((float)y * 0.16f) * 24.0f;
-                float m2 = sinf((float)(x - y) * 0.24f) * 14.0f;
-                v = 152 + (int)(m1 + m2) + (n / 2);
+                /* Warm mottled adobe/plaster with subtle hairline age cracks */
+                float m1 = sinf((float)x * 0.09f) * cosf((float)y * 0.09f) * 24.0f;
+                float m2 = sinf((float)(x - y) * 0.15f) * 14.0f;
+                v = 154 + (int)(m1 + m2) + (n / 2);
             } else if (kind == 4) {
-                /* Corrugated vertical tin ribs + weathering flecks */
-                float rib = sinf((float)x * 0.98f) * 58.0f;
+                /* Sharp corrugated vertical tin sheets with overlap bolts */
+                float rib = sinf((float)x * 0.52f) * 62.0f;
                 v = 132 + (int)rib + (n / 2);
-                if (y == 0 || y == 32) v -= 42;
+                if (y == 0 || y == 64) v -= 46;
             } else if (kind == 5) {
-                /* Stratified Mojave sandstone layers */
-                float strata = sinf((float)y * 0.32f + sinf((float)x * 0.12f) * 2.2f) * 44.0f;
-                v = 138 + (int)strata + n;
+                /* Stratified Mojave sandstone canyon bands */
+                float strata = sinf((float)y * 0.18f + sinf((float)x * 0.07f) * 2.6f) * 48.0f;
+                float fine = cosf((float)y * 0.55f + (float)x * 0.04f) * 16.0f;
+                v = 138 + (int)(strata + fine) + n;
             } else if (kind == 6) {
-                /* Woven fabric cross-hatch & southwestern border stripe */
-                int weave = (((x ^ y) & 1) ? 18 : -18) + (((x & 3) == 0) ? 12 : 0);
-                int border = (x < 6 || x > 57 || y < 6 || y > 57) ? -40 : 0;
-                v = 148 + weave + border + (n / 3);
+                /* Crisp southwestern woven fabric & bordered Mojave rug */
+                int weave = (((x ^ y) & 1) ? 16 : -16) + (((x & 3) == 0) ? 10 : 0);
+                int border = (x < 10 || x > 117 || y < 10 || y > 117) ? -42 : 0;
+                int diamond = ((abs((x & 31) - 16) + abs((y & 31) - 16)) < 6) ? 30 : 0;
+                v = 144 + weave + border + diamond + (n / 3);
             } else if (kind == 7) {
-                /* Brushed metal panel with subtle seam & corner rivets */
-                int brush = (int)((hash2i(x >> 2, y) & 31u)) - 16;
-                v = 145 + brush;
-                if (x <= 1 || x >= 62 || y <= 1 || y >= 62) v = 42;
-                if ((x == 5 || x == 58) && (y == 5 || y == 58)) v = 235;
+                /* Brushed RobCo steel panel with recessed border & rivets */
+                int brush = (int)((hash2i(x >> 3, y) & 31u)) - 16;
+                v = 146 + brush;
+                if (x <= 2 || x >= 125 || y <= 2 || y >= 125) v = 38;
+                if ((x == 8 || x == 119) && (y == 8 || y == 119)) v = 240;
             } else {
-                /* Sun-cracked highway asphalt aggregate */
-                v = 122 + n * 2;
-                if (abs((x * 3 + y * 5) % 64 - 32) == 0 && (h & 3u) == 0) v = 35;
+                /* Fine cracked Mojave desert asphalt aggregate */
+                v = 118 + n * 2;
+                int cr = abs(((x * 3 + y * 5 + (int)(sinf((float)y * 0.12f) * 8.0f)) % 128) - 64);
+                if (cr == 0) v = 28;
             }
             if (v < 0) v = 0;
             if (v > 255) v = 255;
-            lin[y * 64 + x] = (uint8_t)v;
+            lin[y * 128 + x] = (uint8_t)v;
         }
     }
 
-    swizzle_64x64_8bit(lin, buf + 1024);
+    swizzle_128x128_8bit(lin, buf + 1024);
 
     FnvPspTexHeader th;
     memset(&th, 0, sizeof(th));
     th.magic = FNVPSP_MAGIC_PTEX;
     th.version = FNVPSP_FMT_VERSION;
-    th.width = 64;
-    th.height = 64;
+    th.width = 128;
+    th.height = 128;
     th.format = FNVPSP_PSM_T8;
     th.swizzled = 1;
     th.mip_levels = 1;
@@ -295,15 +300,15 @@ static int upload_proc_clut8_64(const char *tag, int kind) {
 
 void engine_gfx_ensure_surface_textures(EngineState *s) {
     if (!s) return;
-    if (s->ground_tex_slot  < 0) s->ground_tex_slot  = upload_proc_clut8_64("proc_sand",    0);
-    if (s->world_tex_slot   < 0) s->world_tex_slot   = upload_proc_clut8_64("proc_wood",    1);
-    if (s->plaster_tex_slot < 0) s->plaster_tex_slot = upload_proc_clut8_64("proc_plaster", 2);
-    if (s->floor_tex_slot   < 0) s->floor_tex_slot   = upload_proc_clut8_64("proc_floor",   3);
-    if (s->roof_tex_slot    < 0) s->roof_tex_slot    = upload_proc_clut8_64("proc_roof",    4);
-    if (s->rock_tex_slot    < 0) s->rock_tex_slot    = upload_proc_clut8_64("proc_rock",    5);
-    if (s->fabric_tex_slot  < 0) s->fabric_tex_slot  = upload_proc_clut8_64("proc_fabric",  6);
-    if (s->metal_tex_slot   < 0) s->metal_tex_slot   = upload_proc_clut8_64("proc_metal",   7);
-    if (s->road_tex_slot    < 0) s->road_tex_slot    = upload_proc_clut8_64("proc_road",    8);
+    if (s->ground_tex_slot  < 0) s->ground_tex_slot  = upload_proc_clut8_128("proc_sand",    0);
+    if (s->world_tex_slot   < 0) s->world_tex_slot   = upload_proc_clut8_128("proc_wood",    1);
+    if (s->plaster_tex_slot < 0) s->plaster_tex_slot = upload_proc_clut8_128("proc_plaster", 2);
+    if (s->floor_tex_slot   < 0) s->floor_tex_slot   = upload_proc_clut8_128("proc_floor",   3);
+    if (s->roof_tex_slot    < 0) s->roof_tex_slot    = upload_proc_clut8_128("proc_roof",    4);
+    if (s->rock_tex_slot    < 0) s->rock_tex_slot    = upload_proc_clut8_128("proc_rock",    5);
+    if (s->fabric_tex_slot  < 0) s->fabric_tex_slot  = upload_proc_clut8_128("proc_fabric",  6);
+    if (s->metal_tex_slot   < 0) s->metal_tex_slot   = upload_proc_clut8_128("proc_metal",   7);
+    if (s->road_tex_slot    < 0) s->road_tex_slot    = upload_proc_clut8_128("proc_road",    8);
 }
 
 static void bind_tex_slot(int slot) {
@@ -322,7 +327,9 @@ static void bind_tex_slot(int slot) {
     for (int l = 0; l < t->mip_levels; l++) {
         sceGuTexImage(l, t->mip_w[l], t->mip_h[l], t->mip_w[l], t->mip_ptrs[l]);
     }
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+    /* CRITICAL FIX: Use GU_TCC_RGB (opaque RGB!) so specular/mask alpha channels in retail FNV DDS
+     * NEVER make Courier 6 or building siding invisible/transparent! */
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
     sceGuTexFilter((t->mip_levels > 1) ? GU_LINEAR_MIPMAP_LINEAR : GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
 }
@@ -439,7 +446,7 @@ static int actor_is_creature(const char *name) {
     return (strstr(name, "GECKO") || strstr(name, "SCORP") || strstr(name, "DEATHCLAW")) ? 1 : 0;
 }
 
-static void draw_weapon_in_hand(Vec3 pos, float yaw, float py, const ActorPose *pose, int is_rifle) {
+static void draw_weapon_in_hand(Vec3 pos, float yaw, float py, const ActorPose *pose, const char *weapon_name) {
     if (pose->death_tilt > 0.25f) return;
     float gyaw = -yaw;
     float rx = cosf(yaw), rz = sinf(yaw);
@@ -447,24 +454,50 @@ static void draw_weapon_in_hand(Vec3 pos, float yaw, float py, const ActorPose *
     float bx = pos.x + rx * 0.28f + fx * (0.32f - pose->gun_kick * 0.12f);
     float by = py + 1.08f + pose->gun_kick * 0.07f;
     float bz = pos.z + rz * 0.28f + fz * (0.32f - pose->gun_kick * 0.12f);
-    float blen = is_rifle ? 0.58f : 0.30f;
+
+    int is_laser   = (weapon_name && (strstr(weapon_name, "LASER") || strstr(weapon_name, "PLASMA")));
+    int is_shotgun = (weapon_name && strstr(weapon_name, "SHOTGUN"));
+    int is_sniper  = (weapon_name && (strstr(weapon_name, "ANTI-MATERIEL") || strstr(weapon_name, "SNIPER")));
+    int is_rifle   = is_laser || is_shotgun || is_sniper ||
+                     (weapon_name && (strstr(weapon_name, "RIFLE") || strstr(weapon_name, "REPEATER") || strstr(weapon_name, "CARBINE")));
+    int is_maria   = (weapon_name && strstr(weapon_name, "MARIA"));
+
+    float blen = is_sniper ? 0.84f : (is_rifle ? 0.62f : 0.30f);
+    uint32_t body_c = is_laser ? 0xFF3E5E48u : (is_maria ? 0xFFE2DDD4u : 0xFF343A42u);
+    uint32_t stock_c = is_laser ? 0xFF283430u : 0xFF2B466Au;
+
+    /* Grip */
     draw_box_local((Vec3){ bx - fx * 0.07f, by - 0.09f, bz - fz * 0.07f },
-                   (Vec3){ 0.055f, 0.12f, 0.075f }, 0.2f, gyaw, 0xFF283446u);
+                   (Vec3){ 0.055f, 0.12f, 0.075f }, 0.2f, gyaw, stock_c);
+    /* Receiver / Barrel */
     draw_box_local((Vec3){ bx + fx * (blen * 0.35f), by, bz + fz * (blen * 0.35f) },
-                   (Vec3){ 0.06f, 0.08f, blen }, -pose->gun_kick * 0.9f, gyaw, 0xFF34383Eu);
+                   (Vec3){ is_shotgun ? 0.09f : 0.06f, is_laser ? 0.11f : 0.08f, blen },
+                   -pose->gun_kick * 0.9f, gyaw, body_c);
     if (is_rifle) {
-        draw_box_local((Vec3){ bx - fx * 0.14f, by - 0.03f, bz - fz * 0.14f },
-                       (Vec3){ 0.065f, 0.09f, 0.22f }, 0.0f, gyaw, 0xFF2A4468u);
+        draw_box_local((Vec3){ bx - fx * 0.15f, by - 0.03f, bz - fz * 0.15f },
+                       (Vec3){ 0.065f, 0.09f, 0.24f }, 0.0f, gyaw, stock_c);
+    }
+    if (is_laser) {
+        /* Glowing emerald microfusion cell & crimson emitter tip */
+        draw_box_local((Vec3){ bx + fx * 0.14f, by + 0.06f, bz + fz * 0.14f },
+                       (Vec3){ 0.05f, 0.05f, 0.12f }, 0.0f, gyaw, 0xFF55FF88u);
+        draw_box_local((Vec3){ bx + fx * (blen * 0.78f), by + 0.01f, bz + fz * (blen * 0.78f) },
+                       (Vec3){ 0.075f, 0.075f, 0.07f }, 0.0f, gyaw, 0xFF4444FFu);
+    } else if (is_sniper) {
+        /* Mounted telescopic scope */
+        draw_box_local((Vec3){ bx + fx * 0.14f, by + 0.10f, bz + fz * 0.14f },
+                       (Vec3){ 0.045f, 0.045f, 0.28f }, 0.0f, gyaw, 0xFF1E2228u);
     }
     if (pose->gun_kick > 0.55f) {
+        uint32_t flash_c = is_laser ? 0xFF3838FFu : 0xFF55E0FFu;
         draw_box_local((Vec3){ bx + fx * (blen * 0.85f), by + 0.01f, bz + fz * (blen * 0.85f) },
-                       (Vec3){ 0.17f, 0.17f, 0.17f }, 0.0f, gyaw, 0xFF55E0FFu);
+                       (Vec3){ 0.18f, 0.18f, 0.18f }, 0.0f, gyaw, flash_c);
     }
 }
 
 /*
  * Well-proportioned realistic human head (retail headhuman.pmdl if loaded, OR tapered
- * multi-layer rounded head + neck + contoured hair/hat — NO Minecraft square block!)
+ * multi-layer rounded head + neck + contoured hair/hat + Courier equipped headgear!)
  */
 static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float neck_y,
                                 const ActorPose *pose, const char *actor_name, uint32_t skin_abgr) {
@@ -473,18 +506,28 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
 
     uint32_t hair_c = 0xFF202D40u;
     int has_hat = 0;
+    int has_ranger_visor = 0;
     uint32_t hat_c = 0xFF364860u;
-    if (actor_name) {
+    if (actor_name && strcmp(actor_name, "COURIER") == 0) {
+        const FnvHelmDef *hlm = fnv_get_helm(s->player_stats.equipped_helm);
+        if (hlm->id > 0) {
+            has_hat = 1;
+            hat_c = hlm->color_abgr;
+            has_ranger_visor = hlm->has_visor;
+        }
+    } else if (actor_name) {
         if (strstr(actor_name, "DOC MITCHELL") || strstr(actor_name, "EASY PETE")) {
             hair_c = 0xFFA8B0B8u;
         } else if (strstr(actor_name, "BENNY")) {
             hair_c = 0xFF16161Cu;
         } else if (strstr(actor_name, "BOONE")) {
             has_hat = 1; hat_c = 0xFF22229Au; /* 1st Recon Red Beret */
-        } else if (strstr(actor_name, "SUNNY") || strstr(actor_name, "RINGO") || strstr(actor_name, "NASH")) {
-            has_hat = 1; hat_c = 0xFF304B6Eu; /* Mojave cowboy hat */
+        } else if (strstr(actor_name, "RANGER")) {
+            has_hat = 1; hat_c = 0xFF2A2E34u; has_ranger_visor = 1;
+        } else if (strstr(actor_name, "SUNNY") || strstr(actor_name, "RINGO") || strstr(actor_name, "NASH") || strstr(actor_name, "BARTON")) {
+            has_hat = 1; hat_c = 0xFF304B6Eu;
         } else if (strstr(actor_name, "NCR") || strstr(actor_name, "HAYES") || strstr(actor_name, "MONROE")) {
-            has_hat = 1; hat_c = 0xFF425E74u; /* NCR Trooper helmet */
+            has_hat = 1; hat_c = 0xFF425E74u;
         } else if (strstr(actor_name, "COBB") || strstr(actor_name, "POWDER") || strstr(actor_name, "CONVICT")) {
             has_hat = 1; hat_c = 0xFF2A323Au;
         } else if (strstr(actor_name, "KHAN") || strstr(actor_name, "JESSUP")) {
@@ -537,8 +580,15 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
                        (Vec3){ 0.032f, 0.045f, 0.025f }, 0.0f, gyaw, mul_color(skin_abgr, 0.90f));
     }
 
-    /* Fitted low-profile hair crown / Mojave hat (natural silhouette from behind!) */
-    if (has_hat) {
+    /* Fitted low-profile hair crown / Mojave hat / iconic NCR Ranger Riot Helmet with glowing red visor! */
+    if (has_ranger_visor) {
+        draw_box_local((Vec3){ pos.x, hy + 0.06f, pos.z }, (Vec3){ 0.22f, 0.22f, 0.22f }, 0.0f, gyaw, hat_c);
+        /* Glowing crimson Ranger Riot lenses on front visor */
+        draw_box_local((Vec3){ pos.x + fx * 0.115f - rx * 0.045f, hy + 0.14f, pos.z + fz * 0.115f - rz * 0.045f },
+                       (Vec3){ 0.045f, 0.032f, 0.02f }, 0.0f, gyaw, 0xFF3030FFu);
+        draw_box_local((Vec3){ pos.x + fx * 0.115f + rx * 0.045f, hy + 0.14f, pos.z + fz * 0.115f + rz * 0.045f },
+                       (Vec3){ 0.045f, 0.032f, 0.02f }, 0.0f, gyaw, 0xFF3030FFu);
+    } else if (has_hat) {
         draw_box_local((Vec3){ pos.x, hy + 0.19f, pos.z }, (Vec3){ 0.30f, 0.03f, 0.30f }, 0.0f, gyaw, hat_c);
         draw_box_local((Vec3){ pos.x, hy + 0.21f, pos.z }, (Vec3){ 0.20f, 0.09f, 0.20f }, 0.0f, gyaw, mul_color(hat_c, 0.90f));
     } else {
@@ -697,7 +747,9 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
         draw_character_head(s, pos, yaw, py + target_body_h - 0.02f, pose, actor_name, skin);
     }
     if (has_gun) {
-        draw_weapon_in_hand(pos, yaw, py, pose, (actor_name && strstr(actor_name, "BOONE")) ? 1 : 0);
+        const char *wname = (actor_name && strcmp(actor_name, "COURIER") == 0) ? s->weapon.name :
+                            ((actor_name && strstr(actor_name, "BOONE")) ? "SNIPER RIFLE" : "9MM PISTOL");
+        draw_weapon_in_hand(pos, yaw, py, pose, wname);
     }
 }
 
@@ -729,7 +781,112 @@ static void draw_posed_character(const EngineState *s, Vec3 pos, float yaw, cons
                    (Vec3){ 0.14f, 0.50f, 0.15f }, (has_gun ? -0.65f : pose->r_arm_pitch) + death_rx, gyaw, torso_c);
 
     draw_character_head(s, pos, yaw, py + 1.40f, pose, actor_name, skin_c);
-    if (has_gun) draw_weapon_in_hand(pos, yaw, py, pose, 0);
+    if (has_gun) {
+        const char *wname = (actor_name && strcmp(actor_name, "COURIER") == 0) ? s->weapon.name : "9MM PISTOL";
+        draw_weapon_in_hand(pos, yaw, py, pose, wname);
+    }
+}
+
+/*
+ * High-detail 3rd-person Courier 6 Armor Rig showcasing ALL 8 iconic FNV armor designs
+ * + RobCo Pip-Boy 3000 wrist unit (with glowing amber CRT!) + Headgear + Weapon silhouette.
+ */
+static void draw_courier_armor_rig(const EngineState *s) {
+    const FnvArmorDef *arm = fnv_get_armor(s->player_stats.equipped_armor);
+    Vec3 pos = s->player_pos;
+    float yaw = s->player_yaw;
+    const ActorPose *pose = &s->player_pose;
+    float gyaw = -yaw;
+    float rx = cosf(yaw), rz = sinf(yaw);
+    float fx = sinf(yaw), fz = -cosf(yaw);
+    float py = pos.y + pose->pelvis_y;
+    float drx = pose->death_tilt;
+    int aid = arm->id;
+    int is_power = (aid == 7); /* T-45d Power Armor */
+    int is_ranger = (aid == 6); /* NCR Ranger Combat Armor (duster coat!) */
+    int is_heavy = (aid == 4 || aid == 5 || is_power);
+    float bulk = is_power ? 1.24f : (is_heavy ? 1.09f : 1.0f);
+
+    /* Combat Boots + Armored Shins + Legs */
+    draw_box_local((Vec3){ pos.x - rx * 0.13f * bulk, py + 0.0f, pos.z - rz * 0.13f * bulk },
+                   (Vec3){ 0.18f * bulk, 0.24f, 0.23f * bulk }, pose->l_leg_pitch + drx, gyaw, 0xFF222428u);
+    draw_box_local((Vec3){ pos.x + rx * 0.13f * bulk, py + 0.0f, pos.z + rz * 0.13f * bulk },
+                   (Vec3){ 0.18f * bulk, 0.24f, 0.23f * bulk }, pose->r_leg_pitch + drx, gyaw, 0xFF222428u);
+    draw_box_local((Vec3){ pos.x - rx * 0.13f * bulk, py + 0.22f, pos.z - rz * 0.13f * bulk },
+                   (Vec3){ 0.17f * bulk, 0.54f, 0.19f * bulk }, pose->l_leg_pitch + drx, gyaw, arm->leg_abgr);
+    draw_box_local((Vec3){ pos.x + rx * 0.13f * bulk, py + 0.22f, pos.z + rz * 0.13f * bulk },
+                   (Vec3){ 0.17f * bulk, 0.54f, 0.19f * bulk }, pose->r_leg_pitch + drx, gyaw, arm->leg_abgr);
+
+    /* Utility Belt + Brass Buckle */
+    draw_box_local((Vec3){ pos.x, py + 0.72f, pos.z },
+                   (Vec3){ 0.44f * bulk, 0.10f, 0.27f * bulk }, pose->torso_pitch + drx, gyaw, 0xFF222830u);
+
+    /* Main Armored Torso Cuirass */
+    draw_box_local((Vec3){ pos.x, py + 0.80f, pos.z },
+                   (Vec3){ 0.45f * bulk, 0.62f, 0.26f * bulk }, pose->torso_pitch + drx, gyaw, arm->torso_abgr);
+
+    /* Armor-Specific Authentic Fallout: New Vegas Silhouette Details! */
+    if (aid == 0) {
+        /* Vault 21 Jumpsuit: iconic Vault-Tec yellow collar, shoulder piping & back stripe */
+        draw_box_local((Vec3){ pos.x, py + 1.35f, pos.z }, (Vec3){ 0.36f, 0.08f, 0.27f }, pose->torso_pitch, gyaw, 0xFF3CC2F2u);
+        draw_box_local((Vec3){ pos.x - fx * 0.135f, py + 0.90f, pos.z - fz * 0.135f },
+                       (Vec3){ 0.14f, 0.34f, 0.03f }, pose->torso_pitch, gyaw, 0xFF3CC2F2u);
+    } else if (aid == 1) {
+        /* Leather Armor: asymmetrical right heavy leather pauldron + diagonal ammo bandolier */
+        draw_box_local((Vec3){ pos.x + rx * 0.31f, py + 1.24f, pos.z + rz * 0.31f },
+                       (Vec3){ 0.22f, 0.22f, 0.24f }, 0.0f, gyaw, 0xFF2A3E58u);
+        draw_box_local((Vec3){ pos.x - fx * 0.14f, py + 0.88f, pos.z - fz * 0.14f },
+                       (Vec3){ 0.36f, 0.12f, 0.04f }, 0.0f, gyaw, 0xFF38506Cu);
+    } else if (aid == 3 || aid == 5) {
+        /* NCR Trooper / Combat Armor Mk II: raised front/back ballistic chestplate & shoulder guards */
+        uint32_t plate_c = (aid == 5) ? 0xFF324634u : 0xFF425462u;
+        draw_box_local((Vec3){ pos.x, py + 0.92f, pos.z }, (Vec3){ 0.49f * bulk, 0.42f, 0.31f * bulk }, pose->torso_pitch, gyaw, plate_c);
+        draw_box_local((Vec3){ pos.x - rx * 0.32f, py + 1.24f, pos.z - rz * 0.32f }, (Vec3){ 0.18f, 0.18f, 0.22f }, 0.0f, gyaw, plate_c);
+        draw_box_local((Vec3){ pos.x + rx * 0.32f, py + 1.24f, pos.z + rz * 0.32f }, (Vec3){ 0.18f, 0.18f, 0.22f }, 0.0f, gyaw, plate_c);
+    } else if (aid == 4) {
+        /* Metal Armor: riveted steel breastplate & flared iron shoulder pauldrons */
+        draw_box_local((Vec3){ pos.x, py + 0.90f, pos.z }, (Vec3){ 0.50f, 0.46f, 0.32f }, pose->torso_pitch, gyaw, 0xFF88929Au);
+        draw_box_local((Vec3){ pos.x - rx * 0.35f, py + 1.24f, pos.z - rz * 0.35f }, (Vec3){ 0.24f, 0.20f, 0.26f }, 0.0f, gyaw, 0xFF727C84u);
+        draw_box_local((Vec3){ pos.x + rx * 0.35f, py + 1.24f, pos.z + rz * 0.35f }, (Vec3){ 0.24f, 0.20f, 0.26f }, 0.0f, gyaw, 0xFF727C84u);
+    } else if (is_ranger) {
+        /* NCR Ranger Combat Armor: iconic sweeping Mojave duster coat tails + LAPD riot vest + canteen! */
+        draw_box_local((Vec3){ pos.x - fx * 0.12f, py + 0.26f, pos.z - fz * 0.12f },
+                       (Vec3){ 0.52f, 0.62f, 0.12f }, pose->l_leg_pitch * 0.22f, gyaw, 0xFF283E58u);
+        draw_box_local((Vec3){ pos.x - rx * 0.24f, py + 0.34f, pos.z - rz * 0.24f },
+                       (Vec3){ 0.10f, 0.52f, 0.28f }, pose->l_leg_pitch * 0.20f, gyaw, 0xFF283E58u);
+        draw_box_local((Vec3){ pos.x + rx * 0.24f, py + 0.34f, pos.z + rz * 0.24f },
+                       (Vec3){ 0.10f, 0.52f, 0.28f }, pose->r_leg_pitch * 0.20f, gyaw, 0xFF283E58u);
+        draw_box_local((Vec3){ pos.x, py + 0.94f, pos.z }, (Vec3){ 0.48f, 0.44f, 0.30f }, pose->torso_pitch, gyaw, 0xFF262A30u);
+    } else if (is_power) {
+        /* T-45d Power Armor: massive steel shoulder pauldrons + rear TX-28 fusion power pack! */
+        draw_box_local((Vec3){ pos.x - rx * 0.40f, py + 1.22f, pos.z - rz * 0.40f }, (Vec3){ 0.28f, 0.28f, 0.34f }, 0.0f, gyaw, 0xFF6E767Eu);
+        draw_box_local((Vec3){ pos.x + rx * 0.40f, py + 1.22f, pos.z + rz * 0.40f }, (Vec3){ 0.28f, 0.28f, 0.34f }, 0.0f, gyaw, 0xFF6E767Eu);
+        draw_box_local((Vec3){ pos.x - fx * 0.22f, py + 0.92f, pos.z - fz * 0.22f }, (Vec3){ 0.38f, 0.48f, 0.22f }, pose->torso_pitch, gyaw, 0xFF565E66u);
+        draw_box_local((Vec3){ pos.x - fx * 0.34f, py + 1.10f, pos.z - fz * 0.34f }, (Vec3){ 0.12f, 0.12f, 0.06f }, pose->torso_pitch, gyaw, 0xFF55C6FFu);
+    }
+
+    /* Arms */
+    draw_box_local((Vec3){ pos.x - rx * 0.31f * bulk, py + 0.80f, pos.z - rz * 0.31f * bulk },
+                   (Vec3){ 0.14f * bulk, 0.54f, 0.15f * bulk }, pose->l_arm_pitch + drx, gyaw, arm->torso_abgr);
+    draw_box_local((Vec3){ pos.x + rx * 0.31f * bulk, py + 0.86f, pos.z + rz * 0.31f * bulk },
+                   (Vec3){ 0.14f * bulk, 0.50f, 0.15f * bulk }, -0.65f + drx, gyaw, arm->torso_abgr);
+
+    /* Iconic RobCo Pip-Boy 3000 Bracer with Glowing Mojave Amber CRT on Left Forearm! */
+    draw_box_local((Vec3){ pos.x - rx * 0.33f * bulk, py + 0.88f, pos.z - rz * 0.33f * bulk },
+                   (Vec3){ 0.17f, 0.16f, 0.18f }, pose->l_arm_pitch + drx, gyaw, 0xFF424A48u);
+    draw_box_local((Vec3){ pos.x - rx * 0.42f * bulk, py + 0.92f, pos.z - rz * 0.42f * bulk },
+                   (Vec3){ 0.03f, 0.08f, 0.09f }, pose->l_arm_pitch + drx, gyaw, 0xFF42B6FFu);
+
+    /* Head + Equipped Headgear (or T-45d Power Armor Helmet!) */
+    if (is_power) {
+        float hy = py + 1.42f + pose->head_bob;
+        draw_box_local((Vec3){ pos.x, hy, pos.z }, (Vec3){ 0.26f, 0.28f, 0.26f }, 0.0f, gyaw, 0xFF687078u);
+        draw_box_local((Vec3){ pos.x + fx * 0.14f, hy + 0.14f, pos.z + fz * 0.14f }, (Vec3){ 0.18f, 0.06f, 0.04f }, 0.0f, gyaw, 0xFF202428u);
+        draw_box_local((Vec3){ pos.x + fx * 0.14f, hy + 0.24f, pos.z + fz * 0.14f }, (Vec3){ 0.07f, 0.07f, 0.06f }, 0.0f, gyaw, 0xFF88E8FFu);
+    } else {
+        draw_character_head(s, pos, yaw, py + 1.40f, pose, "COURIER", 0xFF9AC2E4u);
+    }
+    draw_weapon_in_hand(pos, yaw, py, pose, s->weapon.name);
 }
 
 /* ============================================================================
@@ -1069,13 +1226,15 @@ static void draw_desert_ground(const EngineState *s) {
     else if (s->current_zone == ZONE_ZION)         sand_tint = 0xFFACC6ECu;
     else if (s->current_zone == ZONE_BIG_MT)       sand_tint = 0xFFA49CA8u;
 
-    /* Two clean passes: desert sand (ground_tex_slot) + paved I-15/US-95 asphalt (road_tex_slot) */
+    /* Three clean passes: desert sand, crisp dark Mojave asphalt, and narrow dashed yellow highway stripe! */
     const int s_max_q = 860;
     const int r_max_q = 320;
+    const int d_max_q = 120;
     TexVert *sv = (TexVert *)sceGuGetMemory((size_t)s_max_q * 6 * sizeof(TexVert));
     TexVert *rv = (TexVert *)sceGuGetMemory((size_t)r_max_q * 6 * sizeof(TexVert));
-    int si = 0, ri = 0;
-    int scap = (s_max_q - 1) * 6, rcap = (r_max_q - 1) * 6;
+    ColorVert *dv = (ColorVert *)sceGuGetMemory((size_t)d_max_q * 6 * sizeof(ColorVert));
+    int si = 0, ri = 0, di = 0;
+    int scap = (s_max_q - 1) * 6, rcap = (r_max_q - 1) * 6, dcap = (d_max_q - 1) * 6;
 
     for (int gz = 0; gz < TCACHE_TILES; gz++) {
         float z0 = (float)(g_tcache.oz_cell + gz) * TCACHE_STEP;
@@ -1101,7 +1260,7 @@ static void draw_desert_ground(const EngineState *s) {
 
             uint8_t road = g_tcache.road[gz][gx];
             if (road > 0 && ri <= rcap) {
-                uint32_t rc = (road == 2) ? 0xFF70CCF8u : 0xFFA2A6ACu;
+                uint32_t rc = 0xFFA4A8AEu; /* Crisp weathered dark asphalt (no ugly giant yellow squares!) */
                 float u0 = x0 * 0.25f, u1 = x1 * 0.25f;
                 float v0 = z0 * 0.25f, v1 = z1 * 0.25f;
                 rv[ri++] = (TexVert){ u0, v0, rc, x0, y00 + 0.01f, z0 };
@@ -1110,6 +1269,18 @@ static void draw_desert_ground(const EngineState *s) {
                 rv[ri++] = (TexVert){ u0, v0, rc, x0, y00 + 0.01f, z0 };
                 rv[ri++] = (TexVert){ u1, v1, rc, x1, y11 + 0.01f, z1 };
                 rv[ri++] = (TexVert){ u1, v0, rc, x1, y10 + 0.01f, z0 };
+
+                /* Narrow 0.30m dashed Mojave amber highway centerline dash on alternating center tiles */
+                if (road == 2 && (((g_tcache.ox_cell + gx + g_tcache.oz_cell + gz) & 1) == 0) && di <= dcap) {
+                    float ym = 0.25f * (y00 + y01 + y11 + y10) + 0.03f;
+                    uint32_t yc = 0xFF56C0F2u;
+                    dv[di++] = (ColorVert){ yc, cxm - 0.16f, ym, czm - 0.55f };
+                    dv[di++] = (ColorVert){ yc, cxm - 0.16f, ym, czm + 0.55f };
+                    dv[di++] = (ColorVert){ yc, cxm + 0.16f, ym, czm + 0.55f };
+                    dv[di++] = (ColorVert){ yc, cxm - 0.16f, ym, czm - 0.55f };
+                    dv[di++] = (ColorVert){ yc, cxm + 0.16f, ym, czm + 0.55f };
+                    dv[di++] = (ColorVert){ yc, cxm + 0.16f, ym, czm - 0.55f };
+                }
             } else if (si <= scap) {
                 float shade = 0.94f + (y00 + y11) * 0.04f;
                 if (shade < 0.82f) shade = 0.82f;
@@ -1136,6 +1307,9 @@ static void draw_desert_ground(const EngineState *s) {
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, ri, 0, rv);
     }
     sceGuDisable(GU_TEXTURE_2D);
+    if (di > 0) {
+        sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, di, 0, dv);
+    }
 }
 
 /* ============================================================================
@@ -1427,8 +1601,91 @@ void engine_gfx_init(void) {
 
 void engine_gfx_shutdown(void) { sceGuTerm(); }
 
+/*
+ * 3D Cinematic Intro Cutscene Backdrop ("War. War never changes..." + Goodsprings Cemetery Ambush)
+ */
+static void draw_intro_cutscene_3d(const EngineState *s) {
+    float t = s->intro_timer;
+    uint32_t bg = (t < 6.0f) ? 0xFF341828u : ((t < 11.5f) ? 0xFF567498u : 0xFF141824u);
+    if (t >= 19.6f && t < 20.15f) bg = 0xFFFFFFFFu; /* Muzzle flash! */
+
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGuFog(14.0f, 52.0f, bg);
+    sceGuClearColor(bg);
+    sceGuClearDepth(0);
+    sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
+
+    sceGumMatrixMode(GU_PROJECTION);
+    sceGumLoadIdentity();
+    sceGumPerspective(50.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, 120.0f);
+
+    sceGumMatrixMode(GU_VIEW);
+    sceGumLoadIdentity();
+    ScePspFVector3 eye = { sinf(t * 0.25f) * 2.2f, 2.2f, 12.0f - (t < 6.0f ? t * 0.4f : 0.0f) };
+    ScePspFVector3 ctr = { 0.0f, 3.2f, -12.0f };
+    if (t >= 11.5f) {
+        /* Goodsprings Cemetery POV looking UP at Benny & two Great Khans from the shallow grave! */
+        float zoom = (t - 11.5f) * 0.22f;
+        if (zoom > 1.8f) zoom = 1.8f;
+        eye.x = sinf(t * 0.4f) * 0.35f; eye.y = 0.85f; eye.z = 3.8f - zoom;
+        ctr.x = 0.0f; ctr.y = 1.55f; ctr.z = 0.0f;
+    }
+    ScePspFVector3 up = { 0.0f, 1.0f, 0.0f };
+    sceGumLookAt(&eye, &ctr, &up);
+    sceGuEnable(GU_DEPTH_TEST);
+    sceGuEnable(GU_FOG);
+
+    if (t < 6.0f) {
+        /* Scene 1: New Vegas Strip & Glowing Lucky 38 Skyline at Mojave Twilight */
+        draw_textured_box_uv((Vec3){ 0.0f, -0.2f, -10.0f }, (Vec3){ 60.0f, 0.2f, 60.0f }, 0.0f, 0xFF706068u, s->ground_tex_slot, 8.0f);
+        draw_textured_box_uv((Vec3){ 0.0f, 0.0f, -18.0f }, (Vec3){ 3.6f, 16.0f, 3.6f }, 0.0f, 0xFF8890A0u, s->metal_tex_slot, 2.0f);
+        draw_box_local((Vec3){ 0.0f, 12.6f, -18.0f }, (Vec3){ 8.2f, 1.5f, 8.2f }, 0.0f, t * 0.25f, 0xFF42B6FFu);
+        draw_box_local((Vec3){ -9.0f, 0.0f, -14.0f }, (Vec3){ 5.8f, 6.2f, 4.5f }, 0.0f, 0.0f, 0xFF483842u);
+        draw_box_local((Vec3){ -9.0f, 4.8f, -11.6f }, (Vec3){ 4.0f, 1.1f, 0.3f }, 0.0f, 0.0f, 0xFF40D8FFu);
+        draw_box_local((Vec3){  9.0f, 0.0f, -15.0f }, (Vec3){ 5.6f, 5.8f, 4.5f }, 0.0f, 0.0f, 0xFF40284Au);
+        draw_box_local((Vec3){  9.0f, 4.4f, -12.6f }, (Vec3){ 3.8f, 1.0f, 0.3f }, 0.0f, 0.0f, 0xFF5555FFu);
+    } else if (t < 11.5f) {
+        /* Scene 2: Hoover Dam Monolith & Mojave Canyon */
+        draw_textured_box_uv((Vec3){ 0.0f, -0.2f, -10.0f }, (Vec3){ 60.0f, 0.2f, 60.0f }, 0.0f, 0xFFB8A080u, s->ground_tex_slot, 8.0f);
+        draw_textured_box_uv((Vec3){ 0.0f, 0.0f, -16.0f }, (Vec3){ 18.0f, 9.5f, 3.2f }, 0.0f, 0xFFC2C6C8u, s->plaster_tex_slot, 3.0f);
+        draw_textured_box_uv((Vec3){ -5.0f, 0.0f, -14.0f }, (Vec3){ 2.2f, 11.5f, 2.2f }, 0.0f, 0xFF9EA6AAu, s->metal_tex_slot, 2.0f);
+        draw_textured_box_uv((Vec3){  5.0f, 0.0f, -14.0f }, (Vec3){ 2.2f, 11.5f, 2.2f }, 0.0f, 0xFF9EA6AAu, s->metal_tex_slot, 2.0f);
+        draw_textured_box_uv((Vec3){ -15.0f, 0.0f, -15.0f }, (Vec3){ 10.0f, 14.0f, 10.0f }, 0.2f, 0xFFC8A078u, s->rock_tex_slot, 2.0f);
+        draw_textured_box_uv((Vec3){  15.0f, 0.0f, -15.0f }, (Vec3){ 10.0f, 14.0f, 10.0f }, -0.2f, 0xFFC8A078u, s->rock_tex_slot, 2.0f);
+    } else {
+        /* Scene 3 & 4: Goodsprings Cemetery at Night — Benny & 2 Great Khans over your grave! */
+        draw_textured_box_uv((Vec3){ 0.0f, -0.1f, 0.0f }, (Vec3){ 34.0f, 0.2f, 34.0f }, 0.0f, 0xFF566070u, s->ground_tex_slot, 6.0f);
+        /* Wooden crosses & water tower silhouette in moonlit fog */
+        draw_box_local((Vec3){ -3.8f, 0.0f, -3.0f }, (Vec3){ 0.14f, 1.5f, 0.14f }, 0.0f, 0.1f, 0xFF3A4450u);
+        draw_box_local((Vec3){ -3.8f, 1.0f, -3.0f }, (Vec3){ 0.75f, 0.14f, 0.14f }, 0.0f, 0.1f, 0xFF3A4450u);
+        draw_box_local((Vec3){  4.2f, 0.0f, -4.0f }, (Vec3){ 0.14f, 1.6f, 0.14f }, 0.0f, -0.15f, 0xFF3A4450u);
+        draw_box_local((Vec3){  4.2f, 1.05f,-4.0f }, (Vec3){ 0.80f, 0.14f, 0.14f }, 0.0f, -0.15f, 0xFF3A4450u);
+        /* Benny (center, checkered white suit, aiming Maria at t > 16.5s) + 2 Khans flanking! */
+        ActorPose bp; memset(&bp, 0, sizeof(bp));
+        bp.r_arm_pitch = (t > 16.0f) ? -1.45f : -0.35f;
+        bp.gun_kick = (t >= 19.6f && t < 20.1f) ? 0.95f : 0.0f;
+        draw_posed_character(s, (Vec3){ 0.0f, 0.0f, 0.0f }, 3.14159f, &bp, 0xFFE6E4E0u, 0xFF2E2E32u, 0xFF9AC2E4u, (t > 15.8f) ? 1 : 0, "BENNY");
+        /* Spinning Platinum Chip glinting in Benny's left hand before he raises Maria! */
+        if (t < 16.2f) {
+            draw_box_local((Vec3){ 0.34f, 1.24f, 0.32f }, (Vec3){ 0.14f, 0.14f, 0.03f }, 0.0f, t * 4.5f, 0xFFE8F0FFu);
+        }
+        ActorPose kp; memset(&kp, 0, sizeof(kp));
+        draw_posed_character(s, (Vec3){ -1.45f, 0.0f, -0.6f }, 2.90f, &kp, 0xFF383E4Cu, 0xFF2A2828u, 0xFF94B8D8u, 1, "JESSUP (KHANS)");
+        draw_posed_character(s, (Vec3){  1.50f, 0.0f, -0.7f }, 3.38f, &kp, 0xFF3C3846u, 0xFF282626u, 0xFF94B8D8u, 1, "KHAN GUARD");
+    }
+
+    sceGuEnable(GU_BLEND);
+    engine_ui_draw_hud(s);
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
+}
+
 void engine_gfx_render_frame(const EngineState *s) {
-    /* Ensure multi-surface textures are resident in VRAM even on legacy/minimal data folders */
+    /* Ensure crisp 128x128 multi-surface textures are resident in VRAM on frame 1 */
     if (s->ground_tex_slot < 0 || s->plaster_tex_slot < 0 || s->floor_tex_slot < 0 ||
         s->roof_tex_slot < 0 || s->rock_tex_slot < 0 || s->fabric_tex_slot < 0 ||
         s->metal_tex_slot < 0 || s->road_tex_slot < 0) {
@@ -1436,6 +1693,14 @@ void engine_gfx_render_frame(const EngineState *s) {
     }
 
     sceGuStart(GU_DIRECT, g_gu_list);
+
+    if (s->mode == MODE_INTRO) {
+        draw_intro_cutscene_3d(s);
+        return;
+    }
+
+    /* CRITICAL FIX: Disable alpha blending for ALL opaque 3D world & character rendering! */
+    sceGuDisable(GU_BLEND);
 
     uint32_t fog_c = s->in_interior ? (s->fog_abgr ? s->fog_abgr : 0xFF28343Eu) : get_exterior_fog_color(s);
     float fog_near = s->in_interior ? 11.0f : EXT_FOG_NEAR;
@@ -1459,7 +1724,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     draw_mojave_sky(s);
 
     sceGuEnable(GU_DEPTH_TEST);
-    sceGuEnable(GU_FOG); /* Subtle atmospheric depth fog in exteriors AND cozy depth fade indoors! */
+    sceGuEnable(GU_FOG);
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 
@@ -1493,17 +1758,24 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Render Courier 6 (strictly validated full-body model OR sculpted Vault 21 Courier rig!) */
-    if (s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
+    /* Render Courier 6 (100% solid opaque! Retail Vault 21 .pmdl when validated, or iconic 8-armor FNV rig!) */
+    const FnvArmorDef *p_arm = fnv_get_armor(s->player_stats.equipped_armor);
+    if (s->player_stats.equipped_armor == 0 &&
+        s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
         s->models[s->player_model_idx].loaded && !s->models[s->player_model_idx].is_sliver) {
         draw_pmdl_character(s, s->player_pos, s->player_yaw, &s->player_pose,
-                            &s->models[s->player_model_idx], 0xFFFFFFFFu, 1, "COURIER");
+                            &s->models[s->player_model_idx], p_arm->tint_abgr, 1, "COURIER");
+        /* Iconic RobCo Pip-Boy 3000 glowing wrist unit */
+        float crx = cosf(s->player_yaw), crz = sinf(s->player_yaw);
+        draw_box_local((Vec3){ s->player_pos.x - crx * 0.34f, s->player_pos.y + 0.90f, s->player_pos.z - crz * 0.34f },
+                       (Vec3){ 0.14f, 0.14f, 0.16f }, 0.0f, -s->player_yaw, 0xFF424A48u);
+        draw_box_local((Vec3){ s->player_pos.x - crx * 0.42f, s->player_pos.y + 0.93f, s->player_pos.z - crz * 0.42f },
+                       (Vec3){ 0.03f, 0.07f, 0.08f }, 0.0f, -s->player_yaw, 0xFF42B6FFu);
     } else {
-        draw_posed_character(s, s->player_pos, s->player_yaw, &s->player_pose,
-                             0xFF8A5226u, 0xFF423A32u, 0xFF9AC2E4u, 1, "COURIER");
+        draw_courier_armor_rig(s);
     }
 
-    /* Render Mojave NPCs & Enemies (culled cleanly outside FOV & fog distance!) */
+    /* Render Mojave NPCs & Enemies (100% solid opaque, culled outside FOV & fog distance!) */
     for (int i = 0; i < s->enemy_count; i++) {
         const ActorEntity *e = &s->enemies[i];
         if (!e->active) continue;
@@ -1521,7 +1793,7 @@ void engine_gfx_render_frame(const EngineState *s) {
                    s->models[e->model_idx].loaded && !s->models[e->model_idx].is_sliver) {
             if (tint == 0xFFFFFFFFu) {
                 if (strstr(e->name, "DOC MITCHELL")) tint = 0xFFE4DDD4u;
-                else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE")) tint = 0xFFCBD4B8u;
+                else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER")) tint = 0xFFCBD4B8u;
                 else if (strstr(e->name, "BENNY")) tint = 0xFFF0F0F0u;
                 else if (e->is_hostile) tint = 0xFFDCC4B8u;
             }
@@ -1532,7 +1804,7 @@ void engine_gfx_render_frame(const EngineState *s) {
             uint32_t tc = e->is_hostile ? 0xFF36428Cu : 0xFF4F6B50u;
             if (strstr(e->name, "DOC MITCHELL")) tc = 0xFFB8B4A8u;
             else if (strstr(e->name, "BENNY")) tc = 0xFFDCDCE0u;
-            else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE")) tc = 0xFF48667Eu;
+            else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER")) tc = 0xFF48667Eu;
             if (e->dying) tc = 0xFF3B3B3Bu;
             else if (e->hit_flash_timer > 0.0f) tc = 0xFF4040FFu;
             else if (is_vats_sel) tc = 0xFF45FF70u;
@@ -1546,13 +1818,17 @@ void engine_gfx_render_frame(const EngineState *s) {
     for (int i = 0; i < MAX_TRACERS; i++) {
         if (!s->tracers[i].active) continue;
         ColorVert *lv = (ColorVert *)sceGuGetMemory(2 * sizeof(ColorVert));
+        int is_laser_shot = (!s->tracers[i].from_enemy && strstr(s->weapon.name, "LASER") != NULL);
         uint32_t tc = s->tracers[i].from_enemy ? 0xFF3540FFu :
-                      (s->tracers[i].is_crit ? 0xFF40FFFFu : 0xFF70D8FFu);
+                      (is_laser_shot ? 0xFF3038FFu :
+                      (s->tracers[i].is_crit ? 0xFF40FFFFu : 0xFF70D8FFu));
         lv[0] = (ColorVert){ tc, s->tracers[i].a.x, s->tracers[i].a.y, s->tracers[i].a.z };
         lv[1] = (ColorVert){ tc, s->tracers[i].b.x, s->tracers[i].b.y, s->tracers[i].b.z };
         sceGumDrawArray(GU_LINES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 2, 0, lv);
     }
 
+    /* Re-enable alpha blending strictly for crisp 2D translucent HUD & Pip-Boy overlays! */
+    sceGuEnable(GU_BLEND);
     engine_ui_draw_hud(s);
 
     sceGuFinish();

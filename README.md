@@ -1,7 +1,7 @@
 # Fallout: New Vegas PSP (`fnv-psp`)
 
-> **⚠️ Work In Progress (`v0.9.0` Alpha)**
-> This project is an **active work in progress** — **not** yet a complete retail port of *Fallout: New Vegas* + DLCs. `v0.9.0` delivers a major **PSP performance, distance fog, texture loading, and character-body optimization pass** guided directly by real PPSSPP `v0.8.0` feedback: **subtle Silent-Hill-style Mojave atmospheric distance fog (`18m–52m`) + hard `55m` / FOV cone culling**, **zero mid-walk disk I/O & cached `2.5m` fine-tessellation terrain** (eliminating both walking stutters and PSP guard-band missing floor/ceiling triangles!), **color-verified multi-surface interior & exterior textures** (backed by 8 lightweight swizzled 64×64 CLUT8 VRAM fallbacks so every floorboard, wall, ceiling, roof, road, sandstone boulder, and furniture piece is richly textured), and a **symmetric full-body character validator + rounded head silhouette** that fixes broken single-limb/sliver player outfits!
+> **⚠️ Work In Progress (`v0.10.0` Alpha)**
+> This project is an **active work in progress** — **not** yet a complete retail port of *Fallout: New Vegas* + DLCs. `v0.10.0` closes major gaps toward the full retail RPG based directly on PPSSPP `v0.9.0` testing feedback: **integrated widescreen 2.35:1 Opening Cutscene** (*"War. War never changes..."* + Benny's Goodsprings Cemetery ambush), **4-Slot Persistent Save/Load & Auto-Save** (`AUTOSAVE` + `SLOT 1..3`), **fixed visible Courier 6 + opaque diffuse alpha fix** (eliminating both the invisible player character and wood alpha holes while doubling CLUT8 RGB fidelity & raising default character/weapon textures to `256px` and fallbacks to `128×128`), **8 iconic FNV Armors & 5 Headgears + Pip-Boy 3000 wrist unit + 10 FNV Weapons**, **all 13 original FNV skills + Difficulty (`Normal`/`Hard`/`Very Hard`) + Hardcore (`H2O`/`FOD`) + Sneak Attack Criticals**, an **expanded `520m × 520m` Mojave with 16 connected locations**, and an **exhaustive Original-Game Gap Analysis & Full Roadmap** in the installers, [`docs/ROADMAP.md`](docs/ROADMAP.md), and the [GitHub Wiki](https://github.com/MrZum0/fnv-psp/wiki)!
 >
 > **🤖 AI-Powered Development Disclaimer**
 > This project's code, architecture scaffold, build scripts, icon assets, PDF manual, and documentation are **powered by AI** (developed with AI assistance and human direction). Please review, test, and audit code carefully — especially before running on hardware or integrating upstream sources.
@@ -22,25 +22,32 @@ A cross-platform **macOS (Apple Silicon) / Windows (x64) / Linux (x64) builder G
 - **Release Scope:** Base game (`22380`) + all 5 major DLCs (`DeadMoney` `72730`, `HonestHearts` `72740`, `OldWorldBlues` `72750`, `LonesomeRoad` `72760`, `GunRunnersArsenal` `72840`) + optional pre-order packs
 - **Controls:** Strictly **Third-Person Only** (no first-person mode, no ADS zoom), **R-Trigger = Fire**, **L-Trigger = V.A.T.S.**, Analog Nub = Move — full illustrated guide in [`docs/FNV_PSP_Controls_Guide.pdf`](docs/FNV_PSP_Controls_Guide.pdf)
 
-## What's New & Working (`v0.9.0`)
-- **Subtle Mojave Distance Fog, Hard Far Culling & Zero-Stutter Open World (`engine_gfx.c`, `engine_world.c`, `engine_assets.c`):**
-  - **Subtle Silent-Hill-Style Mojave Heat-Haze Fog (`GU_FOG`):** PSP hardware linear fog (`18m–52m` outdoors, `11m–28m` cozy depth fade indoors) blends seamlessly into the horizon dust tint so every building, prop, boulder, actor, and terrain tile past `55m` (plus anything outside the 2D horizontal FOV cone) is **hard-culled** with zero pop-in!
-  - **Zero Mid-Walk Disk I/O & Stutter Elimination:** Preloads core models & textures once at startup (`assets_preload_core_models`), removes mid-walk `.pref` disk scans and 42m rebuilds during exploration, pre-bakes resting de-T-posed vertices (`rest_verts`) for zero-CPU idle/far NPC rendering, and uses fast squared-distance terrain math (`10×` faster on MIPS).
-  - **Cached `2.5m` Fine-Tessellation Terrain & Subdivided `2.0m` Interiors:** Replaces giant `7.5m` ground quads and `16m` room slabs with a scrolling cached `2.5m` terrain grid and `2.0m` subdivided interior surfaces — cutting terrain CPU ~95% and **completely eliminating PSP GE guard-band missing floor/ceiling triangles!**
-- **Full Interior & Exterior Multi-Surface Texturing (`tex_tool.c`, `pipeline_main.c`, `engine_assets.c`, `engine_gfx.c`):**
-  - Measures real decoded RGBA brightness & hue in `fnv-pipeline` and at `.ptex` load time to catalog warm `GROUND`, `WOOD`, `PLASTER`, `FLOOR`, `ROCK`, `METAL`, and `CHAR` textures — rejecting dark charcoal ground and dark red boulder blobs even on older builds!
-  - Uploads 8 lightweight 64×64 swizzled CLUT8 VRAM fallbacks (40 KB total!) so **every floorboard, plaster wall, wainscot, ceiling, rafter, tin roof, highway asphalt strip, Mojave sandstone boulder, woven rug, bed, desk, and Vigor Tester** renders cleanly textured on frame 1.
-- **Fixed Player Character Body & Proportionally Rounded Heads (`engine_assets.c`, `engine_gfx.c`):**
-  - Added trimmed torso-mass & left/right symmetry validation so asymmetric single-leg/sliver meshes with floating shoe dots can never bind to the Courier or NPCs, plus naturally proportioned multi-tier rounded heads & low-profile hair/hats.
-- **Authentic FNV HUD, 5 Enclosed Interiors, 8 Act I→II Quests & Cross-Platform Builders (`v0.7.0–v0.8.0+`):**
-  - Unified Mojave Amber open-bracket HUD + RobCo Pip-Boy 3000 Vault-Boy limb screen; 5 enclosed rooms (Doc Mitchell → Lucky 38 Mr. House vs. Yes Man); 15× faster batched audio (`363.9 files/sec`); Folder/`.ISO`/`.CSO`/`.ZSO` exporter; macOS, Windows x64, and Linux x64 builders + 4-page PDF Controls Guide.
-  - **Testing note:** Verified with Apple Silicon macOS compilation (`clang -Werror`, `psp-gcc 15.2.0` zero warnings, `swiftc`), native Windows x64 & Linux x64 GitHub Actions CI builds + self-tests, host C unit tests (all 8 quests, Lucky 38 Act II, symmetric full-body + `headhuman.pmdl` loading, color-verified `GROUND` & `WOOD` cataloging, continuous Goodsprings → Strip walk), and 4-page PDF inspection. **Real PPSSPP testing feedback directly shaped `v0.9.0` — continued PPSSPP / PSP hardware testing is very welcome!**
+## What's New & Working (`v0.10.0`)
+- **Opening Intro Cutscene (`MODE_INTRO`, `engine_gfx.c`, `engine_ui.c`):**
+  - 2.35:1 widescreen letterbox 3D opening sequence (*"War. War never changes..."* New Vegas Strip twilight → Hoover Dam → Goodsprings Cemetery night with Benny in white checkered suit, spinning Platinum Chip, 2 Great Khans & Maria gunshot muzzle flash into Doc Mitchell's House; skippable via `[START]` / `[R]`).
+- **4-Slot Persistent Save/Load & Auto-Save (`engine_save.c`, `FNV_SAVE_VERSION = 3`):**
+  - Persistent `AUTOSAVE` + 3 manual slots (`slot1..slot3.fnvsav`) storing Level, Caps, Active Cell, Playtime, Difficulty, Hardcore state, all 13 skills, inventory, equipped armor/helm/weapons, quest progress, and exact Mojave coordinates. Auto-saves on door transitions, fast travel, quest milestones & level-up, with a Pause 4-slot Save/Load picker and Title Screen `CONTINUE`.
+- **Fixed Invisible Player Character & High-Resolution Graphics (`engine_gfx.c`, `engine_assets.c`, `tex_tool.c`, `nif_tool.c`, `pipeline_main.c`):**
+  - Disabled `GU_BLEND` for all opaque 3D rendering, switched 3D texture modulation to `GU_TCC_RGB`, and forced opaque `alpha = 255` on non-UI diffuse DDS textures before CLUT8 quantization — fixing BOTH the near-invisible Courier 6 and transparent wood siding patches while dedicating all 256 CLUT colors to crisp RGB detail!
+  - Bumped default character/weapon texture resolution to `256px`, raised character/armor/weapon NIF fidelity to `75%`, upgraded built-in swizzled fallbacks to `128×128`, replaced giant yellow road squares with crisp dark asphalt + narrow dashed yellow centerlines, and hardened the 4-band full-body character validator.
+- **Full Original-Inspired Armor, Headgear & Weapon Systems (`fnv_decomp_bridge.h`, `engine_logic_bridge.c`, `engine_gfx.c`, `engine_rpg.c`):**
+  - **8 Equipable FNV Armors** rendered distinctly on Courier 6 (Vault 21 Jumpsuit w/ yellow trim, Leather Armor w/ pauldron, Powder Guard Armor, NCR Trooper Armor, Metal Armor, Combat Armor Mk II, NCR Ranger Combat Armor w/ sweeping duster coat, T-45d Power Armor w/ bulky pauldrons & fusion pack) + **RobCo Pip-Boy 3000** glowing wrist unit!
+  - **5 Headgears** (Cowboy Hat, 1st Recon Beret, NCR Trooper Helm, NCR Ranger Riot Helm w/ glowing crimson visor) & **10 FNV Weapons** (9mm Pistol, .357 Magnum, Caravan Shotgun, Cowboy Repeater, Service Rifle, That Gun, Laser Rifle w/ crimson beam tracers, Anti-Materiel Scoped Sniper, Maria, etc.).
+- **Deeper RPG Challenge & Expanded `520m × 520m` Mojave (16 Hubs):**
+  - All **13 original FNV skills**, Difficulty (`Normal` / `Hard` / `Very Hard`), **Hardcore Mode** (`H2O` Dehydration & `FOD` Starvation + Purified Water & Gecko Steak), `2.0×` Sneak Attack Criticals, aggressive chase/strafe combat AI, and **6 new in-between Mojave locations** (`Goodsprings Source`, `Mojave Outpost (NCR)`, `Wolfhorn Ranch`, `REPCONN Test Site`, `El Dorado Substation`, `Freeside East Gate`) — 16 walkable & fast-travelable Mojave locations + 4 DLC worlds + 5 furnished interiors!
+- **Exhaustive Original-Game Gap Analysis & Full Roadmap:**
+  - Every missing/partial original FNV + 5 DLC system is audited and scheduled (`v0.11 → v1.0+`) inside the macOS & Windows/Linux installers, [`docs/ROADMAP.md`](docs/ROADMAP.md), and the [GitHub Repository Wiki](https://github.com/MrZum0/fnv-psp/wiki).
+  - **Testing note:** Verified with Apple Silicon macOS compilation (`clang -Werror`, `psp-gcc 15.2.0` zero warnings, `swiftc`), native Windows x64 & Linux x64 GitHub Actions CI builds + self-tests, host C unit tests (Intro Cutscene, 4-slot Save/Load v3, all 13 skills, 8 Armors + 5 Headgears, Hardcore H2O/FOD, Difficulty scaling, 16 Mojave hubs across `520m × 520m`, opaque CLUT8 diffuse conversion & 8 quests), and 4-page PDF inspection. **Real PPSSPP testing feedback directly shaped `v0.10.0` — continued PPSSPP / PSP hardware testing is very welcome!**
 
-## Roadmap
-- [ ] Hardware `NiSkinInstance` bone-weight skeletal skinning for `.pmdl` characters
-- [ ] Streamed MP3/AT3 Radio New Vegas & voice line playback via `pspaudio` ring buffer
-- [ ] Hoover Dam / Caesars's Legion / NCR Camp McCarran Act III finale
-- [ ] Full retail GECK quest/dialogue scripting bytecode VM (clean-room MIPS interpreter)
+## Full Roadmap (`v0.11` → `v1.0+`)
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) and the **[GitHub Wiki](https://github.com/MrZum0/fnv-psp/wiki)** for the complete item-by-item original-game gap analysis:
+- [ ] **`v0.11`** — `NiNode` multi-submesh retail `.pmdl` baking, VFPU `NiSkinInstance` skeletal skinning + `.kf` animation states, ESM `LAND` 33×33 heightmap streaming & `256px` VRAM LRU
+- [ ] **`v0.12`** — Hardware `sceMpeg` playback of transcoded retail `.bik` FMV cutscenes + streamed MP3/AT3 Radio New Vegas, Mojave Music Radio, ambient score & original voiced NPC dialogue
+- [ ] **`v0.13`** — Full Doc Mitchell character creation (S.P.E.C.I.A.L./Rorschach/Traits), Lockpicking & Terminal Hacking minigames, Campfire/Reloading/Workbench crafting, 3-slot Weapon Mods, Ammo Subtypes, Explosives/Melee V.A.T.S., Crime/Karma/Pickpocket/Faction Disguises
+- [ ] **`v0.14`** — All 8 Companions + 8-slice PSP Companion Wheel & loyalty quests; Blackjack/Roulette/Slots + Caravan card game; 25+ flagship Mojave side quests & Vaults 3/11/19/22/34
+- [ ] **`v0.15`** — Full NCR/Legion/House/Yes Man Act II alliances, 24h Day/Night + Wait/Sleep + Radiant AI schedules, Second Battle of Hoover Dam (4 endings) & dynamic Ending Slideshow
+- [ ] **`v0.16`** — Complete playable *Dead Money*, *Honest Hearts*, *Old World Blues*, *Lonesome Road* & full *Gun Runners' Arsenal* campaigns and unique mechanics
+- [ ] **`v1.0+`** — Direct MIPS `fnv_decomp` compilation + clean-room `SCPT`/`CTDA`/`DIAL`/`INFO`/`QUST` GECK Script VM running all ~187 Mojave locations & 88 perks straight from user ESMs at 30 FPS
 
 ## Building from Source
 
