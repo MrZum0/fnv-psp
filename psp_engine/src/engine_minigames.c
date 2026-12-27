@@ -304,6 +304,8 @@ void lockpick_update(EngineState *s, const InputState *in, float dt) {
                 WorldProp *p = &s->props[lp->prop_idx];
                 p->lock_level = 0;
                 p->looted = 1;
+                world_mem_mark_unlocked(s, p->persist_key);
+                world_mem_mark_looted(s, p->persist_key);
                 if (p->is_owned) crime_apply_karma(s, -25, "STOLE FROM OWNED SAFE");
             }
             int caps = 35 + lp->lock_level * 22;
@@ -418,12 +420,15 @@ void hack_update(EngineState *s, const InputState *in) {
                 if (h->prop_idx >= 0 && h->prop_idx < s->prop_count) {
                     s->props[h->prop_idx].looted = 1;
                     s->props[h->prop_idx].lock_level = 0;
+                    world_mem_mark_unlocked(s, s->props[h->prop_idx].persist_key);
+                    world_mem_mark_looted(s, s->props[h->prop_idx].persist_key);
                 }
                 /* Bonus: unlock any nearby locked safe in the same room/area! */
                 int unlocked_safe = 0;
                 for (int i = 0; i < s->prop_count; i++) {
                     if (s->props[i].kind == 5 && s->props[i].lock_level > 0) {
                         s->props[i].lock_level = 0;
+                        world_mem_mark_unlocked(s, s->props[i].persist_key);
                         unlocked_safe = 1;
                     }
                 }
@@ -679,6 +684,7 @@ static void detonate_at(EngineState *s, Vec3 pos, int base_dmg) {
                 e->dying = 1;
                 e->death_timer = 0.0f;
                 s->score_kills++;
+                world_mem_mark_dead(s, e->persist_key, e->name);
                 quest_on_named_kill(s, e->name);
             }
         }

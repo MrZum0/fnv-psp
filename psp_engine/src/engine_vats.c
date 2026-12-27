@@ -192,6 +192,7 @@ void engine_vats_update(EngineState *s, float dt) {
                 if (e->stats.hp <= 0) {
                     e->stats.hp = 0; e->dying = 1; e->death_timer = 0.0f;
                     s->score_kills++;
+                    world_mem_mark_dead(s, e->persist_key, e->name);
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s -> %s KO (+75XP)", vats_melee_special_name(&s->weapon, (int)q.part), e->name);
                     s->vats.banner_timer = 1.4f;
@@ -244,6 +245,7 @@ void engine_vats_update(EngineState *s, float dt) {
                     e->dying = 1;
                     e->death_timer = 0.0f;
                     s->score_kills++;
+                    world_mem_mark_dead(s, e->persist_key, e->name);
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s DOWN (%s +75XP)", e->name, is_crit ? "CRIT" : "HIT");
                     s->vats.banner_timer = 1.3f;

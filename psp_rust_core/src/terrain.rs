@@ -181,12 +181,12 @@ pub fn terrain_height_inner(open_world: i32, x: f32, z: f32) -> f32 {
         }
     }
 
-    let mut h = 1.95 * fast_sin(x * 0.024) * fast_cos(z * 0.022)
-        + 1.05 * fast_sin((x + z) * 0.044)
-        + 0.48 * fast_cos((x - z) * 0.068);
-    if x < -140.0 && z < -180.0 {
-        let ridge = ((-140.0 - x) * 0.012) + ((-180.0 - z) * 0.012);
-        h += if ridge > 4.5 { 4.5 } else { ridge };
+    let mut h = 2.65 * fast_sin(x * 0.015) * fast_cos(z * 0.014)
+        + 1.35 * fast_sin((x + z) * 0.032)
+        + 0.62 * fast_cos((x - z) * 0.054);
+    if x < -240.0 && z < -300.0 {
+        let ridge = ((-240.0 - x) * 0.012) + ((-300.0 - z) * 0.012);
+        h += if ridge > 6.5 { 6.5 } else { ridge };
     }
     h * flat
 }
@@ -279,8 +279,8 @@ mod tests {
 
     #[test]
     fn settlements_and_highways_flatten_cleanly() {
-        assert!(terrain_height_inner(1, -260.0, 140.0).abs() < 0.001); // Goodsprings
-        assert!(terrain_height_inner(1, 360.0, -210.0).abs() < 0.001); // Hoover Dam
-        assert!(road_proximity_inner(-258.0, 175.0) > 0);
+        assert!(terrain_height_inner(1, -440.0, 240.0).abs() < 0.001); // Goodsprings
+        assert!(terrain_height_inner(1, 615.0, -355.0).abs() < 0.001); // Hoover Dam
+        assert!(road_proximity_inner(-438.0, 300.0) > 0);
     }
 }

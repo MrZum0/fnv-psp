@@ -20,8 +20,8 @@ extern "C" {
  * preserving EABI32 callee-saved odd FPRs `$f21/$f23/$f25/$f27/$f29/$f31`).
  * ============================================================================ */
 
-#define FNV_RS_MOJAVE_HUB_COUNT 28
-#define FNV_RS_WORLD_HALF       660.0f
+#define FNV_RS_MOJAVE_HUB_COUNT 32
+#define FNV_RS_WORLD_HALF       1180.0f
 
 typedef enum FnvRsAmmoSubtype {
     FNV_AMMO_STD = 0,

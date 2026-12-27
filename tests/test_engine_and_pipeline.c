@@ -49,7 +49,7 @@ static void test_v11_rust_core_and_28hub_open_world_mojave(void) {
     /* Verify compiled Rust PSP Core is linked & active! */
     assert((fnv_rs_backend_flags() & 1u) != 0);
     assert(strstr(fnv_rs_backend_name(), "RUST") != NULL);
-    assert(fnv_rs_hub_count() == 28u);
+    assert(fnv_rs_hub_count() == 32u);
 
     /* Leave Title Screen -> enters MODE_INTRO (Benny's Goodsprings Cemetery Opening Cutscene!) */
     InputState in;
@@ -72,18 +72,18 @@ static void test_v11_rust_core_and_28hub_open_world_mojave(void) {
     assert(s.in_interior == 0);
     assert(s.open_world_active == 1);
     assert(s.current_zone == ZONE_GOODSPRINGS);
-    /* Vast 1,400m x 1,400m Mojave: Goodsprings sits at (-260, 140) */
-    assert(s.player_pos.x < -240.0f && s.player_pos.z > 125.0f);
+    /* Vast 2,400m x 2,400m Mojave: Goodsprings sits at (-440, 240) */
+    assert(s.player_pos.x < -410.0f && s.player_pos.z > 220.0f);
     assert(s.stream_plan.primary_hub == 0);
-    assert(s.stream_plan.neighbor_a == 1); /* Goodsprings Source pre-streamed in Ring 1! */
+    assert(s.stream_plan.neighbor_a == 28 || s.stream_plan.neighbor_a == 1); /* Cemetery / Source pre-streamed in Ring 1! */
     assert(s.stream_plan.landmark_count >= 2); /* Distant skyline mega-landmarks active in Ring 2! */
 
     /* Walk continuously South down I-15: Goodsprings -> Goodsprings Source -> Jean -> Primm! */
-    walk_player_toward(&s, -255.0f, 210.0f, 250);
+    walk_player_toward(&s, -430.0f, 355.0f, 360);
     assert(strstr(s.manifest.active_cell, "Source") != NULL);
-    walk_player_toward(&s, -230.0f, 295.0f, 300);
+    walk_player_toward(&s, -390.0f, 505.0f, 450);
     assert(strstr(s.manifest.active_cell, "Jean") != NULL);
-    walk_player_toward(&s, -195.0f, 390.0f, 320);
+    walk_player_toward(&s, -330.0f, 665.0f, 480);
     assert(s.current_zone == ZONE_PRIMM);
     assert(strstr(s.manifest.active_cell, "Primm") != NULL);
     assert(find_actor_by_substr(&s, "NASH") >= 0);
@@ -110,10 +110,10 @@ static void test_v11_rust_core_and_28hub_open_world_mojave(void) {
     /* Verify compiled Rust terrain grid evaluator + multi-biome elevation + road flattening */
     float hgrid[9 * 9];
     uint8_t rgrid[8 * 8];
-    fnv_rs_eval_terrain_grid(1, -108, 52, 8, 2.5f, hgrid, rgrid);
-    assert(fabsf(world_terrain_height(&s, -260.0f, 140.0f)) < 0.001f);
-    assert(fabsf(world_terrain_height(&s, 360.0f, -210.0f)) < 0.001f);
-    assert(world_road_proximity(-258.0f, 175.0f) > 0);
+    fnv_rs_eval_terrain_grid(1, -180, 92, 8, 2.5f, hgrid, rgrid);
+    assert(fabsf(world_terrain_height(&s, -440.0f, 240.0f)) < 0.001f);
+    assert(fabsf(world_terrain_height(&s, 610.0f, -355.0f)) < 0.001f);
+    assert(world_road_proximity(-435.0f, 297.0f) > 0);
     float desert_max = 0.0f;
     for (int gx = -320; gx <= 320; gx += 25) {
         float h = fabsf(world_terrain_height(&s, (float)gx, -260.0f));
@@ -774,7 +774,7 @@ static void test_v135_media_engine_vfpu_skin_multimat_and_plnd(void) {
     s.land_cells = &lc;
     s.land_cell_count = 1;
     float plnd_h = 0.0f;
-    assert(world_sample_plnd_height(&s, -240.0f, 120.0f, &plnd_h) == 1);
+    assert(world_sample_plnd_height(&s, -420.0f, 220.0f, &plnd_h) == 1);
     assert(plnd_h > 2.0f);
     s.land_cells = NULL; s.land_cell_count = 0;
 
@@ -928,12 +928,186 @@ static void test_v140_rigging_radio_companions_casino_and_26quests(void) {
     printf("[PASS] v0.14.0 Zero-Wing Rigging, Calf Preservation, 8 Companions/Wheel, Casinos/Caravan, 26 Quests & Save v6\n");
 }
 
+static void test_v150_world_scale_daynight_wait_persist_and_camera(void) {
+    const char *dir = "/tmp/fnv_v150_test";
+    (void)mkdir(dir, 0755);
+    (void)mkdir("/tmp/fnv_v150_test/meshes", 0755);
+    (void)mkdir("/tmp/fnv_v150_test/meshes/armor", 0755);
+
+    /* 1. Strict Cone-Body Sliver Rejection (eliminates beige cone Doc Mitchell & Sunny Smiles!) */
+    const char *cone_path = "/tmp/fnv_v150_test/meshes/armor/cone_dress.pmdl";
+    {
+        /* Wide skirt at y=0..40 (width 42) tapering to a tiny needle point at chest y=70..110 (width 8)! */
+        FnvPspVertex v[18];
+        memset(v, 0, sizeof(v));
+        for (int i = 0; i < 6; i++) {
+            float ang = (float)i * 1.0472f;
+            v[i].x      = cosf(ang) * 21.0f; v[i].y      = 5.0f;   v[i].z      = sinf(ang) * 18.0f;
+            v[6 + i].x  = cosf(ang) * 14.0f; v[6 + i].y  = 45.0f;  v[6 + i].z  = sinf(ang) * 12.0f;
+            v[12 + i].x = cosf(ang) * 3.5f;  v[12 + i].y = 95.0f;  v[12 + i].z = sinf(ang) * 3.0f;
+        }
+        uint16_t ix[72];
+        int k = 0;
+        for (int i = 0; i < 6; i++) {
+            int n = (i + 1) % 6;
+            ix[k++] = (uint16_t)i; ix[k++] = (uint16_t)n; ix[k++] = (uint16_t)(6 + i);
+            ix[k++] = (uint16_t)n; ix[k++] = (uint16_t)(6 + n); ix[k++] = (uint16_t)(6 + i);
+            ix[k++] = (uint16_t)(6 + i); ix[k++] = (uint16_t)(6 + n); ix[k++] = (uint16_t)(12 + i);
+            ix[k++] = (uint16_t)(6 + n); ix[k++] = (uint16_t)(12 + n); ix[k++] = (uint16_t)(12 + i);
+        }
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL; mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = 18; mh.index_count = 72; mh.flags = FNVPSP_PMDL_FLAG_CHARACTER;
+        FILE *fp = fopen(cone_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&mh, sizeof(mh), 1, fp) == 1);
+        assert(fwrite(v, sizeof(FnvPspVertex), 18, fp) == 18);
+        assert(fwrite(ix, sizeof(uint16_t), 72, fp) == 72);
+        fclose(fp);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", dir);
+    int cone_sl = assets_load_pmdl_cached(&s, "meshes/armor/cone_dress.pmdl");
+    assert(cone_sl >= 0);
+    assert(s.models[cone_sl].is_sliver == 1); /* Cone/sliver NPC dress strictly rejected! */
+
+    /* 2. 32-Hub 2.4km Mojave Landmarks (Goodsprings Cemetery, Primm Pass, Gibson Scrap Yard, 188 Trading Post) */
+    s.mode = MODE_PLAY;
+    int i_cem = find_travel_cell_by_substr(&s, "Cemetery");
+    int i_pp  = find_travel_cell_by_substr(&s, "Primm Pass");
+    int i_gib = find_travel_cell_by_substr(&s, "Gibson");
+    int i_188 = find_travel_cell_by_substr(&s, "188 Trading");
+    assert(i_cem >= 0 && i_pp >= 0 && i_gib >= 0 && i_188 >= 0);
+    assert(engine_travel_to_cell(&s, i_188) == 0);
+    assert(find_actor_by_substr(&s, "VERONICA") >= 0);
+    assert(engine_travel_to_cell(&s, i_gib) == 0);
+    assert(find_actor_by_substr(&s, "GIBSON") >= 0);
+
+    /* 3. 24-Hour Day/Night Cycle & Authentic FNV Wait Menu (hostile block + heal + Hardcore tick!) */
+    assert(s.game_day == 1 && fabsf(s.game_hour - 9.5f) < 0.01f);
+    char clk[32];
+    engine_format_clock(&s, clk, sizeof(clk));
+    assert(strcmp(clk, "DAY 1 09:30 AM") == 0);
+
+    /* Travel to Goodsprings where Joe Cobb & Powder Gangers are hostile */
+    int i_gs = find_travel_cell_by_substr(&s, "Goodsprings");
+    assert(i_gs >= 0 && engine_travel_to_cell(&s, i_gs) == 0);
+    int cobb = find_actor_by_substr(&s, "JOE COBB");
+    int pg   = find_actor_by_substr(&s, "POWDER GANGER");
+    assert(cobb >= 0 && pg >= 0);
+
+    /* Wait MUST be blocked while hostiles are within 20m! */
+    s.player_pos = s.enemies[cobb].pos;
+    assert(wait_execute(&s, 6) == -1);
+
+    /* 4. Persistent World State Memory across RAM, Cell Re-Stream & Save v7! */
+    /* Mark Joe Cobb (named permanent) & Powder Ganger (generic 72h respawn) dead + loot Supply Crate + unlock Chet's Lockbox */
+    uint32_t cobb_key = s.enemies[cobb].persist_key;
+    uint32_t pg_key   = s.enemies[pg].persist_key;
+    world_mem_mark_dead(&s, cobb_key, s.enemies[cobb].name);
+    world_mem_mark_dead(&s, pg_key, s.enemies[pg].name);
+
+    int crate_idx = -1, lockbox_idx = -1;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 5 && strstr(s.props[i].label, "SUPPLY CRATE")) crate_idx = i;
+        if (s.props[i].kind == 5 && strstr(s.props[i].label, "CHET")) lockbox_idx = i;
+    }
+    assert(crate_idx >= 0 && lockbox_idx >= 0);
+    assert(s.props[lockbox_idx].lock_level > 0);
+    world_mem_mark_looted(&s, s.props[crate_idx].persist_key);
+    world_mem_mark_unlocked(&s, s.props[lockbox_idx].persist_key);
+
+    /* Re-stream Goodsprings -> BOTH enemies stay DEAD, Supply Crate stays LOOTED, Lockbox stays UNLOCKED! */
+    world_stream_mojave_if_needed(&s, 1);
+    assert(find_actor_by_substr(&s, "JOE COBB") < 0);
+    assert(find_actor_by_substr(&s, "POWDER GANGER") < 0);
+    int found_crate = 0, found_lockbox = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 5 && strstr(s.props[i].label, "SUPPLY CRATE")) {
+            assert(s.props[i].looted == 1);
+            found_crate = 1;
+        }
+        if (s.props[i].kind == 5 && strstr(s.props[i].label, "CHET")) {
+            assert(s.props[i].lock_level == 0);
+            found_lockbox = 1;
+        }
+    }
+    assert(found_crate && found_lockbox);
+
+    /* Now wait cleanly with no hostiles nearby: verify HP heal, clock rollover & Save v7 persistence! */
+    for (int i = 0; i < s.enemy_count; i++) {
+        if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    }
+    s.player_stats.hp = 100;
+    s.flashlight_on = 1;
+    assert(wait_execute(&s, 16) == 0); /* 09:30 AM + 16h = DAY 2 01:30 AM! */
+    assert(s.game_day == 2 && fabsf(s.game_hour - 1.5f) < 0.05f);
+    assert(s.player_stats.hp == s.player_stats.hp_max);
+
+    const char *sv7 = "/tmp/fnv_v150_test/slot_v7.fnvsav";
+    assert(save_write_slot(&s, sv7) == 0);
+    EngineState s2;
+    engine_init_defaults(&s2);
+    snprintf(s2.save_path, sizeof(s2.save_path), "%s/slot0.fnvsav", dir);
+    assert(save_read_slot(&s2, sv7) == 0);
+    assert(s2.game_day == 2 && fabsf(s2.game_hour - 1.5f) < 0.05f);
+    assert(s2.flashlight_on == 1);
+    assert(find_actor_by_substr(&s2, "JOE COBB") < 0);
+    assert(find_actor_by_substr(&s2, "POWDER GANGER") < 0);
+
+    /* Advance 3 full days (+72h total): Named boss JOE COBB stays dead forever, generic POWDER GANGER respawns! */
+    for (int i = 0; i < s2.enemy_count; i++) {
+        if (s2.enemies[i].is_hostile) s2.enemies[i].active = 0;
+    }
+    assert(wait_execute(&s2, 24) == 0);
+    for (int i = 0; i < s2.enemy_count; i++) if (s2.enemies[i].is_hostile) s2.enemies[i].active = 0;
+    assert(wait_execute(&s2, 24) == 0);
+    for (int i = 0; i < s2.enemy_count; i++) if (s2.enemies[i].is_hostile) s2.enemies[i].active = 0;
+    assert(wait_execute(&s2, 24) == 0);
+    assert(find_actor_by_substr(&s2, "JOE COBB") < 0);      /* Named boss stays permanently dead! */
+    assert(find_actor_by_substr(&s2, "POWDER GANGER") >= 0); /* Generic enemy respawns after 72h! */
+
+    /* 5. Overhauled 3rd-Person Camera: 360-deg walk facing, aim-lock on fire, & interior wall collision pull-in! */
+    engine_enter_interior_id(&s, INT_DOC_MITCHELL, "Doc Mitchell's House");
+    s.player_pos = (Vec3){ -6.9f, 0.0f, 4.7f }; /* Stand right in the SW corner wall! */
+    s.cam_yaw = 0.0f;
+    s.cam_inited = 0;
+    InputState in;
+    memset(&in, 0, sizeof(in));
+    engine_step_simulation(&s, &in, 1.0f / 30.0f);
+    assert(s.cam_eye.x >= -7.60f && s.cam_eye.x <= 7.60f);
+    assert(s.cam_eye.z >= -9.10f && s.cam_eye.z <= 5.20f); /* Zero wall clipping outside Doc Mitchell's room! */
+
+    /* Walk right (+X) while camera faces North (yaw=0): player turns right during exploration, snaps to cam_yaw on fire! */
+    s.player_pos = (Vec3){ 0.0f, 0.0f, 0.0f };
+    s.player_yaw = 0.0f;
+    s.cam_yaw = 0.0f;
+    s.player_aim_timer = 0.0f;
+    memset(&in, 0, sizeof(in));
+    in.move_x = 1.0f;
+    for (int k = 0; k < 15; k++) engine_step_simulation(&s, &in, 0.05f);
+    assert(s.player_yaw > 0.8f); /* Turned smoothly toward +X exploration heading! */
+    memset(&in, 0, sizeof(in));
+    in.fire_held = 1;
+    for (int k = 0; k < 15; k++) engine_step_simulation(&s, &in, 0.05f);
+    assert(fabsf(s.player_yaw) < 0.15f); /* Snapped back to crosshair cam_yaw on fire! */
+
+    engine_free_assets(&s);
+    engine_free_assets(&s2);
+    printf("[PASS] v0.15.0 2.4km 32-Hub Mojave, Cone-Sliver Reject, 24h Day/Night, Wait, RAM+Save v7 World Memory & 3rd-Person Camera\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
     test_v13_below_foot_shard_sanitizer_and_minigames();
     test_v135_media_engine_vfpu_skin_multimat_and_plnd();
     test_v140_rigging_radio_companions_casino_and_26quests();
+    test_v150_world_scale_daynight_wait_persist_and_camera();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

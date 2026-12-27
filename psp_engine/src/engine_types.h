@@ -19,17 +19,20 @@
 #define MAX_LOADED_MODELS 64
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
-#define MAX_FAST_CELLS    36
-#define MAX_DLG_CHOICES   4
-#define MAX_VENDOR_STOCK  14
-#define MAX_ZONES         10
-#define MAX_CAT_MODELS    32
-#define MAX_CAT_TEX       16
-#define SAVE_SLOT_COUNT   4
-#define MAX_COMPANIONS    8
-#define MAX_CASINOS       5
+#define MAX_FAST_CELLS      40
+#define MAX_DLG_CHOICES     4
+#define MAX_VENDOR_STOCK    14
+#define MAX_ZONES           10
+#define MAX_CAT_MODELS      32
+#define MAX_CAT_TEX         16
+#define SAVE_SLOT_COUNT     4
+#define MAX_COMPANIONS      8
+#define MAX_CASINOS         5
+#define MAX_PERSIST_DEAD    256
+#define MAX_PERSIST_PROPS   256
+#define MAX_PERSIST_UNLOCKS 128
 
-#define MOJAVE_WORLD_LIMIT 660.0f
+#define MOJAVE_WORLD_LIMIT  1180.0f
 
 typedef enum GameMode {
     MODE_TITLE = 0,
@@ -285,6 +288,7 @@ typedef struct WorldProp {
     uint8_t  station_kind;  /* 0=none, 1=VigorTester, 2=RobCoTerminal, 3=Campfire, 4=Workbench, 5=ReloadingBench */
     int      model_idx;     /* -1 = sculpted procedural/textured, >=0 = loaded .pmdl */
     int      looted;
+    uint32_t persist_key;   /* Deterministic FNV-1a key for RAM & Save v7 state persistence */
     uint32_t dest_cell_id;  /* for kind == 6 doors */
     uint8_t  interior_id;   /* InteriorId for kind == 6 doors */
     char     label[32];     /* door / container / building display label */
@@ -313,7 +317,8 @@ typedef struct ActorEntity {
     uint8_t       pickpocketed;
     int8_t        faction_id;    /* -1=neutral/creature, else FnvFactionId for disguise system */
     float         planted_bomb_timer; /* >0 = Shady Sands Shuffle reverse-pickpocketed live explosive! */
-    int           model_idx;     /* -1 = procedural rig, >=0 = loaded character .pmdl */
+    uint32_t      persist_key;        /* Deterministic FNV-1a key for persistent deaths across RAM/AutoSaves */
+    int           model_idx;          /* -1 = procedural rig, >=0 = loaded character .pmdl */
     ActorPose     pose;
 } ActorEntity;
 
@@ -528,6 +533,24 @@ typedef struct PickpocketState {
     char status_msg[52];
 } PickpocketState;
 
+typedef struct WaitState {
+    int  active;
+    int  hours;          /* 1..24 in-game hours to wait */
+    char msg[56];
+} WaitState;
+
+typedef struct WorldMemory {
+    uint32_t dead_keys[MAX_PERSIST_DEAD];
+    float    dead_hours[MAX_PERSIST_DEAD]; /* total Mojave hours when slain (72h generic respawn) */
+    uint8_t  dead_perm[MAX_PERSIST_DEAD];  /* 1 = named boss/NPC (permanent), 0 = generic (72h respawn) */
+    int32_t  dead_count;
+    uint32_t looted_keys[MAX_PERSIST_PROPS];
+    int32_t  looted_count;
+    uint32_t unlocked_keys[MAX_PERSIST_UNLOCKS];
+    int32_t  unlocked_count;
+    int32_t  dirty_ops;                    /* RAM <-> AutoSave flush cadence counter */
+} WorldMemory;
+
 typedef struct WorldManifestSummary {
     int      loaded_from_disk;
     uint32_t dlc_mask;
@@ -608,6 +631,9 @@ typedef struct EngineState {
     uint8_t              casino_banned[MAX_CASINOS];
     int                  zone_kills[MAX_ZONES];
     float                time_sec;
+    float                game_hour;        /* 0.0..24.0 Mojave 24-hour solar clock (starts 9.5 = 09:30 AM) */
+    int32_t              game_day;         /* Mojave calendar day counter (starts Day 1) */
+    int                  flashlight_on;    /* Pip-Boy 3000 warm amber wrist flashlight toggle */
     float                fps_smoothed;
     int                  frame_count;
     uint32_t             sky_abgr;
@@ -688,6 +714,11 @@ typedef struct EngineState {
     float                cam_dist;
     Vec3                 cam_eye;
     Vec3                 cam_look;
+    int                  cam_inited;
+    Vec3                 cam_smooth_eye;
+    Vec3                 cam_smooth_look;
+    float                cam_fire_zoom;
+    float                player_aim_timer;
 
     /* Active scene */
     WorldProp            props[MAX_PROPS];
@@ -705,6 +736,8 @@ typedef struct EngineState {
     HackState            hack;
     CraftState           craft;
     PickpocketState      pickpocket;
+    WaitState            wait_ui;
+    WorldMemory          world_mem;
     CompanionMember      companions[MAX_COMPANIONS];
     CompanionWheelState  comp_wheel;
     CasinoState          casino;
@@ -805,6 +838,21 @@ uint8_t world_terrain_splat_layer(const EngineState *s, float x, float z, float 
 int     world_road_proximity(float x, float z);
 void    world_stream_mojave_if_needed(EngineState *s, int force);
 void    world_pos_to_map_uv(float x, float z, int *out_mx, int *out_my);
+
+/* v0.15.0 Day/Night Cycle, Wait Menu & Persistent World State Memory (RAM + Save v7) */
+float    world_total_hours(const EngineState *s);
+void     engine_format_clock(const EngineState *s, char *out, size_t out_sz);
+uint32_t world_entity_key(int loc_id, const char *label, int ordinal);
+int      world_actor_is_named_permanent(const char *name);
+void     world_mem_mark_dead(EngineState *s, uint32_t key, const char *name);
+int      world_mem_is_dead(const EngineState *s, uint32_t key);
+void     world_mem_mark_looted(EngineState *s, uint32_t key);
+int      world_mem_is_looted(const EngineState *s, uint32_t key);
+void     world_mem_mark_unlocked(EngineState *s, uint32_t key);
+int      world_mem_is_unlocked(const EngineState *s, uint32_t key);
+void     wait_open(EngineState *s);
+int      wait_execute(EngineState *s, int hours);
+void     wait_update(EngineState *s, const InputState *in);
 
 /* RPG / Barter / Level-Up / Reputation (engine_rpg.c) */
 void rpg_open_barter(EngineState *s, const char *vendor_name);
@@ -965,6 +1013,7 @@ void engine_gfx_init(void);
 void engine_gfx_shutdown(void);
 void engine_gfx_render_frame(const EngineState *s);
 int  engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, const uint8_t *pix);
+void engine_gfx_pin_tex_slot(int slot);
 void engine_gfx_ensure_surface_textures(EngineState *s);
 void engine_gfx_reset_tex_cache(void);
 void engine_ui_draw_hud(const EngineState *s);

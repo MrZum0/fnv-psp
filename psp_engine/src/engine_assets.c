@@ -218,7 +218,32 @@ static void ptex_measure_avg_rgb(const FnvPspTexHeader *th, const uint8_t *px,
     *out_b = (int)(sb / cnt);
 }
 
-/* quality_mode: 0=any, 1=warm sand ground, 2=bright warm wall/wood/plaster, 3=warm desert rock */
+static int tex_is_non_western_surface(const char *rel) {
+    if (!rel) return 1;
+    return str_contains_ci(rel, "vault") || str_contains_ci(rel, "dungeon") ||
+           str_contains_ci(rel, "metro") || str_contains_ci(rel, "sewer") ||
+           str_contains_ci(rel, "cave") || str_contains_ci(rel, "tech") ||
+           str_contains_ci(rel, "enclave") || str_contains_ci(rel, "brotherhood") ||
+           str_contains_ci(rel, "bunker") || str_contains_ci(rel, "silo") ||
+           str_contains_ci(rel, "office") || str_contains_ci(rel, "cabinet") ||
+           str_contains_ci(rel, "furniture") || str_contains_ci(rel, "clutter") ||
+           str_contains_ci(rel, "door") || str_contains_ci(rel, "sign") ||
+           str_contains_ci(rel, "window") || str_contains_ci(rel, "trim") ||
+           str_contains_ci(rel, "glass") || str_contains_ci(rel, "decal") ||
+           str_contains_ci(rel, "grate") || str_contains_ci(rel, "fence") ||
+           str_contains_ci(rel, "pipe") || str_contains_ci(rel, "machin") ||
+           str_contains_ci(rel, "console") || str_contains_ci(rel, "panel") ||
+           str_contains_ci(rel, "terminal") || str_contains_ci(rel, "neon") ||
+           str_contains_ci(rel, "monitor") || str_contains_ci(rel, "locker") ||
+           str_contains_ci(rel, "crate") || str_contains_ci(rel, "desk") ||
+           str_contains_ci(rel, "table") || str_contains_ci(rel, "chair") ||
+           str_contains_ci(rel, "shelf") || str_contains_ci(rel, "billboard") ||
+           str_contains_ci(rel, "poster") || str_contains_ci(rel, "blood") ||
+           str_contains_ci(rel, "gore") || str_contains_ci(rel, "nuka");
+}
+
+/* quality_mode: 0=any, 1=warm sand ground, 2=warm western wood, 3=warm desert rock,
+ * 4=warm neutral plaster/adobe (NO Vault green!), 5=warm interior hardwood floor, 6=neutral corrugated roof */
 static int upload_ptex_rel_checked(EngineState *s, const char *rel_path, const char *tag, int quality_mode) {
     if (!rel_path || !rel_path[0] || !s->data_dir[0]) return -1;
     char low[256], tp[640];
@@ -244,13 +269,22 @@ static int upload_ptex_rel_checked(EngineState *s, const char *rel_path, const c
         int reject = 0;
         if (quality_mode == 1) {
             /* Warm sunlit Mojave sand ONLY — reject dark gray/charcoal/ash ground! */
-            if (ar < 90 || ag < 74 || ar < ab + 6) reject = 1;
+            if (ar < 95 || ag < 76 || ar < ab + 10) reject = 1;
         } else if (quality_mode == 2) {
-            /* Bright warm wood / plaster / interior wall — reject near-black dark soot */
-            if (ar < 62 && ag < 62) reject = 1;
+            /* Warm weathered Mojave wood siding — reject Vault green/blue/soot/furniture! */
+            if (ar < 72 || ag < 46 || ar < ab + 12 || ag > ar + 8) reject = 1;
         } else if (quality_mode == 3) {
-            /* Warm desert ochre sandstone — reject blood-red cave blobs & near-black */
-            if (ar < 78 || ag < 58 || ar < ab || (ar > ag * 2)) reject = 1;
+            /* Warm desert ochre sandstone — reject blue/red signs, blood-red caves & near-black */
+            if (ar < 84 || ag < 62 || ar < ab + 6 || (ar > ag * 2) || ab > ar) reject = 1;
+        } else if (quality_mode == 4) {
+            /* Warm neutral beige/cream adobe plaster — strictly reject Vault 101 green panels & dark dungeon walls! */
+            if (ar < 115 || ag < 102 || ab < 72 || ag > ar + 6 || ab > ar + 6) reject = 1;
+        } else if (quality_mode == 5) {
+            /* Warm interior hardwood planks — strictly reject black/green grated Vault floors! */
+            if (ar < 76 || ag < 54 || ar < ab + 10 || ag > ar + 6) reject = 1;
+        } else if (quality_mode == 6) {
+            /* Weathered corrugated tin roof — neutral metallic gray/tan, no bright neon/green */
+            if (ar < 64 || ag < 64 || ab < 60 || abs(ar - ab) > 42 || ag > ar + 14) reject = 1;
         }
         if (reject) {
             free(px);
@@ -267,7 +301,10 @@ static int upload_ptex_rel_checked(EngineState *s, const char *rel_path, const c
     int slot = 1;
 #ifdef TARGET_PSP
     slot = engine_gfx_upload_ptex_lru(tag ? tag : low, &th, px);
-    if (slot >= 0) s->manifest.vram_tex_used_bytes += th.data_size;
+    if (slot >= 0) {
+        s->manifest.vram_tex_used_bytes += th.data_size;
+        if (quality_mode > 0) engine_gfx_pin_tex_slot(slot);
+    }
 #else
     (void)tag;
 #endif
@@ -608,9 +645,10 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
 
         float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
         float tx_min = 1e9f, tx_max = -1e9f, tz_min = 1e9f, tz_max = -1e9f;
+        float chx_min = 1e9f, chx_max = -1e9f, chz_min = 1e9f, chz_max = -1e9f;
         float lx_min = 1e9f, lx_max = -1e9f;
-        float ux_min = 1e9f, ux_max = -1e9f, wx_min = 1e9f, wx_max = -1e9f;
-        uint32_t left_cnt = 0, right_cnt = 0, upper_cnt = 0, lower_cnt = 0, active_v_cnt = 0;
+        float wx_min = 1e9f, wx_max = -1e9f;
+        uint32_t left_cnt = 0, right_cnt = 0, upper_cnt = 0, chest_cnt = 0, lower_cnt = 0, active_v_cnt = 0;
         uint8_t *seen_v = (uint8_t *)calloc(vc, 1);
         for (uint32_t t = 0; t < ic; t++) {
             uint16_t vi = idx[t];
@@ -627,9 +665,12 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
                 if (v[vi].z < tz_min) tz_min = v[vi].z;
                 if (v[vi].z > tz_max) tz_max = v[vi].z;
             }
-            if (ny >= 0.64f && ny <= 0.90f) {
-                if (v[vi].x < ux_min) ux_min = v[vi].x;
-                if (v[vi].x > ux_max) ux_max = v[vi].x;
+            if (ny >= 0.68f && ny <= 0.88f) {
+                chest_cnt++;
+                if (v[vi].x < chx_min) chx_min = v[vi].x;
+                if (v[vi].x > chx_max) chx_max = v[vi].x;
+                if (v[vi].z < chz_min) chz_min = v[vi].z;
+                if (v[vi].z > chz_max) chz_max = v[vi].z;
             }
             if (ny >= 0.36f && ny <= 0.56f) {
                 if (v[vi].x < wx_min) wx_min = v[vi].x;
@@ -644,12 +685,16 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         free(seen_v);
         float torso_x = (tx_max > tx_min) ? (tx_max - tx_min) : 0.0f;
         float torso_z = (tz_max > tz_min) ? (tz_max - tz_min) : 0.0f;
+        float chest_x = (chx_max > chx_min) ? (chx_max - chx_min) : 0.0f;
+        float chest_z = (chz_max > chz_min) ? (chz_max - chz_min) : 0.0f;
         float leg_x   = (lx_max > lx_min) ? (lx_max - lx_min) : 0.0f;
         float waist_w = (wx_max > wx_min) ? (wx_max - wx_min) : (ey * 0.28f);
         m->torso_width = (waist_w > ey * 0.15f) ? waist_w : (ey * 0.28f);
-        (void)ux_min; (void)ux_max;
+        /* v0.15.0: Reject tapered cone/dress/cloak NPC slivers whose upper chest/shoulders collapse! */
         if (active_v_cnt < 16u || ic < 48u ||
             torso_x < ey * 0.22f || torso_z < ey * 0.085f || leg_x < ey * 0.14f ||
+            chest_cnt < active_v_cnt / 12u || chest_x < ey * 0.24f ||
+            chest_x < leg_x * 0.72f || chest_z < ey * 0.08f ||
             left_cnt < active_v_cnt / 7u || right_cnt < active_v_cnt / 7u ||
             upper_cnt < active_v_cnt / 6u || lower_cnt < active_v_cnt / 10u) {
             m->is_sliver = 1;
@@ -886,6 +931,10 @@ void assets_load_catalogs(EngineState *s) {
                 continue;
             }
             if (strcmp(tag, "CHAR") == 0) {
+                if (str_contains_ci(rel, "dress") || str_contains_ci(rel, "gown") ||
+                    str_contains_ci(rel, "robe") || str_contains_ci(rel, "skirt") ||
+                    str_contains_ci(rel, "cape") || str_contains_ci(rel, "apron") ||
+                    str_contains_ci(rel, "cloak")) continue;
                 int prio = str_contains_ci(rel, "vault21") || str_contains_ci(rel, "vaultsuit") ||
                            str_contains_ci(rel, "courier") || str_contains_ci(rel, "outfitm") ||
                            str_contains_ci(rel, "ncr") || str_contains_ci(rel, "ranger") ||
@@ -899,12 +948,23 @@ void assets_load_catalogs(EngineState *s) {
                            str_contains_ci(rel, "scorp");
                 cat_push_str(s->catalog.crea_models, &s->catalog.crea_count, MAX_CAT_MODELS, rel, prio);
             } else if (strcmp(tag, "ARCH") == 0) {
+                if (str_contains_ci(rel, "vault") || str_contains_ci(rel, "dungeon") ||
+                    str_contains_ci(rel, "cave") || str_contains_ci(rel, "metro") ||
+                    str_contains_ci(rel, "sewer") || str_contains_ci(rel, "interior")) continue;
                 int prio = str_contains_ci(rel, "goodsprings") || str_contains_ci(rel, "saloon") ||
                            str_contains_ci(rel, "house") || str_contains_ci(rel, "motel") ||
-                           str_contains_ci(rel, "shack") || str_contains_ci(rel, "casino") ||
-                           str_contains_ci(rel, "store") || str_contains_ci(rel, "building");
+                           str_contains_ci(rel, "shack") || str_contains_ci(rel, "ranch") ||
+                           str_contains_ci(rel, "store") || str_contains_ci(rel, "cabin");
                 cat_push_str(s->catalog.arch_models, &s->catalog.arch_count, MAX_CAT_MODELS, rel, prio);
             } else if (strcmp(tag, "WEAP") == 0) {
+                if (str_contains_ci(rel, "ammo") || str_contains_ci(rel, "clip") ||
+                    str_contains_ci(rel, "mag") || str_contains_ci(rel, "case") ||
+                    str_contains_ci(rel, "box") || str_contains_ci(rel, "casing") ||
+                    str_contains_ci(rel, "shell") || str_contains_ci(rel, "projectile") ||
+                    str_contains_ci(rel, "missile") || str_contains_ci(rel, "mine") ||
+                    str_contains_ci(rel, "bomb") || str_contains_ci(rel, "scope") ||
+                    str_contains_ci(rel, "silencer") || str_contains_ci(rel, "mod") ||
+                    str_contains_ci(rel, "crate") || str_contains_ci(rel, "rack")) continue;
                 int prio = str_contains_ci(rel, "9mm") || str_contains_ci(rel, "varmint") ||
                            str_contains_ci(rel, "caravan") || str_contains_ci(rel, "shotgun") ||
                            str_contains_ci(rel, "laser") || str_contains_ci(rel, "sniper") ||
@@ -912,8 +972,14 @@ void assets_load_catalogs(EngineState *s) {
                            str_contains_ci(rel, "powerfist");
                 cat_push_str(s->catalog.weap_models, &s->catalog.weap_count, 16, rel, prio);
             } else if (strcmp(tag, "FLORA") == 0) {
-                int prio = str_contains_ci(rel, "cactus") || str_contains_ci(rel, "joshua") ||
-                           str_contains_ci(rel, "yucca") || str_contains_ci(rel, "prickly");
+                if (str_contains_ci(rel, "yucca") || str_contains_ci(rel, "joshua") ||
+                    str_contains_ci(rel, "agave") || str_contains_ci(rel, "bush") ||
+                    str_contains_ci(rel, "shrub") || str_contains_ci(rel, "fern") ||
+                    str_contains_ci(rel, "grass") || str_contains_ci(rel, "leaf") ||
+                    str_contains_ci(rel, "plant") || str_contains_ci(rel, "vine") ||
+                    str_contains_ci(rel, "tree") || str_contains_ci(rel, "flower") ||
+                    str_contains_ci(rel, "weed")) continue;
+                int prio = str_contains_ci(rel, "saguaro") || str_contains_ci(rel, "cactus");
                 cat_push_str(s->catalog.flora_models, &s->catalog.flora_count, 16, rel, prio);
             } else if (strcmp(tag, "FURN") == 0) {
                 int prio = str_contains_ci(rel, "desk") || str_contains_ci(rel, "bed") ||
@@ -957,16 +1023,21 @@ void assets_load_catalogs(EngineState *s) {
                            str_contains_ci(rel, "sand") || str_contains_ci(rel, "nv_dirt");
                 cat_push_str(s->catalog.tex_ground, &s->catalog.tex_ground_count, MAX_CAT_TEX, rel, prio);
             } else if (strcmp(tag, "WOOD") == 0 || strcmp(tag, "ARCH") == 0) {
-                int prio = str_contains_ci(rel, "saloon") || str_contains_ci(rel, "wood") ||
-                           str_contains_ci(rel, "plank") || str_contains_ci(rel, "siding");
+                if (tex_is_non_western_surface(rel)) continue;
+                int prio = str_contains_ci(rel, "saloon") || str_contains_ci(rel, "siding") ||
+                           str_contains_ci(rel, "shack") || str_contains_ci(rel, "plank");
                 cat_push_str(s->catalog.tex_arch, &s->catalog.tex_arch_count, MAX_CAT_TEX, rel, prio);
             } else if (strcmp(tag, "PLASTER") == 0) {
-                cat_push_str(s->catalog.tex_plaster, &s->catalog.tex_plaster_count, 16, rel, str_contains_ci(rel, "plaster") || str_contains_ci(rel, "stucco"));
+                if (tex_is_non_western_surface(rel)) continue;
+                cat_push_str(s->catalog.tex_plaster, &s->catalog.tex_plaster_count, 16, rel, str_contains_ci(rel, "plaster") || str_contains_ci(rel, "stucco") || str_contains_ci(rel, "adobe"));
             } else if (strcmp(tag, "FLOOR") == 0) {
-                cat_push_str(s->catalog.tex_floor, &s->catalog.tex_floor_count, 16, rel, str_contains_ci(rel, "wood") || str_contains_ci(rel, "plank") || str_contains_ci(rel, "floor"));
+                if (tex_is_non_western_surface(rel)) continue;
+                cat_push_str(s->catalog.tex_floor, &s->catalog.tex_floor_count, 16, rel, str_contains_ci(rel, "wood") || str_contains_ci(rel, "plank") || str_contains_ci(rel, "hardwood"));
             } else if (strcmp(tag, "ROCK") == 0) {
+                if (tex_is_non_western_surface(rel)) continue;
                 cat_push_str(s->catalog.tex_rock, &s->catalog.tex_rock_count, 16, rel, str_contains_ci(rel, "canyon") || str_contains_ci(rel, "sandstone") || str_contains_ci(rel, "rock"));
             } else if (strcmp(tag, "METAL") == 0) {
+                if (tex_is_non_western_surface(rel)) continue;
                 cat_push_str(s->catalog.tex_metal, &s->catalog.tex_metal_count, 16, rel, str_contains_ci(rel, "roof") || str_contains_ci(rel, "corrugated") || str_contains_ci(rel, "tin"));
             } else if (strcmp(tag, "CHAR") == 0) {
                 int prio = str_contains_ci(rel, "vault") || str_contains_ci(rel, "outfit") ||
@@ -987,12 +1058,12 @@ void assets_load_catalogs(EngineState *s) {
     }
     if (s->plaster_tex_slot < 0) {
         for (int i = 0; s->plaster_tex_slot < 0 && i < s->catalog.tex_plaster_count; i++) {
-            s->plaster_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_plaster[i], "retail_plaster", 2);
+            s->plaster_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_plaster[i], "retail_plaster", 4);
         }
     }
     if (s->floor_tex_slot < 0) {
         for (int i = 0; s->floor_tex_slot < 0 && i < s->catalog.tex_floor_count; i++) {
-            s->floor_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_floor[i], "retail_floor", 2);
+            s->floor_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_floor[i], "retail_floor", 5);
         }
     }
     if (s->rock_tex_slot < 0) {
@@ -1002,7 +1073,7 @@ void assets_load_catalogs(EngineState *s) {
     }
     if (s->roof_tex_slot < 0) {
         for (int i = 0; s->roof_tex_slot < 0 && i < s->catalog.tex_metal_count; i++) {
-            s->roof_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_metal[i], "retail_roof", 2);
+            s->roof_tex_slot = upload_ptex_rel_checked(s, s->catalog.tex_metal[i], "retail_roof", 6);
         }
     }
     if (s->char_tex_slot < 0) {
@@ -1044,7 +1115,10 @@ void assets_load_catalogs(EngineState *s) {
             }
 #ifdef TARGET_PSP
             s->ground_tex_slot = engine_gfx_upload_ptex_lru("mojave_ground", &s->ground_tex_hdr, s->ground_tex_data);
-            if (s->ground_tex_slot >= 0) s->manifest.vram_tex_used_bytes += s->ground_tex_hdr.data_size;
+            if (s->ground_tex_slot >= 0) {
+                s->manifest.vram_tex_used_bytes += s->ground_tex_hdr.data_size;
+                engine_gfx_pin_tex_slot(s->ground_tex_slot);
+            }
 #else
             s->ground_tex_slot = 0;
 #endif
@@ -1134,7 +1208,8 @@ void assets_populate_travel_defaults(EngineState *s) {
         "Nelson (Legion)",      "Camp Forlorn Hope",    "Hoover Dam",
         "The Fort (Caesar)",    "Camp Golf (Rangers)",  "Black Mountain Radio",
         "Hidden Valley (BoS)",  "Camp McCarran (NCR)",  "Nellis AFB (Boomers)",
-        "Red Rock & Jacobstown"
+        "Red Rock & Jacobstown","Goodsprings Cemetery", "Primm Pass",
+        "Gibson Scrap Yard",    "188 Trading Post"
     };
     for (uint32_t i = 0; i < FNV_RS_MOJAVE_HUB_COUNT && s->travel_cell_count < MAX_FAST_CELLS; i++) {
         RsHubMeta hm;
@@ -1334,12 +1409,34 @@ static int load_catalog_match(EngineState *s, char arr[][96], int count,
             }
         }
     }
-    if (count > 0) {
-        int start = (fallback_idx >= 0) ? (fallback_idx % count) : 0;
+    if (count > 0 && fallback_idx >= 0) {
+        int start = fallback_idx % count;
         for (int n = 0; n < count; n++) {
             int idx = (start + n) % count;
             int slot = assets_load_pmdl_cached(s, arr[idx]);
             if (slot >= 0 && (!require_body || !s->models[slot].is_sliver)) return slot;
+        }
+    }
+    return -1;
+}
+
+static int load_elongated_weap_match(EngineState *s, char arr[][96], int count,
+                                     const char *const *keywords, int kw_count) {
+    for (int k = 0; k < kw_count; k++) {
+        for (int i = 0; i < count; i++) {
+            if (!str_contains_ci(arr[i], keywords[k])) continue;
+            int slot = assets_load_pmdl_cached(s, arr[i]);
+            if (slot < 0 || s->models[slot].is_sliver) continue;
+            const LoadedModel *wm = &s->models[slot];
+            float wx = wm->bounds_max[0] - wm->bounds_min[0];
+            float wy = wm->bounds_max[1] - wm->bounds_min[1];
+            float wz = wm->bounds_max[2] - wm->bounds_min[2];
+            float a = wx, b = wy, c = wz;
+            if (a < b) { float t = a; a = b; b = t; }
+            if (b < c) { float t = b; b = c; c = t; }
+            if (a < b) { float t = a; a = b; b = t; }
+            /* Reject square ammo boxes / magazine bricks; require genuine elongated gun/blade! */
+            if (b > 1e-4f && a >= b * 1.45f) return slot;
         }
     }
     return -1;
@@ -1439,24 +1536,27 @@ void assets_preload_core_models(EngineState *s) {
     if (m_courier < 0) m_courier = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kCourierKw, 5, 0, 1);
     if (m_courier < 0) m_courier = m_raider;
 
+    /* Never blindly pick unverified random catalog slots for Doc Mitchell / Settlers / NCR / Benny!
+     * Only accept verified keyword matches that pass the strict chest/shoulder width test;
+     * otherwise cleanly inherit the verified full-body Courier humanoid textured per NPC archetype! */
     int m_doc = try_load_valid_body_pmdl(s, kDoctorPaths, 4);
-    if (m_doc < 0) m_doc = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kDocKw, 5, 1, 1);
+    if (m_doc < 0) m_doc = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kDocKw, 5, -1, 1);
     int m_set = try_load_valid_body_pmdl(s, kSettlerPaths, 4);
-    if (m_set < 0) m_set = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kSetKw, 5, 3, 1);
+    if (m_set < 0) m_set = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kSetKw, 5, -1, 1);
     int m_ncr = try_load_valid_body_pmdl(s, kNcrPaths, 3);
-    if (m_ncr < 0) m_ncr = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kNcrKw, 4, 4, 1);
+    if (m_ncr < 0) m_ncr = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kNcrKw, 4, -1, 1);
 
     int m_sec = try_load_valid_body_pmdl(s, kSecuritronPaths, 5);
-    if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 4, 0, 0);
+    if (m_sec < 0) m_sec = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kSecKw, 4, -1, 0);
     int m_eye = try_load_valid_body_pmdl(s, kEyebotPaths, 3);
     if (m_eye < 0) m_eye = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kEyeKw, 2, -1, 0);
     int m_dog = try_load_valid_body_pmdl(s, kCyberdogPaths, 3);
     if (m_dog < 0) m_dog = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kDogKw, 4, -1, 0);
 
     int m_benny = try_load_valid_body_pmdl(s, kBennyPaths, 3);
-    if (m_benny < 0) m_benny = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kBennyKw, 4, 2, 1);
+    if (m_benny < 0) m_benny = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kBennyKw, 4, -1, 1);
 
-    int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 4, 1, 0);
+    int m_crea = load_catalog_match(s, s->catalog.crea_models, s->catalog.crea_count, kCreaKw, 4, -1, 0);
 
     s->cached_courier_slot  = m_courier;
     s->cached_doctor_slot   = (m_doc >= 0) ? m_doc : m_courier;
@@ -1469,7 +1569,7 @@ void assets_preload_core_models(EngineState *s) {
     s->cached_eyebot_slot   = m_eye;
     s->cached_cyberdog_slot = m_dog;
 
-    /* Preload real retail FNV weapon .pmdl meshes (pistol, rifle, shotgun, laser, sniper, melee, unarmed, smg)! */
+    /* Preload real elongated retail FNV weapon .pmdl meshes (rejects ammo boxes & square bricks!) */
     for (int i = 0; i < 8; i++) s->cached_weap_slots[i] = -1;
     static const char *const kW0[] = { "9mm", "pistol", "10mm", "maria", "357" };
     static const char *const kW1[] = { "varmint", "service", "hunting", "repeater", "carbine", "rifle" };
@@ -1479,26 +1579,31 @@ void assets_preload_core_models(EngineState *s) {
     static const char *const kW5[] = { "machete", "knife", "blade", "bat" };
     static const char *const kW6[] = { "powerfist", "fist", "glove" };
     static const char *const kW7[] = { "smg", "submachine", "9mmsmg" };
-    s->cached_weap_slots[0] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW0, 5, -1, 0);
-    s->cached_weap_slots[1] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW1, 6, -1, 0);
-    s->cached_weap_slots[2] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW2, 2, -1, 0);
-    s->cached_weap_slots[3] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW3, 3, -1, 0);
-    s->cached_weap_slots[4] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW4, 3, -1, 0);
-    s->cached_weap_slots[5] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW5, 4, -1, 0);
-    s->cached_weap_slots[6] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW6, 3, -1, 0);
-    s->cached_weap_slots[7] = load_catalog_match(s, s->catalog.weap_models, s->catalog.weap_count, kW7, 3, -1, 0);
+    s->cached_weap_slots[0] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW0, 5);
+    s->cached_weap_slots[1] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW1, 6);
+    s->cached_weap_slots[2] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW2, 2);
+    s->cached_weap_slots[3] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW3, 3);
+    s->cached_weap_slots[4] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW4, 3);
+    s->cached_weap_slots[5] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW5, 4);
+    s->cached_weap_slots[6] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW6, 3);
+    s->cached_weap_slots[7] = load_elongated_weap_match(s, s->catalog.weap_models, s->catalog.weap_count, kW7, 3);
 
     s->cached_arch_count = 0;
     for (int i = 0; i < s->catalog.arch_count && s->cached_arch_count < 6; i++) {
-        int sl = assets_load_pmdl_cached(s, s->catalog.arch_models[i]);
+        const char *ap = s->catalog.arch_models[i];
+        /* Only bind genuine western exterior buildings onto town hubs (never dungeon/vault rooms!) */
+        if (!str_contains_ci(ap, "goodsprings") && !str_contains_ci(ap, "saloon") &&
+            !str_contains_ci(ap, "shack") && !str_contains_ci(ap, "house") &&
+            !str_contains_ci(ap, "store") && !str_contains_ci(ap, "motel") &&
+            !str_contains_ci(ap, "ranch") && !str_contains_ci(ap, "cabin")) continue;
+        int sl = assets_load_pmdl_cached(s, ap);
         if (sl >= 0 && !s->models[sl].is_sliver) {
             const LoadedModel *am = &s->models[sl];
             float ax = am->bounds_max[0] - am->bounds_min[0];
             float ay = am->bounds_max[1] - am->bounds_min[1];
             float az = am->bounds_max[2] - am->bounds_min[2];
             float mx = (ax > az) ? ax : az;
-            /* Accept volumetric 3D structures (reject flat wall panels / signboards / floor tiles!) */
-            if (mx > 1e-3f && ay >= mx * 0.22f && ax >= mx * 0.30f && az >= mx * 0.30f && am->hdr.index_count >= 72u) {
+            if (mx > 1e-3f && ay >= mx * 0.25f && ax >= mx * 0.35f && az >= mx * 0.35f && am->hdr.index_count >= 96u) {
                 s->cached_arch_slots[s->cached_arch_count++] = sl;
             }
         }
@@ -1507,7 +1612,14 @@ void assets_preload_core_models(EngineState *s) {
     for (int i = 0; i < s->catalog.flora_count && s->cached_flora_count < 4; i++) {
         int sl = assets_load_pmdl_cached(s, s->catalog.flora_models[i]);
         if (sl >= 0 && !s->models[sl].is_sliver) {
-            s->cached_flora_slots[s->cached_flora_count++] = sl;
+            const LoadedModel *fm = &s->models[sl];
+            float fx = fm->bounds_max[0] - fm->bounds_min[0];
+            float fy = fm->bounds_max[1] - fm->bounds_min[1];
+            float fz = fm->bounds_max[2] - fm->bounds_min[2];
+            /* Require solid tall vertical cactus proportions (reject wide opaque alpha-card bushes!) */
+            if (fx > 1e-3f && fz > 1e-3f && fy >= fx * 1.25f && fy >= fz * 1.25f) {
+                s->cached_flora_slots[s->cached_flora_count++] = sl;
+            }
         }
     }
     s->cached_furn_count = 0;

@@ -6,6 +6,7 @@
 #include <pspdisplay.h>
 #include <pspge.h>
 #include <pspkernel.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,19 +17,21 @@
 #define SCR_HEIGHT    272
 #define VRAM_FB_Z_END (BUF_WIDTH * SCR_HEIGHT * 6)
 #define VRAM_TOTAL    (2 * 1024 * 1024)
-#define MAX_TEX_SLOTS 48
+#define MAX_TEX_SLOTS 256
 
-/* Subtle Mojave atmospheric distance fog defaults (tuned for crisp towns & vast vista!) */
-#define EXT_FOG_NEAR  52.0f
-#define EXT_FOG_FAR   134.0f
-#define EXT_CULL_DIST 138.0f
+/* Atmospheric Mojave distance fog defaults (clearly visible desert haze, crisp towns!) */
+#define EXT_FOG_NEAR  28.0f
+#define EXT_FOG_FAR   82.0f
+#define EXT_CULL_DIST 88.0f
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[262144];
 
 typedef struct VramTexSlot {
     int       used;
+    int       pinned;
+    int       in_ram;
     uint32_t  last_use;
-    char      tag[32];
+    char      tag[96];
     void     *vram_ptr;
     void     *clut_ptr;
     void     *mip_ptrs[3];
@@ -80,47 +83,82 @@ static const ColorVert kUnitCube[36] = {
 };
 
 void engine_gfx_reset_tex_cache(void) {
+    for (int i = 0; i < MAX_TEX_SLOTS; i++) {
+        if (g_tex_slots[i].used && g_tex_slots[i].in_ram && g_tex_slots[i].vram_ptr) {
+            free(g_tex_slots[i].vram_ptr);
+        }
+    }
     memset(g_tex_slots, 0, sizeof(g_tex_slots));
     memset(&g_tcache, 0, sizeof(g_tcache));
     g_vram_cursor = (VRAM_FB_Z_END + 15u) & ~15u;
     g_lru_tick = 1;
 }
 
+void engine_gfx_pin_tex_slot(int slot) {
+    if (slot >= 0 && slot < MAX_TEX_SLOTS && g_tex_slots[slot].used) {
+        g_tex_slots[slot].pinned = 1;
+    }
+}
+
 int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, const uint8_t *pix) {
     if (!hdr || !pix || hdr->data_size == 0) return -1;
     uint32_t aligned = (hdr->data_size + 15u) & ~15u;
+    char key[96];
+    snprintf(key, sizeof(key), "%.95s", tag ? tag : "tex");
 
     for (int i = 0; i < MAX_TEX_SLOTS; i++) {
-        if (g_tex_slots[i].used && tag && strcmp(g_tex_slots[i].tag, tag) == 0) {
+        if (g_tex_slots[i].used && strcmp(g_tex_slots[i].tag, key) == 0) {
             g_tex_slots[i].last_use = g_lru_tick++;
             return i;
         }
     }
 
     int slot = -1;
+    int in_ram = 0;
     uint8_t *dst = NULL;
     uint8_t *vram_base = (uint8_t *)sceGeEdramGetAddr();
 
-    if (g_vram_cursor + aligned <= VRAM_TOTAL) {
-        for (int i = 0; i < MAX_TEX_SLOTS; i++) {
-            if (!g_tex_slots[i].used) { slot = i; break; }
-        }
-        if (slot >= 0) {
+    /* 1. Find an unused slot in the 256-slot texture table (EDRAM first, Main RAM overflow on MEMSIZE=1!) */
+    for (int i = 0; i < MAX_TEX_SLOTS; i++) {
+        if (!g_tex_slots[i].used) { slot = i; break; }
+    }
+    if (slot >= 0) {
+        if (g_vram_cursor + aligned <= VRAM_TOTAL) {
             dst = vram_base + g_vram_cursor;
             g_vram_cursor += aligned;
+            in_ram = 0;
+        } else {
+            /* 64MB PSP-2000/3000 Main RAM overflow: 16-byte aligned swizzled GE textures NEVER evict EDRAM! */
+            dst = (uint8_t *)memalign(16, aligned);
+            if (!dst) return -1;
+            in_ram = 1;
         }
-    }
-
-    if (slot < 0) {
+    } else {
+        /* 2. Only if ALL 256 slots are full, evict oldest UNPINNED slot (core world/road/rock/NPC slots are immune!) */
         uint32_t oldest = 0xFFFFFFFFu;
         for (int i = 0; i < MAX_TEX_SLOTS; i++) {
-            if (g_tex_slots[i].used && g_tex_slots[i].bytes >= aligned && g_tex_slots[i].last_use < oldest) {
+            if (!g_tex_slots[i].used || g_tex_slots[i].pinned) continue;
+            if (!g_tex_slots[i].in_ram && g_tex_slots[i].bytes < aligned) continue;
+            if (g_tex_slots[i].last_use < oldest) {
                 oldest = g_tex_slots[i].last_use;
                 slot = i;
             }
         }
         if (slot < 0) return -1;
-        dst = (uint8_t *)g_tex_slots[slot].vram_ptr;
+        if (g_tex_slots[slot].in_ram) {
+            if (g_tex_slots[slot].bytes < aligned) {
+                free(g_tex_slots[slot].vram_ptr);
+                dst = (uint8_t *)memalign(16, aligned);
+                if (!dst) { g_tex_slots[slot].used = 0; g_tex_slots[slot].vram_ptr = NULL; return -1; }
+                g_tex_slots[slot].bytes = aligned;
+            } else {
+                dst = (uint8_t *)g_tex_slots[slot].vram_ptr;
+            }
+            in_ram = 1;
+        } else {
+            dst = (uint8_t *)g_tex_slots[slot].vram_ptr;
+            in_ram = 0;
+        }
     }
 
     memcpy(dst, pix, hdr->data_size);
@@ -128,8 +166,9 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
 
     VramTexSlot *t = &g_tex_slots[slot];
     t->used = 1;
+    t->in_ram = in_ram;
     t->last_use = g_lru_tick++;
-    snprintf(t->tag, sizeof(t->tag), "%.31s", tag ? tag : "tex");
+    snprintf(t->tag, sizeof(t->tag), "%.95s", key);
     t->vram_ptr = dst;
     t->format = hdr->format;
     t->swizzled = hdr->swizzled;
@@ -332,7 +371,9 @@ static int upload_proc_clut8_128(const char *tag, int kind) {
     th.mip_levels = 1;
     th.flags = FNVPSP_PTEX_FLAG_SWIZZLED | FNVPSP_PTEX_FLAG_HAS_CLUT;
     th.data_size = sizeof(buf);
-    return engine_gfx_upload_ptex_lru(tag, &th, buf);
+    int slot = engine_gfx_upload_ptex_lru(tag, &th, buf);
+    engine_gfx_pin_tex_slot(slot);
+    return slot;
 }
 
 void engine_gfx_ensure_surface_textures(EngineState *s) {
@@ -348,6 +389,18 @@ void engine_gfx_ensure_surface_textures(EngineState *s) {
     if (s->metal_tex_slot   < 0) s->metal_tex_slot   = upload_proc_clut8_128("proc_metal",   7);
     if (s->road_tex_slot    < 0) s->road_tex_slot    = upload_proc_clut8_128("proc_road",    8);
     if (s->cactus_tex_slot  < 0) s->cactus_tex_slot  = upload_proc_clut8_128("proc_cactus",  9);
+    engine_gfx_pin_tex_slot(s->ground_tex_slot);
+    engine_gfx_pin_tex_slot(s->dirt_tex_slot);
+    engine_gfx_pin_tex_slot(s->world_tex_slot);
+    engine_gfx_pin_tex_slot(s->plaster_tex_slot);
+    engine_gfx_pin_tex_slot(s->floor_tex_slot);
+    engine_gfx_pin_tex_slot(s->roof_tex_slot);
+    engine_gfx_pin_tex_slot(s->rock_tex_slot);
+    engine_gfx_pin_tex_slot(s->fabric_tex_slot);
+    engine_gfx_pin_tex_slot(s->metal_tex_slot);
+    engine_gfx_pin_tex_slot(s->road_tex_slot);
+    engine_gfx_pin_tex_slot(s->cactus_tex_slot);
+    engine_gfx_pin_tex_slot(s->char_tex_slot);
     static const char *const kNpcTags[6] = {
         "npc_vault", "npc_doc", "npc_settler", "npc_ncr", "npc_powder", "npc_benny"
     };
@@ -355,6 +408,7 @@ void engine_gfx_ensure_surface_textures(EngineState *s) {
         if (s->npc_tex_slots[i] < 0) {
             s->npc_tex_slots[i] = upload_proc_clut8_128(kNpcTags[i], 10 + i);
         }
+        engine_gfx_pin_tex_slot(s->npc_tex_slots[i]);
     }
 }
 
@@ -389,6 +443,101 @@ static uint32_t mul_color(uint32_t abgr, float shade) {
     if (g > 255) g = 255;
     if (b > 255) b = 255;
     return (abgr & 0xFF000000u) | (b << 16) | (g << 8) | r;
+}
+
+static uint32_t lerp_abgr(uint32_t a, uint32_t b, float t) {
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    uint32_t ar = a & 0xFFu, ag = (a >> 8) & 0xFFu, ab = (a >> 16) & 0xFFu;
+    uint32_t br = b & 0xFFu, bg = (b >> 8) & 0xFFu, bb = (b >> 16) & 0xFFu;
+    uint32_t rr = (uint32_t)((float)ar + ((float)br - (float)ar) * t);
+    uint32_t rg = (uint32_t)((float)ag + ((float)bg - (float)ag) * t);
+    uint32_t rb = (uint32_t)((float)ab + ((float)bb - (float)ab) * t);
+    return 0xFF000000u | (rb << 16) | (rg << 8) | rr;
+}
+
+typedef struct MojaveDayLight {
+    uint32_t horiz;
+    uint32_t mid;
+    uint32_t zenith;
+    uint32_t mesa;
+    uint32_t ambient;
+    uint32_t sun_col;
+    float    world_shade; /* Overall exterior terrain/building illumination multiplier */
+    float    sun_elev;    /* 0..1 above horizon */
+    float    star_alpha;  /* >0 at night */
+} MojaveDayLight;
+
+static void eval_mojave_daylight(const EngineState *s, MojaveDayLight *out) {
+    float h = s ? s->game_hour : 9.5f;
+    while (h < 0.0f) h += 24.0f;
+    while (h >= 24.0f) h -= 24.0f;
+
+    /* 6-Phase 24-Hour Mojave Desert Sky & Lighting Palette (ABGR) */
+    const uint32_t n_hor = 0xFF3E2C22u, n_mid = 0xFF2E1E16u, n_zen = 0xFF1C100Au;
+    const uint32_t d_hor = 0xFF68A6ECu, d_mid = 0xFF7286C6u, d_zen = 0xFF6A4E3Au;
+    const uint32_t m_hor = 0xFF8AB4D8u, m_mid = 0xFF98B4CEu, m_zen = 0xFFC2905Cu;
+    const uint32_t s_hor = 0xFF4A8EE8u, s_mid = 0xFF5C6AC4u, s_zen = 0xFF623834u;
+    const uint32_t t_hor = 0xFF523A32u, t_mid = 0xFF422C24u, t_zen = 0xFF2C1A14u;
+
+    if (h < 5.0f) {
+        out->horiz = n_hor; out->mid = n_mid; out->zenith = n_zen;
+        out->world_shade = 0.50f; out->sun_elev = 0.0f; out->star_alpha = 1.0f;
+    } else if (h < 7.0f) {
+        float k = (h - 5.0f) * 0.5f;
+        out->horiz = lerp_abgr(n_hor, d_hor, k);
+        out->mid   = lerp_abgr(n_mid, d_mid, k);
+        out->zenith= lerp_abgr(n_zen, d_zen, k);
+        out->world_shade = 0.50f + 0.32f * k;
+        out->sun_elev = k * 0.35f;
+        out->star_alpha = 1.0f - k;
+    } else if (h < 9.0f) {
+        float k = (h - 7.0f) * 0.5f;
+        out->horiz = lerp_abgr(d_hor, m_hor, k);
+        out->mid   = lerp_abgr(d_mid, m_mid, k);
+        out->zenith= lerp_abgr(d_zen, m_zen, k);
+        out->world_shade = 0.82f + 0.18f * k;
+        out->sun_elev = 0.35f + 0.45f * k;
+        out->star_alpha = 0.0f;
+    } else if (h < 17.0f) {
+        out->horiz = m_hor; out->mid = m_mid; out->zenith = m_zen;
+        out->world_shade = 1.00f;
+        out->sun_elev = 0.80f + 0.20f * sinf(((h - 9.0f) / 8.0f) * 3.1415926f);
+        out->star_alpha = 0.0f;
+    } else if (h < 19.2f) {
+        float k = (h - 17.0f) / 2.2f;
+        out->horiz = lerp_abgr(m_hor, s_hor, k);
+        out->mid   = lerp_abgr(m_mid, s_mid, k);
+        out->zenith= lerp_abgr(m_zen, s_zen, k);
+        out->world_shade = 1.00f - 0.22f * k;
+        out->sun_elev = 0.72f * (1.0f - k);
+        out->star_alpha = k * 0.25f;
+    } else if (h < 21.2f) {
+        float k = (h - 19.2f) / 2.0f;
+        out->horiz = lerp_abgr(s_hor, t_hor, k);
+        out->mid   = lerp_abgr(s_mid, t_mid, k);
+        out->zenith= lerp_abgr(s_zen, t_zen, k);
+        out->world_shade = 0.78f - 0.26f * k;
+        out->sun_elev = 0.0f;
+        out->star_alpha = 0.25f + 0.75f * k;
+    } else {
+        float k = (h - 21.2f) / 2.8f;
+        if (k > 1.0f) k = 1.0f;
+        out->horiz = lerp_abgr(t_hor, n_hor, k);
+        out->mid   = lerp_abgr(t_mid, n_mid, k);
+        out->zenith= lerp_abgr(t_zen, n_zen, k);
+        out->world_shade = 0.52f - 0.02f * k;
+        out->sun_elev = 0.0f;
+        out->star_alpha = 1.0f;
+    }
+
+    if (s && s->flashlight_on && out->world_shade < 0.74f) {
+        out->world_shade = 0.74f; /* Pip-Boy 3000 warm wrist light brightens dark Mojave nights! */
+    }
+    out->mesa    = mul_color(out->horiz, 0.74f);
+    out->ambient = lerp_abgr(0xFF5E5650u, 0xFFB0A89Eu, (out->world_shade - 0.45f) / 0.55f);
+    out->sun_col = (out->star_alpha > 0.6f) ? 0xFFA8A098u :
+                   ((h >= 16.8f && h <= 19.6f) ? 0xFF88BEFFu : 0xFFFCEFE2u);
 }
 
 static void draw_box_local(Vec3 pos, Vec3 scale, float rx, float ry, uint32_t base_abgr) {
@@ -521,7 +670,7 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
         float wy = wm->bounds_max[1] - wm->bounds_min[1];
         float wz = wm->bounds_max[2] - wm->bounds_min[2];
         float max_e = fmaxf(wx, fmaxf(wy, wz));
-        float target_len = (wcat == 4) ? 0.85f : ((wcat == 1 || wcat == 2 || wcat == 3) ? 0.64f : 0.34f);
+        float target_len = (wcat == 4) ? 0.78f : ((wcat == 1 || wcat == 2 || wcat == 3) ? 0.58f : 0.28f);
         float wnorm = (max_e > 1e-3f) ? (target_len / max_e) : 1.0f;
         sceGumMatrixMode(GU_MODEL);
         sceGumLoadIdentity();
@@ -531,6 +680,12 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
         sceGumTranslate(&wt);
         sceGumRotateY(gyaw);
         sceGumRotateX(-pose->gun_kick * 0.75f);
+        /* Auto-align weapon barrel's longest axis along -Z (forward out of hand, never sideways!) */
+        if (wx > wz && wx >= wy) {
+            sceGumRotateY(1.5707963f);
+        } else if (wy > wz && wy > wx) {
+            sceGumRotateX(-1.5707963f);
+        }
         sceGumScale(&wsc);
         sceGumTranslate(&wpiv);
         sceGuEnable(GU_LIGHTING);
@@ -550,22 +705,22 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
         return;
     }
 
-    /* Melee / Unarmed / Explosive visual models! */
+    /* Textured Melee / Unarmed / Explosive visual models! */
     if (weapon_name && (strstr(weapon_name, "KNIFE") || strstr(weapon_name, "MACHETE"))) {
-        float bl = strstr(weapon_name, "MACHETE") ? 0.56f : 0.30f;
-        draw_box_local((Vec3){ bx, by - 0.03f, bz }, (Vec3){ 0.045f, 0.12f, 0.055f }, -0.35f, gyaw, 0xFF283648u);
-        draw_box_local((Vec3){ bx + fx * (bl * 0.5f), by + 0.05f, bz + fz * (bl * 0.5f) },
-                       (Vec3){ 0.03f, 0.07f, bl }, -0.25f - pose->gun_kick * 1.1f, gyaw, 0xFFC8CED4u);
+        float bl = strstr(weapon_name, "MACHETE") ? 0.52f : 0.28f;
+        draw_textured_box_uv((Vec3){ bx, by - 0.03f, bz }, (Vec3){ 0.042f, 0.11f, 0.052f }, gyaw, 0xFF708090u, s->world_tex_slot, 1.0f);
+        draw_textured_box_uv((Vec3){ bx + fx * (bl * 0.5f), by + 0.05f, bz + fz * (bl * 0.5f) },
+                             (Vec3){ 0.028f, 0.064f, bl }, gyaw, 0xFFD8DEE4u, s->metal_tex_slot, 1.0f);
         return;
     }
     if (weapon_name && strstr(weapon_name, "FIST")) {
-        draw_box_local((Vec3){ bx, by - 0.02f, bz }, (Vec3){ 0.18f, 0.18f, 0.28f }, -pose->gun_kick * 0.6f, gyaw, 0xFF6A747Eu);
-        draw_box_local((Vec3){ bx + fx * 0.16f, by, bz + fz * 0.16f }, (Vec3){ 0.14f, 0.14f, 0.08f }, 0.0f, gyaw, 0xFF42B6FFu);
+        draw_textured_box_uv((Vec3){ bx, by - 0.02f, bz }, (Vec3){ 0.16f, 0.16f, 0.26f }, gyaw, 0xFF9EA8B2u, s->metal_tex_slot, 1.0f);
+        draw_box_local((Vec3){ bx + fx * 0.15f, by, bz + fz * 0.15f }, (Vec3){ 0.13f, 0.13f, 0.07f }, 0.0f, gyaw, 0xFF42B6FFu);
         return;
     }
     if (weapon_name && (strstr(weapon_name, "GRENADE") || strstr(weapon_name, "DYNAMITE"))) {
-        uint32_t ec = strstr(weapon_name, "DYNAMITE") ? 0xFF3842B8u : 0xFF3A5C44u;
-        draw_box_local((Vec3){ bx, by, bz }, (Vec3){ 0.10f, 0.14f, 0.10f }, 0.2f, gyaw, ec);
+        uint32_t ec = strstr(weapon_name, "DYNAMITE") ? 0xFF4852CCu : 0xFF4A7254u;
+        draw_textured_box_uv((Vec3){ bx, by, bz }, (Vec3){ 0.095f, 0.13f, 0.095f }, gyaw, ec, s->metal_tex_slot, 1.0f);
         return;
     }
 
@@ -576,20 +731,19 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
                      (weapon_name && (strstr(weapon_name, "RIFLE") || strstr(weapon_name, "REPEATER") || strstr(weapon_name, "CARBINE")));
     int is_maria   = (weapon_name && strstr(weapon_name, "MARIA"));
 
-    float blen = is_sniper ? 0.84f : (is_rifle ? 0.62f : 0.30f);
-    uint32_t body_c = is_laser ? 0xFF3E5E48u : (is_maria ? 0xFFE2DDD4u : 0xFF343A42u);
-    uint32_t stock_c = is_laser ? 0xFF283430u : 0xFF2B466Au;
+    float blen = is_sniper ? 0.78f : (is_rifle ? 0.58f : 0.28f);
+    uint32_t body_c = is_laser ? 0xFF6E9278u : (is_maria ? 0xFFF0ECE4u : 0xFF6E7680u);
+    uint32_t stock_c = is_laser ? 0xFF566862u : 0xFF8C9AB0u;
 
-    /* Grip */
-    draw_box_local((Vec3){ bx - fx * 0.07f, by - 0.09f, bz - fz * 0.07f },
-                   (Vec3){ 0.055f, 0.12f, 0.075f }, 0.2f, gyaw, stock_c);
-    /* Receiver / Barrel */
-    draw_box_local((Vec3){ bx + fx * (blen * 0.35f), by, bz + fz * (blen * 0.35f) },
-                   (Vec3){ is_shotgun ? 0.09f : 0.06f, is_laser ? 0.11f : 0.08f, blen },
-                   -pose->gun_kick * 0.9f, gyaw, body_c);
+    /* Textured walnut grip + brushed steel receiver / barrel */
+    draw_textured_box_uv((Vec3){ bx - fx * 0.06f, by - 0.085f, bz - fz * 0.06f },
+                         (Vec3){ 0.048f, 0.11f, 0.068f }, gyaw, stock_c, s->world_tex_slot, 1.0f);
+    draw_textured_box_uv((Vec3){ bx + fx * (blen * 0.35f), by, bz + fz * (blen * 0.35f) },
+                         (Vec3){ is_shotgun ? 0.078f : 0.052f, is_laser ? 0.095f : 0.072f, blen },
+                         gyaw, body_c, s->metal_tex_slot, 1.2f);
     if (is_rifle) {
-        draw_box_local((Vec3){ bx - fx * 0.15f, by - 0.03f, bz - fz * 0.15f },
-                       (Vec3){ 0.065f, 0.09f, 0.24f }, 0.0f, gyaw, stock_c);
+        draw_textured_box_uv((Vec3){ bx - fx * 0.14f, by - 0.025f, bz - fz * 0.14f },
+                             (Vec3){ 0.056f, 0.082f, 0.22f }, gyaw, stock_c, s->world_tex_slot, 1.0f);
     }
     if (is_laser) {
         /* Glowing emerald microfusion cell & crimson emitter tip */
@@ -773,23 +927,26 @@ static void draw_securitron_rig(Vec3 pos, float yaw, const ActorPose *pose, cons
                    (Vec3){ 0.035f, 0.22f, 0.035f }, 0.0f, gyaw, 0xFF88929Cu);
 }
 
-/* ReSA-PSP-DX style dynamic graphics preset ranges — subtle distant Mojave haze, crystal clear towns! */
+/* ReSA-PSP-DX style dynamic graphics preset ranges — atmospheric Mojave fog hiding far pop-in! */
 static void gfx_preset_ranges(uint8_t preset, float *fog_near, float *fog_far, float *cull_d) {
     switch (preset) {
-        case 0:  *fog_near = 34.0f; *fog_far = 86.0f;  *cull_d = 90.0f;  break; /* LOW */
-        case 2:  *fog_near = 72.0f; *fog_far = 185.0f; *cull_d = 190.0f; break; /* HIGH */
-        case 3:  *fog_near = 95.0f; *fog_far = 250.0f; *cull_d = 255.0f; break; /* HORIZON */
-        default: *fog_near = 52.0f; *fog_far = 134.0f; *cull_d = 138.0f; break; /* BALANCED */
+        case 0:  *fog_near = 20.0f; *fog_far = 56.0f;  *cull_d = 60.0f;  break; /* LOW */
+        case 2:  *fog_near = 40.0f; *fog_far = 115.0f; *cull_d = 122.0f; break; /* HIGH */
+        case 3:  *fog_near = 56.0f; *fog_far = 158.0f; *cull_d = 165.0f; break; /* HORIZON */
+        default: *fog_near = 28.0f; *fog_far = 82.0f;  *cull_d = 88.0f;  break; /* BALANCED */
     }
 }
 
-/* Ring-2 Sculpted Multi-Part Distant Mojave Mega-Landmark Skyline LOD Renderer! */
+/* Ring-2 Sculpted & Textured Multi-Part Distant Mojave Mega-Landmark Skyline LOD Renderer! */
 static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c) {
     if (s->in_interior || !s->open_world_active || s->stream_plan.landmark_count == 0) return;
 
-    /* Gentle distant atmospheric blend so landmarks sit naturally in the Mojave horizon! */
-    sceGuFog(150.0f, 540.0f, fog_c);
-    sceGuDisable(GU_TEXTURE_2D);
+    /* Atmospheric horizon fog blend across the expanded 2.4km Mojave Wasteland! */
+    sceGuFog(95.0f, 440.0f, fog_c);
+    int mtex = s->metal_tex_slot;
+    int rtex = s->rock_tex_slot;
+    int ptex = s->plaster_tex_slot;
+    int ctex = s->cactus_tex_slot;
 
     for (uint8_t i = 0; i < s->stream_plan.landmark_count; i++) {
         RsHubMeta hm;
@@ -797,7 +954,7 @@ static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c)
         float dx = hm.ax - s->cam_eye.x;
         float dz = hm.az - s->cam_eye.z;
         float d = sqrtf(dx * dx + dz * dz);
-        if (d < 56.0f || d > 520.0f) continue;
+        if (d < 68.0f || d > 900.0f) continue;
 
         float px = hm.ax, pz = hm.az;
         float sc = 1.0f;
@@ -809,61 +966,60 @@ static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c)
         float py = -1.2f;
         switch (hm.landmark_kind) {
             case 1: /* Lucky 38 Tapered Tower, Saucer Deck, Spire & New Vegas Strip Skyline! */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 11.0f * sc, 10.0f * sc, 11.0f * sc }, 0.0f, 0.0f, 0xFF6A707Eu);
-                draw_box_local((Vec3){ px, py + 9.0f * sc, pz }, (Vec3){ 6.4f * sc, 30.0f * sc, 6.4f * sc }, 0.0f, 0.0f, 0xFF7A808Eu);
-                draw_box_local((Vec3){ px, py + 36.5f * sc, pz }, (Vec3){ 16.5f * sc, 2.2f * sc, 16.5f * sc }, 0.0f, 0.3f, 0xFF8C92A0u);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 11.0f * sc, 10.0f * sc, 11.0f * sc }, 0.0f, 0xFF9EA6B4u, mtex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 9.0f * sc, pz }, (Vec3){ 6.4f * sc, 30.0f * sc, 6.4f * sc }, 0.0f, 0xFFB0B8C8u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px, py + 36.5f * sc, pz }, (Vec3){ 16.5f * sc, 2.2f * sc, 16.5f * sc }, 0.3f, 0xFFC0C8D4u, mtex, 2.0f);
                 draw_box_local((Vec3){ px, py + 38.6f * sc, pz }, (Vec3){ 19.5f * sc, 3.0f * sc, 19.5f * sc }, 0.0f, s->time_sec * 0.12f, 0xFF56B8F2u);
-                draw_box_local((Vec3){ px, py + 41.6f * sc, pz }, (Vec3){ 13.0f * sc, 2.8f * sc, 13.0f * sc }, 0.0f, 0.0f, 0xFF828898u);
+                draw_textured_box_uv((Vec3){ px, py + 41.6f * sc, pz }, (Vec3){ 13.0f * sc, 2.8f * sc, 13.0f * sc }, 0.0f, 0xFFB4BCCAu, mtex, 1.5f);
                 draw_box_local((Vec3){ px, py + 44.4f * sc, pz }, (Vec3){ 1.6f * sc, 15.0f * sc, 1.6f * sc }, 0.0f, 0.0f, 0xFF9CD8FFu);
-                /* Surrounding Strip Casinos (The Tops, Ultra-Luxe, Gomorrah) */
-                draw_box_local((Vec3){ px - 17.0f * sc, py, pz + 4.0f * sc }, (Vec3){ 11.0f * sc, 19.0f * sc, 8.0f * sc }, 0.0f, 0.0f, 0xFF60546Au);
+                draw_textured_box_uv((Vec3){ px - 17.0f * sc, py, pz + 4.0f * sc }, (Vec3){ 11.0f * sc, 19.0f * sc, 8.0f * sc }, 0.0f, 0xFF988AA4u, ptex, 2.0f);
                 draw_box_local((Vec3){ px - 17.0f * sc, py + 19.0f * sc, pz + 4.0f * sc }, (Vec3){ 8.0f * sc, 2.5f * sc, 6.0f * sc }, 0.0f, 0.0f, 0xFF55C4FFu);
-                draw_box_local((Vec3){ px + 18.0f * sc, py, pz + 3.0f * sc }, (Vec3){ 12.0f * sc, 16.0f * sc, 8.0f * sc }, 0.0f, 0.0f, 0xFF644E64u);
+                draw_textured_box_uv((Vec3){ px + 18.0f * sc, py, pz + 3.0f * sc }, (Vec3){ 12.0f * sc, 16.0f * sc, 8.0f * sc }, 0.0f, 0xFF9E849Eu, ptex, 2.0f);
                 break;
             case 2: /* HELIOS One Tapered Solar Collector Spire & Concentric Mirror Array */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 9.5f * sc, 6.0f * sc, 9.5f * sc }, 0.0f, 0.0f, 0xFF88929Au);
-                draw_box_local((Vec3){ px, py + 5.5f * sc, pz }, (Vec3){ 4.6f * sc, 26.0f * sc, 4.6f * sc }, 0.0f, 0.0f, 0xFF9AA2AAu);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 9.5f * sc, 6.0f * sc, 9.5f * sc }, 0.0f, 0xFFB8C2CAu, mtex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 5.5f * sc, pz }, (Vec3){ 4.6f * sc, 26.0f * sc, 4.6f * sc }, 0.0f, 0xFFCCD4DCu, mtex, 2.0f);
                 draw_box_local((Vec3){ px, py + 30.5f * sc, pz }, (Vec3){ 6.2f * sc, 5.2f * sc, 6.2f * sc }, 0.0f, 0.0f, 0xFF98EEFFu);
-                draw_box_local((Vec3){ px - 11.0f * sc, py, pz + 2.0f * sc }, (Vec3){ 6.5f * sc, 2.2f * sc, 4.0f * sc }, 0.0f, 0.3f, 0xFF7896B0u);
-                draw_box_local((Vec3){ px + 11.0f * sc, py, pz + 2.0f * sc }, (Vec3){ 6.5f * sc, 2.2f * sc, 4.0f * sc }, 0.0f, -0.3f, 0xFF7896B0u);
+                draw_textured_box_uv((Vec3){ px - 11.0f * sc, py, pz + 2.0f * sc }, (Vec3){ 6.5f * sc, 2.2f * sc, 4.0f * sc }, 0.3f, 0xFFA4C2DCu, mtex, 1.0f);
+                draw_textured_box_uv((Vec3){ px + 11.0f * sc, py, pz + 2.0f * sc }, (Vec3){ 6.5f * sc, 2.2f * sc, 4.0f * sc }, -0.3f, 0xFFA4C2DCu, mtex, 1.0f);
                 break;
-            case 3: /* Sculpted Novac Dinky the T-Rex Silhouette (tail, legs, torso, arched neck, jaw!) */
-                draw_box_local((Vec3){ px - 2.2f * sc, py, pz }, (Vec3){ 2.6f * sc, 7.5f * sc, 3.2f * sc }, 0.0f, 0.0f, 0xFF426E48u);
-                draw_box_local((Vec3){ px + 2.2f * sc, py, pz }, (Vec3){ 2.6f * sc, 7.5f * sc, 3.2f * sc }, 0.0f, 0.0f, 0xFF426E48u);
-                draw_box_local((Vec3){ px, py + 7.0f * sc, pz }, (Vec3){ 5.8f * sc, 6.8f * sc, 8.0f * sc }, 0.0f, 0.0f, 0xFF4C7C52u);
-                draw_box_local((Vec3){ px, py + 4.0f * sc, pz - 6.8f * sc }, (Vec3){ 2.8f * sc, 3.4f * sc, 8.5f * sc }, -0.25f, 0.0f, 0xFF3E6844u);
-                draw_box_local((Vec3){ px, py + 13.0f * sc, pz + 3.2f * sc }, (Vec3){ 3.6f * sc, 6.2f * sc, 3.8f * sc }, 0.22f, 0.0f, 0xFF528658u);
-                draw_box_local((Vec3){ px, py + 18.2f * sc, pz + 5.8f * sc }, (Vec3){ 4.2f * sc, 3.8f * sc, 6.4f * sc }, 0.0f, 0.0f, 0xFF5A9060u);
+            case 3: /* Sculpted Textured Novac Dinky the T-Rex Silhouette */
+                draw_textured_box_uv((Vec3){ px - 2.2f * sc, py, pz }, (Vec3){ 2.6f * sc, 7.5f * sc, 3.2f * sc }, 0.0f, 0xFF9EC4A2u, ctex, 1.5f);
+                draw_textured_box_uv((Vec3){ px + 2.2f * sc, py, pz }, (Vec3){ 2.6f * sc, 7.5f * sc, 3.2f * sc }, 0.0f, 0xFF9EC4A2u, ctex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 7.0f * sc, pz }, (Vec3){ 5.8f * sc, 6.8f * sc, 8.0f * sc }, 0.0f, 0xFFACD4B0u, ctex, 2.0f);
+                draw_textured_box_uv((Vec3){ px, py + 4.0f * sc, pz - 6.8f * sc }, (Vec3){ 2.8f * sc, 3.4f * sc, 8.5f * sc }, 0.0f, 0xFF94BA98u, ctex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 13.0f * sc, pz + 3.2f * sc }, (Vec3){ 3.6f * sc, 6.2f * sc, 3.8f * sc }, 0.0f, 0xFFB2DCB6u, ctex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 18.2f * sc, pz + 5.8f * sc }, (Vec3){ 4.2f * sc, 3.8f * sc, 6.4f * sc }, 0.0f, 0xFFBCE6C0u, ctex, 1.5f);
                 break;
             case 4: /* Hoover Dam Sweeping Concrete Wall, 4 Intake Towers & Canyon Cliffs */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 36.0f * sc, 21.0f * sc, 7.5f * sc }, 0.0f, 0.0f, 0xFFA6ACAEu);
-                draw_box_local((Vec3){ px - 22.0f * sc, py, pz }, (Vec3){ 12.0f * sc, 25.0f * sc, 12.0f * sc }, 0.0f, 0.2f, 0xFF8C7A68u);
-                draw_box_local((Vec3){ px + 22.0f * sc, py, pz }, (Vec3){ 12.0f * sc, 25.0f * sc, 12.0f * sc }, 0.0f, -0.2f, 0xFF8C7A68u);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 36.0f * sc, 21.0f * sc, 7.5f * sc }, 0.0f, 0xFFD0D6D8u, ptex, 3.0f);
+                draw_textured_box_uv((Vec3){ px - 22.0f * sc, py, pz }, (Vec3){ 12.0f * sc, 25.0f * sc, 12.0f * sc }, 0.2f, 0xFFD0BEAAu, rtex, 2.5f);
+                draw_textured_box_uv((Vec3){ px + 22.0f * sc, py, pz }, (Vec3){ 12.0f * sc, 25.0f * sc, 12.0f * sc }, -0.2f, 0xFFD0BEAAu, rtex, 2.5f);
                 for (int ti = -1; ti <= 1; ti += 2) {
-                    draw_box_local((Vec3){ px + (float)ti * 10.5f * sc, py, pz + 2.0f * sc }, (Vec3){ 3.6f * sc, 27.0f * sc, 3.6f * sc }, 0.0f, 0.0f, 0xFF929AA2u);
-                    draw_box_local((Vec3){ px + (float)ti * 4.2f * sc,  py, pz + 2.0f * sc }, (Vec3){ 3.2f * sc, 25.0f * sc, 3.2f * sc }, 0.0f, 0.0f, 0xFF98A0A8u);
+                    draw_textured_box_uv((Vec3){ px + (float)ti * 10.5f * sc, py, pz + 2.0f * sc }, (Vec3){ 3.6f * sc, 27.0f * sc, 3.6f * sc }, 0.0f, 0xFFBCC4CCu, mtex, 2.0f);
+                    draw_textured_box_uv((Vec3){ px + (float)ti * 4.2f * sc,  py, pz + 2.0f * sc }, (Vec3){ 3.2f * sc, 25.0f * sc, 3.2f * sc }, 0.0f, 0xFFC2CAD2u, mtex, 2.0f);
                 }
                 break;
             case 5: /* Mojave Outpost Giant Ranger Unification Statues */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 18.0f * sc, 4.0f * sc, 7.0f * sc }, 0.0f, 0.0f, 0xFF7C8084u);
-                draw_box_local((Vec3){ px - 4.8f * sc, py + 4.0f * sc, pz }, (Vec3){ 3.8f * sc, 19.0f * sc, 3.8f * sc }, 0.0f, 0.0f, 0xFF6A727Au);
-                draw_box_local((Vec3){ px + 4.8f * sc, py + 4.0f * sc, pz }, (Vec3){ 3.8f * sc, 19.0f * sc, 3.8f * sc }, 0.0f, 0.0f, 0xFF6A727Au);
-                draw_box_local((Vec3){ px, py + 14.5f * sc, pz }, (Vec3){ 10.0f * sc, 2.0f * sc, 2.4f * sc }, 0.0f, 0.0f, 0xFF808890u);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 18.0f * sc, 4.0f * sc, 7.0f * sc }, 0.0f, 0xFFB8BCC0u, rtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px - 4.8f * sc, py + 4.0f * sc, pz }, (Vec3){ 3.8f * sc, 19.0f * sc, 3.8f * sc }, 0.0f, 0xFFA2AAB2u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px + 4.8f * sc, py + 4.0f * sc, pz }, (Vec3){ 3.8f * sc, 19.0f * sc, 3.8f * sc }, 0.0f, 0xFFA2AAB2u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px, py + 14.5f * sc, pz }, (Vec3){ 10.0f * sc, 2.0f * sc, 2.4f * sc }, 0.0f, 0xFFB8C0C8u, mtex, 1.5f);
                 break;
             case 6: /* Black Mountain Tapered Radio Lattice Mast, Dish & Aviation Beacon */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 8.5f * sc, 8.0f * sc, 8.5f * sc }, 0.0f, 0.0f, 0xFF72706Eu);
-                draw_box_local((Vec3){ px, py + 7.5f * sc, pz }, (Vec3){ 4.2f * sc, 15.0f * sc, 4.2f * sc }, 0.0f, 0.0f, 0xFF7E848Cu);
-                draw_box_local((Vec3){ px, py + 22.0f * sc, pz }, (Vec3){ 2.2f * sc, 18.0f * sc, 2.2f * sc }, 0.0f, 0.0f, 0xFF949CA4u);
-                draw_box_local((Vec3){ px + 3.0f * sc, py + 28.0f * sc, pz }, (Vec3){ 3.8f * sc, 3.8f * sc, 1.4f * sc }, 0.0f, 0.4f, 0xFFA4ACB4u);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 8.5f * sc, 8.0f * sc, 8.5f * sc }, 0.0f, 0xFFB0AEA8u, rtex, 1.5f);
+                draw_textured_box_uv((Vec3){ px, py + 7.5f * sc, pz }, (Vec3){ 4.2f * sc, 15.0f * sc, 4.2f * sc }, 0.0f, 0xFFB4BAC2u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px, py + 22.0f * sc, pz }, (Vec3){ 2.2f * sc, 18.0f * sc, 2.2f * sc }, 0.0f, 0xFFC8D0D8u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px + 3.0f * sc, py + 28.0f * sc, pz }, (Vec3){ 3.8f * sc, 3.8f * sc, 1.4f * sc }, 0.4f, 0xFFD4DCE4u, mtex, 1.0f);
                 if (((int)(s->time_sec * 2.0f)) & 1) {
                     draw_box_local((Vec3){ px, py + 40.0f * sc, pz }, (Vec3){ 2.8f * sc, 2.8f * sc, 2.8f * sc }, 0.0f, 0.0f, 0xFF3838FFu);
                 }
                 break;
             case 7: /* REPCONN Rocket Dome & Twin Launch Gantries */
-                draw_box_local((Vec3){ px, py, pz }, (Vec3){ 16.0f * sc, 8.0f * sc, 16.0f * sc }, 0.0f, 0.0f, 0xFF78828Eu);
-                draw_box_local((Vec3){ px, py + 8.0f * sc, pz }, (Vec3){ 11.0f * sc, 5.5f * sc, 11.0f * sc }, 0.0f, 0.0f, 0xFF8A94A0u);
-                draw_box_local((Vec3){ px - 11.0f * sc, py, pz }, (Vec3){ 2.8f * sc, 19.0f * sc, 2.8f * sc }, 0.0f, 0.0f, 0xFF88929Eu);
-                draw_box_local((Vec3){ px + 11.0f * sc, py, pz }, (Vec3){ 2.8f * sc, 19.0f * sc, 2.8f * sc }, 0.0f, 0.0f, 0xFF88929Eu);
+                draw_textured_box_uv((Vec3){ px, py, pz }, (Vec3){ 16.0f * sc, 8.0f * sc, 16.0f * sc }, 0.0f, 0xFFB6C0CCu, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px, py + 8.0f * sc, pz }, (Vec3){ 11.0f * sc, 5.5f * sc, 11.0f * sc }, 0.0f, 0xFFC6D0DCu, ptex, 2.0f);
+                draw_textured_box_uv((Vec3){ px - 11.0f * sc, py, pz }, (Vec3){ 2.8f * sc, 19.0f * sc, 2.8f * sc }, 0.0f, 0xFFC0CAD6u, mtex, 2.0f);
+                draw_textured_box_uv((Vec3){ px + 11.0f * sc, py, pz }, (Vec3){ 2.8f * sc, 19.0f * sc, 2.8f * sc }, 0.0f, 0xFFC0CAD6u, mtex, 2.0f);
                 break;
             default: break;
         }
@@ -955,7 +1111,7 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
 
     sceGuEnable(GU_LIGHTING);
     sceGuColor(tint_abgr);
-    int use_char_tex = m->tex_slot >= 0 ? m->tex_slot : s->char_tex_slot;
+    int use_char_tex = (m->tex_slot >= 0) ? m->tex_slot : (is_robo ? s->metal_tex_slot : s->char_tex_slot);
     /* Distinct NPC archetype outfits so Doc Mitchell, settlers, NCR & Powder Gangers never look like dark clones! */
     if (!is_courier && actor_name && !is_robo && !is_crea) {
         if (strstr(actor_name, "DOC MITCHELL")) {
@@ -1149,13 +1305,14 @@ static void draw_courier_armor_rig(const EngineState *s) {
 
 static uint32_t get_exterior_fog_color(const EngineState *s) {
     if (s->vats.active) return 0xFF3E6340u;
-    if (s->current_zone == ZONE_STRIP)        return 0xFF422234u;
     if (s->current_zone == ZONE_SIERRA_MADRE) return 0xFF342466u;
-    if (s->current_zone == ZONE_ZION)         return 0xFFC8A078u;
     if (s->current_zone == ZONE_BIG_MT)       return 0xFF562C1Eu;
     if (s->current_zone == ZONE_DIVIDE)       return 0xFF424A56u;
-    /* Warm sunlit Mojave dust haze (matches horizon band pixel-for-pixel!) */
-    return 0xFF8AB4D8u;
+    MojaveDayLight dl;
+    eval_mojave_daylight(s, &dl);
+    if (s->current_zone == ZONE_STRIP) return mul_color(dl.horiz, 0.58f);
+    if (s->current_zone == ZONE_ZION)  return lerp_abgr(dl.horiz, 0xFFC8A078u, 0.45f);
+    return dl.horiz;
 }
 
 static void draw_mojave_sky(const EngineState *s) {
@@ -1164,13 +1321,15 @@ static void draw_mojave_sky(const EngineState *s) {
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_TEXTURE_2D);
 
+    MojaveDayLight dl;
+    eval_mojave_daylight(s, &dl);
     uint32_t horiz  = get_exterior_fog_color(s);
-    uint32_t mid    = 0xFF98B4CEu;
-    uint32_t zenith = 0xFFC2905Cu;
-    uint32_t mesa_c = mul_color(horiz, 0.74f);
+    uint32_t mid    = dl.mid;
+    uint32_t zenith = dl.zenith;
+    uint32_t mesa_c = dl.mesa;
 
     if (s->current_zone == ZONE_STRIP) {
-        zenith = 0xFF24101Cu; mid = 0xFF34182Au; mesa_c = 0xFF301A28u;
+        zenith = mul_color(dl.zenith, 0.55f); mid = mul_color(dl.mid, 0.62f); mesa_c = mul_color(horiz, 0.72f);
     } else if (s->current_zone == ZONE_SIERRA_MADRE) {
         zenith = 0xFF1A1448u; mid = 0xFF281E5Cu; mesa_c = 0xFF281C4Eu;
     } else if (s->current_zone == ZONE_BIG_MT) {
@@ -1195,21 +1354,21 @@ static void draw_mojave_sky(const EngineState *s) {
         float a1 = ((float)(i + 1) / (float)segs) * 6.2831853f;
         float x0 = cosf(a0) * R, z0 = sinf(a0) * R;
         float x1 = cosf(a1) * R, z1 = sinf(a1) * R;
-        /* Lower horizon golden Mojave haze band */
+        /* Lower horizon Mojave haze band */
         v[idx++] = (ColorVert){ horiz, x0, -14.0f, z0 };
         v[idx++] = (ColorVert){ horiz, x1, -14.0f, z1 };
         v[idx++] = (ColorVert){ mid,   x1,  30.0f, z1 };
         v[idx++] = (ColorVert){ horiz, x0, -14.0f, z0 };
         v[idx++] = (ColorVert){ mid,   x1,  30.0f, z1 };
         v[idx++] = (ColorVert){ mid,   x0,  30.0f, z0 };
-        /* Upper desert azure sky dome */
+        /* Upper desert sky dome */
         v[idx++] = (ColorVert){ mid,    x0, 30.0f, z0 };
         v[idx++] = (ColorVert){ mid,    x1, 30.0f, z1 };
         v[idx++] = (ColorVert){ zenith, x1 * 0.30f, 88.0f, z1 * 0.30f };
         v[idx++] = (ColorVert){ mid,    x0, 30.0f, z0 };
         v[idx++] = (ColorVert){ zenith, x1 * 0.30f, 88.0f, z1 * 0.30f };
         v[idx++] = (ColorVert){ zenith, x0 * 0.30f, 88.0f, z0 * 0.30f };
-        /* Layer 1: Distant Spring Mountains hazy blue-ochre peaks (welded seamlessly!) */
+        /* Layer 1: Distant Spring Mountains silhouettes */
         float fh0 = 13.5f + 6.5f * sinf(a0 * 2.0f + 1.1f) + 3.8f * cosf(a0 * 5.0f);
         float fh1 = 13.5f + 6.5f * sinf(a1 * 2.0f + 1.1f) + 3.8f * cosf(a1 * 5.0f);
         v[idx++] = (ColorVert){ horiz,   x0 * 0.96f, -6.0f, z0 * 0.96f };
@@ -1218,7 +1377,7 @@ static void draw_mojave_sky(const EngineState *s) {
         v[idx++] = (ColorVert){ horiz,   x0 * 0.96f, -6.0f, z0 * 0.96f };
         v[idx++] = (ColorVert){ far_mtn, x1 * 0.96f, fh1,   z1 * 0.96f };
         v[idx++] = (ColorVert){ far_mtn, x0 * 0.96f, fh0,   z0 * 0.96f };
-        /* Layer 2: Nearer warm Mojave terracotta mesa silhouettes (zero vertical seams!) */
+        /* Layer 2: Nearer Mojave terracotta mesa silhouettes */
         float mh0 = 6.2f + 4.2f * sinf(a0 * 3.0f + 0.5f) + 2.4f * cosf(a0 * 7.0f);
         float mh1 = 6.2f + 4.2f * sinf(a1 * 3.0f + 0.5f) + 2.4f * cosf(a1 * 7.0f);
         v[idx++] = (ColorVert){ horiz,  x0 * 0.92f, -6.0f, z0 * 0.92f };
@@ -1230,11 +1389,39 @@ static void draw_mojave_sky(const EngineState *s) {
     }
     sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, idx, 0, v);
 
-    if (s->current_zone != ZONE_STRIP && s->current_zone != ZONE_SIERRA_MADRE) {
-        draw_box_local((Vec3){ s->player_pos.x - 68.0f, 54.0f, s->player_pos.z + 82.0f },
-                       (Vec3){ 12.0f, 12.0f, 12.0f }, 0.0f, 0.4f, 0xFFB8ECFFu);
-        draw_box_local((Vec3){ s->player_pos.x - 66.0f, 55.5f, s->player_pos.z + 80.0f },
-                       (Vec3){ 7.5f, 7.5f, 7.5f }, 0.0f, 0.8f, 0xFFEAFAFFu);
+    /* Dynamic 24-Hour Solar Arc (East Dawn -> High Noon -> West Sunset) + Moon & Twinkling Desert Stars! */
+    if (s->current_zone != ZONE_SIERRA_MADRE) {
+        float h = s->game_hour;
+        if (h >= 5.2f && h <= 19.4f) {
+            float sun_t = (h - 5.2f) / (19.4f - 5.2f);
+            float ang = sun_t * 3.1415926f; /* 0 = East (+X), PI/2 = Overhead, PI = West (-X) */
+            float sx = s->player_pos.x + cosf(ang) * 105.0f;
+            float sy = 8.0f + sinf(ang) * 76.0f;
+            float sz = s->player_pos.z + 42.0f;
+            uint32_t halo_c = (h < 7.2f || h > 17.2f) ? 0xFF70B0FFu : 0xFFB8ECFFu;
+            draw_box_local((Vec3){ sx, sy, sz }, (Vec3){ 12.0f, 12.0f, 12.0f }, 0.0f, 0.4f, halo_c);
+            draw_box_local((Vec3){ sx, sy + 1.0f, sz - 1.0f }, (Vec3){ 7.2f, 7.2f, 7.2f }, 0.0f, 0.8f, 0xFFEAFAFFu);
+        }
+        if (dl.star_alpha > 0.15f) {
+            /* Mojave Moon rising at dusk & crossing the starry night sky */
+            float nh = (h >= 19.0f) ? (h - 19.0f) : (h + 5.0f);
+            float m_ang = (nh / 11.0f) * 3.1415926f;
+            float mx = s->player_pos.x + cosf(m_ang) * 105.0f;
+            float my = 14.0f + sinf(m_ang) * 66.0f;
+            float mz = s->player_pos.z - 52.0f;
+            uint32_t moon_c = mul_color(0xFFEAECE8u, 0.55f + 0.45f * dl.star_alpha);
+            draw_box_local((Vec3){ mx, my, mz }, (Vec3){ 7.5f, 7.5f, 7.5f }, 0.0f, 0.25f, moon_c);
+            /* 24 crisp desert stars twinkling across upper sky dome */
+            for (int st = 0; st < 24; st++) {
+                float sa = (float)st * 0.2618f + 0.17f;
+                float el = 34.0f + (float)((st * 19) % 44);
+                float sr = 128.0f - el * 0.45f;
+                float tw = 0.65f + 0.35f * sinf(s->time_sec * 2.4f + (float)st * 1.7f);
+                uint32_t sc_col = mul_color(0xFFE8EEF8u, dl.star_alpha * tw);
+                draw_box_local((Vec3){ s->player_pos.x + cosf(sa) * sr, el, s->player_pos.z + sinf(sa) * sr },
+                               (Vec3){ 1.15f, 1.15f, 1.15f }, 0.0f, sa, sc_col);
+            }
+        }
     }
 
     sceGuEnable(GU_DEPTH_TEST);
@@ -1379,19 +1566,22 @@ static void draw_interior_room_shell(const EngineState *s) {
         draw_box_local((Vec3){ 0.0f, H - 1.00f, lamp_z[l] }, (Vec3){ 0.42f, 0.14f, 0.42f }, 0.0f, 0.0f, lamp_c);
     }
 
-    /* 5. Framed Mojave Sunlight Windows on West & East Walls */
+    /* 5. Framed Mojave Sunlight Windows on West & East Walls (textured wood frames + time-of-day glow!) */
     if (s->current_interior == INT_DOC_MITCHELL || s->current_interior == INT_SALOON) {
+        MojaveDayLight idl;
+        eval_mojave_daylight(s, &idl);
+        uint32_t pane_c = (idl.star_alpha > 0.5f) ? 0xFF483A32u : 0xFF9CD8FFu;
         const float win_z[2] = { -5.5f, 0.2f };
         for (int w = 0; w < 2; w++) {
-            draw_box_local((Vec3){ x0 + 0.05f, 1.35f, win_z[w] }, (Vec3){ 0.10f, 1.30f, 1.75f }, 0.0f, 0.0f, 0xFF304254u);
-            draw_box_local((Vec3){ x0 + 0.08f, 1.47f, win_z[w] }, (Vec3){ 0.06f, 1.06f, 1.50f }, 0.0f, 0.0f, 0xFF9CD8FFu);
-            draw_box_local((Vec3){ x0 + 0.10f, 1.98f, win_z[w] }, (Vec3){ 0.05f, 0.06f, 1.55f }, 0.0f, 0.0f, 0xFF304254u);
-            draw_box_local((Vec3){ x0 + 0.10f, 1.45f, win_z[w] }, (Vec3){ 0.05f, 1.10f, 0.06f }, 0.0f, 0.0f, 0xFF304254u);
+            draw_textured_box_uv((Vec3){ x0 + 0.05f, 1.35f, win_z[w] }, (Vec3){ 0.10f, 1.30f, 1.75f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
+            draw_box_local((Vec3){ x0 + 0.08f, 1.47f, win_z[w] }, (Vec3){ 0.06f, 1.06f, 1.50f }, 0.0f, 0.0f, pane_c);
+            draw_textured_box_uv((Vec3){ x0 + 0.10f, 1.98f, win_z[w] }, (Vec3){ 0.05f, 0.06f, 1.55f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
+            draw_textured_box_uv((Vec3){ x0 + 0.10f, 1.45f, win_z[w] }, (Vec3){ 0.05f, 1.10f, 0.06f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
 
-            draw_box_local((Vec3){ x1 - 0.05f, 1.35f, win_z[w] }, (Vec3){ 0.10f, 1.30f, 1.75f }, 0.0f, 0.0f, 0xFF304254u);
-            draw_box_local((Vec3){ x1 - 0.08f, 1.47f, win_z[w] }, (Vec3){ 0.06f, 1.06f, 1.50f }, 0.0f, 0.0f, 0xFF9CD8FFu);
-            draw_box_local((Vec3){ x1 - 0.10f, 1.98f, win_z[w] }, (Vec3){ 0.05f, 0.06f, 1.55f }, 0.0f, 0.0f, 0xFF304254u);
-            draw_box_local((Vec3){ x1 - 0.10f, 1.45f, win_z[w] }, (Vec3){ 0.05f, 1.10f, 0.06f }, 0.0f, 0.0f, 0xFF304254u);
+            draw_textured_box_uv((Vec3){ x1 - 0.05f, 1.35f, win_z[w] }, (Vec3){ 0.10f, 1.30f, 1.75f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
+            draw_box_local((Vec3){ x1 - 0.08f, 1.47f, win_z[w] }, (Vec3){ 0.06f, 1.06f, 1.50f }, 0.0f, 0.0f, pane_c);
+            draw_textured_box_uv((Vec3){ x1 - 0.10f, 1.98f, win_z[w] }, (Vec3){ 0.05f, 0.06f, 1.55f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
+            draw_textured_box_uv((Vec3){ x1 - 0.10f, 1.45f, win_z[w] }, (Vec3){ 0.05f, 1.10f, 0.06f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
         }
     }
 }
@@ -1485,11 +1675,13 @@ static void draw_desert_ground(const EngineState *s) {
     float rx = cosf(s->cam_yaw), rz = sinf(s->cam_yaw);
     float ex = s->cam_eye.x, ez = s->cam_eye.z;
 
-    /* Warm sunlit Mojave sand tint (modulated with verified bright sand texture!) */
-    uint32_t sand_tint = 0xFFDCEEF8u; /* Bright warm golden desert sand */
-    if (s->current_zone == ZONE_STRIP)             sand_tint = 0xFF96949Cu;
+    /* Warm sunlit Mojave sand tint modulated smoothly by 24-hour Day/Night cycle! */
+    MojaveDayLight gdl;
+    eval_mojave_daylight(s, &gdl);
+    uint32_t sand_tint = mul_color(0xFFDCEEF8u, gdl.world_shade);
+    if (s->current_zone == ZONE_STRIP)             sand_tint = mul_color(0xFF96949Cu, gdl.world_shade);
     else if (s->current_zone == ZONE_SIERRA_MADRE) sand_tint = 0xFF9484A0u;
-    else if (s->current_zone == ZONE_ZION)         sand_tint = 0xFFACC6ECu;
+    else if (s->current_zone == ZONE_ZION)         sand_tint = mul_color(0xFFACC6ECu, gdl.world_shade);
     else if (s->current_zone == ZONE_BIG_MT)       sand_tint = 0xFFA49CA8u;
 
     /* 4-Layer Mojave Terrain Splatting (Sand, Scrub Dirt/Wash, Canyon Rock, Asphalt Highway + Centerline!) */
@@ -1665,76 +1857,72 @@ static void draw_desert_ground(const EngineState *s) {
 
 static void draw_western_building(const EngineState *s, const WorldProp *p) {
     float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    MojaveDayLight bdl;
+    eval_mojave_daylight(s, &bdl);
     int wall_tex = (s->current_zone == ZONE_STRIP) ? s->plaster_tex_slot : s->world_tex_slot;
-    uint32_t wall_tint = mul_color(p->color, 1.55f);
-    uint32_t trim_c = mul_color(p->color, 0.78f);
-    uint32_t shut_c = mul_color(p->color, 0.62f);
-    uint32_t win_c  = 0xFF88D4FFu;
+    uint32_t wall_tint = mul_color(p->color, 1.55f * bdl.world_shade);
+    uint32_t trim_c = mul_color(p->color, 1.05f * bdl.world_shade);
+    uint32_t shut_c = mul_color(p->color, 0.85f * bdl.world_shade);
+    /* Warm glowing saloon/house windows shine bright at dusk & night! */
+    uint32_t win_c  = (bdl.star_alpha > 0.3f) ? 0xFF68DCFFu : 0xFF88D4FFu;
 
-    /* 1. Concrete/Sandstone Foundation Plinth + Corner Timber Pilasters */
-    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w + 0.30f, 0.34f, d + 0.30f, 0xFFA4AAB0u, s->rock_tex_slot, 2.0f);
+    /* 1. Concrete/Sandstone Foundation Plinth + Textured Corner Timber Pilasters */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w + 0.30f, 0.34f, d + 0.30f, mul_color(0xFFA4AAB0u, bdl.world_shade), s->rock_tex_slot, 2.0f);
     draw_textured_box_uv((Vec3){ p->pos.x, p->pos.y + 0.30f, p->pos.z },
                          (Vec3){ w, h - 0.30f, d }, p->yaw, wall_tint, wall_tex, 2.4f);
-    draw_sub_box(p->pos, p->yaw, -w * 0.50f, 0.30f,  d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c);
-    draw_sub_box(p->pos, p->yaw,  w * 0.50f, 0.30f,  d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c);
-    draw_sub_box(p->pos, p->yaw, -w * 0.50f, 0.30f, -d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c);
-    draw_sub_box(p->pos, p->yaw,  w * 0.50f, 0.30f, -d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c);
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.50f, 0.30f,  d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.50f, 0.30f,  d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.50f, 0.30f, -d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.50f, 0.30f, -d * 0.50f, 0.22f, h - 0.25f, 0.22f, trim_c, s->world_tex_slot, 1.0f);
 
     /* 2. Tiered Corrugated Tin Roof, Overhanging Eaves, Brick Chimney & Mojave Swamp Cooler */
-    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h, 0.0f, w + 0.55f, 0.22f, d + 0.55f, 0xFFC2C8CEu, s->roof_tex_slot, 2.4f);
-    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.20f, -0.10f, w * 0.86f, 0.38f, d * 0.72f, 0xFFB4BAC2u, s->roof_tex_slot, 2.0f);
-    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.54f, -0.10f, w * 0.72f, 0.24f, d * 0.38f, 0xFFA8AEB6u, s->roof_tex_slot, 1.5f);
-    /* Rooftop brick chimney & rusted metal swamp cooler */
-    draw_sub_tex_box(p->pos, p->yaw, -w * 0.32f, h + 0.30f, -d * 0.22f, 0.65f, 1.15f, 0.65f, 0xFF9C847Au, s->rock_tex_slot, 1.0f);
-    draw_sub_tex_box(p->pos, p->yaw,  w * 0.26f, h + 0.42f, -d * 0.12f, 0.85f, 0.62f, 0.85f, 0xFF9EA8AEu, s->metal_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h, 0.0f, w + 0.55f, 0.22f, d + 0.55f, mul_color(0xFFC2C8CEu, bdl.world_shade), s->roof_tex_slot, 2.4f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.20f, -0.10f, w * 0.86f, 0.38f, d * 0.72f, mul_color(0xFFB4BAC2u, bdl.world_shade), s->roof_tex_slot, 2.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.54f, -0.10f, w * 0.72f, 0.24f, d * 0.38f, mul_color(0xFFA8AEB6u, bdl.world_shade), s->roof_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.32f, h + 0.30f, -d * 0.22f, 0.65f, 1.15f, 0.65f, mul_color(0xFF9C847Au, bdl.world_shade), s->rock_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.26f, h + 0.42f, -d * 0.12f, 0.85f, 0.62f, 0.85f, mul_color(0xFF9EA8AEu, bdl.world_shade), s->metal_tex_slot, 1.0f);
 
-    /* 3. Stepped Western False-Front Facade Parapet, Trim Cornice & Framed Signboard */
+    /* 3. Stepped Western False-Front Facade Parapet, Textured Trim Cornice & Framed Signboard */
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.18f, d * 0.45f, w * 0.94f, 0.92f, 0.28f, mul_color(wall_tint, 0.94f), wall_tex, 1.8f);
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 1.05f, d * 0.45f, w * 0.56f, 0.36f, 0.28f, mul_color(wall_tint, 0.90f), wall_tex, 1.2f);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h + 1.08f, d * 0.46f, w * 0.98f, 0.14f, 0.36f, trim_c);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h + 1.40f, d * 0.46f, w * 0.60f, 0.12f, 0.34f, trim_c);
-    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.36f, d * 0.59f, w * 0.66f, 0.52f, 0.12f, 0xFF688098u, s->world_tex_slot, 1.0f);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h + 0.46f, d * 0.65f, w * 0.56f, 0.30f, 0.06f, 0xFF52A8E8u);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 1.08f, d * 0.46f, w * 0.98f, 0.14f, 0.36f, trim_c, s->world_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 1.40f, d * 0.46f, w * 0.60f, 0.12f, 0.34f, trim_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.36f, d * 0.59f, w * 0.66f, 0.52f, 0.12f, mul_color(0xFF88A0B8u, bdl.world_shade), s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.46f, d * 0.65f, w * 0.56f, 0.30f, 0.06f, 0xFF68B8F4u, s->plaster_tex_slot, 1.0f);
 
-    /* 4. Detailed Wooden Porch Deck, Front Stairs, Railings & 4-Pane Shuttered Windows */
+    /* 4. Detailed Wooden Porch Deck, Front Stairs, Textured Posts, Railings & Shuttered Windows */
     if (w >= 4.5f && d >= 3.5f) {
-        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, d * 0.5f + 0.72f, w * 0.98f, 0.24f, 1.48f, 0xFFA2B6C8u, s->floor_tex_slot, 2.2f);
-        /* Front porch steps */
-        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, d * 0.5f + 1.62f, 1.90f, 0.13f, 0.38f, 0xFF94A8BAu, s->floor_tex_slot, 1.0f);
-        /* Sloped porch awning + support posts + wooden side railings */
-        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.74f, d * 0.5f + 0.74f, w * 1.02f, 0.14f, 1.58f, 0xFFB8C0C8u, s->roof_tex_slot, 2.2f);
-        draw_sub_box(p->pos, p->yaw, -w * 0.44f, 0.22f, d * 0.5f + 1.32f, 0.16f, h * 0.74f - 0.22f, 0.16f, trim_c);
-        draw_sub_box(p->pos, p->yaw, -w * 0.16f, 0.22f, d * 0.5f + 1.32f, 0.14f, h * 0.74f - 0.22f, 0.14f, trim_c);
-        draw_sub_box(p->pos, p->yaw,  w * 0.16f, 0.22f, d * 0.5f + 1.32f, 0.14f, h * 0.74f - 0.22f, 0.14f, trim_c);
-        draw_sub_box(p->pos, p->yaw,  w * 0.44f, 0.22f, d * 0.5f + 1.32f, 0.16f, h * 0.74f - 0.22f, 0.16f, trim_c);
-        /* Porch top handrails left & right of entrance */
-        draw_sub_box(p->pos, p->yaw, -w * 0.30f, 0.88f, d * 0.5f + 1.32f, w * 0.28f, 0.09f, 0.12f, trim_c);
-        draw_sub_box(p->pos, p->yaw,  w * 0.30f, 0.88f, d * 0.5f + 1.32f, w * 0.28f, 0.09f, 0.12f, trim_c);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, d * 0.5f + 0.72f, w * 0.98f, 0.24f, 1.48f, mul_color(0xFFA2B6C8u, bdl.world_shade), s->floor_tex_slot, 2.2f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, d * 0.5f + 1.62f, 1.90f, 0.13f, 0.38f, mul_color(0xFF94A8BAu, bdl.world_shade), s->floor_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.74f, d * 0.5f + 0.74f, w * 1.02f, 0.14f, 1.58f, mul_color(0xFFB8C0C8u, bdl.world_shade), s->roof_tex_slot, 2.2f);
+        draw_sub_tex_box(p->pos, p->yaw, -w * 0.44f, 0.22f, d * 0.5f + 1.32f, 0.16f, h * 0.74f - 0.22f, 0.16f, trim_c, s->world_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, -w * 0.16f, 0.22f, d * 0.5f + 1.32f, 0.14f, h * 0.74f - 0.22f, 0.14f, trim_c, s->world_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw,  w * 0.16f, 0.22f, d * 0.5f + 1.32f, 0.14f, h * 0.74f - 0.22f, 0.14f, trim_c, s->world_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw,  w * 0.44f, 0.22f, d * 0.5f + 1.32f, 0.16f, h * 0.74f - 0.22f, 0.16f, trim_c, s->world_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, -w * 0.30f, 0.88f, d * 0.5f + 1.32f, w * 0.28f, 0.09f, 0.12f, trim_c, s->world_tex_slot, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw,  w * 0.30f, 0.88f, d * 0.5f + 1.32f, w * 0.28f, 0.09f, 0.12f, trim_c, s->world_tex_slot, 1.0f);
 
-        /* Recessed 4-pane mullioned front windows with wooden shutters, lintels & sills */
         const float wx_side[2] = { -w * 0.29f, w * 0.29f };
         for (int wi = 0; wi < 2; wi++) {
             float wx = wx_side[wi];
-            draw_sub_box(p->pos, p->yaw, wx, h * 0.33f, d * 0.50f + 0.04f, 1.36f, 1.14f, 0.08f, trim_c);
+            draw_sub_tex_box(p->pos, p->yaw, wx, h * 0.33f, d * 0.50f + 0.04f, 1.36f, 1.14f, 0.08f, trim_c, s->world_tex_slot, 1.0f);
             draw_sub_box(p->pos, p->yaw, wx, h * 0.37f, d * 0.50f + 0.07f, 1.12f, 0.94f, 0.05f, win_c);
-            /* Cross-bar window mullions */
-            draw_sub_box(p->pos, p->yaw, wx, h * 0.37f, d * 0.50f + 0.10f, 0.06f, 0.96f, 0.04f, trim_c);
-            draw_sub_box(p->pos, p->yaw, wx, h * 0.37f + 0.45f, d * 0.50f + 0.10f, 1.14f, 0.06f, 0.04f, trim_c);
-            /* Wooden sill & flanking shutters */
-            draw_sub_box(p->pos, p->yaw, wx, h * 0.31f, d * 0.50f + 0.10f, 1.48f, 0.09f, 0.14f, trim_c);
-            draw_sub_box(p->pos, p->yaw, wx - 0.80f, h * 0.35f, d * 0.50f + 0.05f, 0.28f, 1.06f, 0.07f, shut_c);
-            draw_sub_box(p->pos, p->yaw, wx + 0.80f, h * 0.35f, d * 0.50f + 0.05f, 0.28f, 1.06f, 0.07f, shut_c);
+            draw_sub_tex_box(p->pos, p->yaw, wx, h * 0.37f, d * 0.50f + 0.10f, 0.06f, 0.96f, 0.04f, trim_c, s->world_tex_slot, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, wx, h * 0.37f + 0.45f, d * 0.50f + 0.10f, 1.14f, 0.06f, 0.04f, trim_c, s->world_tex_slot, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, wx, h * 0.31f, d * 0.50f + 0.10f, 1.48f, 0.09f, 0.14f, trim_c, s->world_tex_slot, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, wx - 0.80f, h * 0.35f, d * 0.50f + 0.05f, 0.28f, 1.06f, 0.07f, shut_c, s->world_tex_slot, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, wx + 0.80f, h * 0.35f, d * 0.50f + 0.05f, 0.28f, 1.06f, 0.07f, shut_c, s->world_tex_slot, 1.0f);
         }
     }
 }
 
 static void draw_flush_door(const EngineState *s, const WorldProp *p) {
     float w = p->scale.x, h = p->scale.y, d = p->scale.z;
-    uint32_t frame_c = 0xFF28384Cu;
+    uint32_t frame_c = 0xFF667C92u;
     uint32_t leaf_c  = p->color ? mul_color(p->color, 1.45f) : 0xFF8AA4C2u;
-    draw_sub_box(p->pos, p->yaw, -w * 0.48f, 0.0f, 0.0f, 0.14f, h + 0.12f, d + 0.10f, frame_c);
-    draw_sub_box(p->pos, p->yaw,  w * 0.48f, 0.0f, 0.0f, 0.14f, h + 0.12f, d + 0.10f, frame_c);
-    draw_sub_box(p->pos, p->yaw,  0.0f, h, 0.0f, w + 0.24f, 0.18f, d + 0.12f, frame_c);
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.48f, 0.0f, 0.0f, 0.14f, h + 0.12f, d + 0.10f, frame_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.48f, 0.0f, 0.0f, 0.14f, h + 0.12f, d + 0.10f, frame_c, s->world_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  0.0f, h, 0.0f, w + 0.24f, 0.18f, d + 0.12f, frame_c, s->world_tex_slot, 1.0f);
     draw_sub_tex_box(p->pos, p->yaw,  0.0f, 0.0f, 0.0f, w * 0.88f, h, d * 0.72f, leaf_c, s->world_tex_slot, 1.0f);
     draw_sub_box(p->pos, p->yaw,  w * 0.30f, h * 0.46f,  d * 0.42f, 0.10f, 0.10f, 0.10f, 0xFF55C4FFu);
     draw_sub_box(p->pos, p->yaw,  w * 0.30f, h * 0.46f, -d * 0.42f, 0.10f, 0.10f, 0.10f, 0xFF55C4FFu);
@@ -1743,16 +1931,16 @@ static void draw_flush_door(const EngineState *s, const WorldProp *p) {
 
 static void draw_water_tower(const EngineState *s, const WorldProp *p) {
     float h = p->scale.y;
-    uint32_t leg_c = 0xFF525E68u;
-    draw_sub_box(p->pos, p->yaw, -1.0f, 0.0f, -1.0f, 0.22f, h * 0.62f, 0.22f, leg_c);
-    draw_sub_box(p->pos, p->yaw,  1.0f, 0.0f, -1.0f, 0.22f, h * 0.62f, 0.22f, leg_c);
-    draw_sub_box(p->pos, p->yaw, -1.0f, 0.0f,  1.0f, 0.22f, h * 0.62f, 0.22f, leg_c);
-    draw_sub_box(p->pos, p->yaw,  1.0f, 0.0f,  1.0f, 0.22f, h * 0.62f, 0.22f, leg_c);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.30f, 0.0f, 2.2f, 0.14f, 2.2f, leg_c);
+    uint32_t leg_c = 0xFF8C98A4u;
+    draw_sub_tex_box(p->pos, p->yaw, -1.0f, 0.0f, -1.0f, 0.22f, h * 0.62f, 0.22f, leg_c, s->metal_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw,  1.0f, 0.0f, -1.0f, 0.22f, h * 0.62f, 0.22f, leg_c, s->metal_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw, -1.0f, 0.0f,  1.0f, 0.22f, h * 0.62f, 0.22f, leg_c, s->metal_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw,  1.0f, 0.0f,  1.0f, 0.22f, h * 0.62f, 0.22f, leg_c, s->metal_tex_slot, 1.5f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.30f, 0.0f, 2.2f, 0.14f, 2.2f, leg_c, s->metal_tex_slot, 1.0f);
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.60f, 0.0f, 3.2f, 0.22f, 3.2f, 0xFFA2B6C8u, s->world_tex_slot, 1.5f);
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.63f, 0.0f, 2.6f, h * 0.32f, 2.6f, 0xFFB8CCE0u, s->world_tex_slot, 2.0f);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.72f, 0.0f, 2.72f, 0.12f, 2.72f, 0xFF282E36u);
-    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.85f, 0.0f, 2.72f, 0.12f, 2.72f, 0xFF282E36u);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.72f, 0.0f, 2.72f, 0.12f, 2.72f, 0xFF606870u, s->metal_tex_slot, 1.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.85f, 0.0f, 2.72f, 0.12f, 2.72f, 0xFF606870u, s->metal_tex_slot, 1.0f);
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.95f, 0.0f, 3.0f, 0.35f, 3.0f, 0xFFBCC4CCu, s->roof_tex_slot, 1.5f);
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 1.00f, 0.0f, 1.8f, 0.45f, 1.8f, 0xFFB0B8C0u, s->roof_tex_slot, 1.0f);
 }
@@ -2184,6 +2372,37 @@ void engine_gfx_render_frame(const EngineState *s) {
     ScePspFVector3 up  = { 0.0f, 1.0f, 0.0f };
     sceGumLookAt(&eye, &ctr, &up);
 
+    /* Dynamic 24-Hour Day/Night Directional Sun/Moon Light + Pip-Boy 3000 Wrist Flashlight (GU_LIGHT1)! */
+    {
+        MojaveDayLight dl;
+        eval_mojave_daylight(s, &dl);
+        float sun_ang = ((s->game_hour - 6.0f) / 12.0f) * 3.1415926f;
+        ScePspFVector3 ldir = { cosf(sun_ang), 0.35f + 0.65f * dl.sun_elev, 0.42f };
+        if (s->in_interior) {
+            sceGuAmbient(s->flashlight_on ? 0xFFC2BCB4u : 0xFFA49C94u);
+            ScePspFVector3 idir = { 0.25f, 0.90f, 0.35f };
+            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &idir);
+            sceGuLightColor(0, GU_DIFFUSE, 0xFFFCEFE2u);
+        } else {
+            sceGuAmbient(s->flashlight_on ? lerp_abgr(dl.ambient, 0xFFC0C8D4u, 0.42f) : dl.ambient);
+            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &ldir);
+            sceGuLightColor(0, GU_DIFFUSE, dl.sun_col);
+        }
+        if (s->flashlight_on) {
+            ScePspFVector3 fpos = {
+                s->player_pos.x + sinf(s->cam_yaw) * 0.8f,
+                s->player_pos.y + 1.35f,
+                s->player_pos.z - cosf(s->cam_yaw) * 0.8f
+            };
+            sceGuLight(1, GU_POINTLIGHT, GU_DIFFUSE, &fpos);
+            sceGuLightColor(1, GU_DIFFUSE, 0xFF78D4FFu);
+            sceGuLightAtt(1, 0.45f, 0.12f, 0.03f);
+            sceGuEnable(GU_LIGHT1);
+        } else {
+            sceGuDisable(GU_LIGHT1);
+        }
+    }
+
     draw_mojave_sky(s);
 
     sceGuEnable(GU_DEPTH_TEST);
@@ -2234,10 +2453,11 @@ void engine_gfx_render_frame(const EngineState *s) {
                    !(p->label[0] && (strstr(p->label, "DINKY") || strstr(p->label, "WALL") || strstr(p->label, "MIRROR")))) {
             draw_western_building(s, p);
         } else if (p->kind == 5) {
-            uint32_t c = p->looted ? 0xFF4A545Eu : mul_color(p->color, 1.45f);
-            draw_textured_box_uv(p->pos, p->scale, p->yaw, c, s->metal_tex_slot, 1.0f);
-            draw_sub_box(p->pos, p->yaw, 0.0f, p->scale.y * 0.78f, 0.0f, p->scale.x + 0.06f, 0.08f, p->scale.z + 0.06f, 0xFF242A30u);
-            draw_sub_box(p->pos, p->yaw, 0.0f, p->scale.y * 0.72f, p->scale.z * 0.52f, 0.16f, 0.14f, 0.06f, 0xFF55C4FFu);
+            int crate_tex = (p->lock_level > 0 || (p->label[0] && strstr(p->label, "SAFE"))) ? s->metal_tex_slot : s->world_tex_slot;
+            uint32_t c = p->looted ? 0xFF606870u : mul_color(p->color, 1.55f);
+            draw_textured_box_uv(p->pos, p->scale, p->yaw, c, crate_tex, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, p->scale.y * 0.78f, 0.0f, p->scale.x + 0.06f, 0.08f, p->scale.z + 0.06f, 0xFF586068u, s->metal_tex_slot, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, p->scale.y * 0.72f, p->scale.z * 0.52f, 0.16f, 0.14f, 0.06f, 0xFF55C4FFu, s->metal_tex_slot, 1.0f);
         } else {
             draw_furniture_prop(s, p);
         }

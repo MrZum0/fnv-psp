@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"

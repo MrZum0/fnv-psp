@@ -372,6 +372,7 @@ void companion_update_ai(EngineState *s, float dt) {
                     e->dying = 1;
                     e->death_timer = 0.0f;
                     s->score_kills++;
+                    world_mem_mark_dead(s, e->persist_key, e->name);
                     fnv_award_xp(&s->player_stats, 35);
                     quest_on_named_kill(s, e->name);
                 }

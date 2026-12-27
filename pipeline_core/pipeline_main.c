@@ -409,29 +409,58 @@ static void convert_tex_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                   strstr(rel_ptex, "black") || strstr(rel_ptex, "burnt") ||
                                   strstr(rel_ptex, "mud") || strstr(rel_ptex, "gravel") ||
                                   strstr(rel_ptex, "slate") || strstr(rel_ptex, "soot"));
-            int is_warm_sand = (ts.avg_r >= 90 && ts.avg_g >= 74 && (int)ts.avg_r >= (int)ts.avg_b + 6);
-            int is_bright_wall = (ts.avg_r >= 88 && ts.avg_g >= 78);
-            int is_warm_wood = (ts.avg_r >= 68 && (int)ts.avg_r >= (int)ts.avg_b + 8);
-            int is_warm_rock = (ts.avg_r >= 80 && ts.avg_g >= 64 && (int)ts.avg_r >= (int)ts.avg_b);
+            int is_non_western = (strstr(rel_ptex, "vault") || strstr(rel_ptex, "dungeon") ||
+                                  strstr(rel_ptex, "metro") || strstr(rel_ptex, "sewer") ||
+                                  strstr(rel_ptex, "cave") || strstr(rel_ptex, "tech") ||
+                                  strstr(rel_ptex, "enclave") || strstr(rel_ptex, "brotherhood") ||
+                                  strstr(rel_ptex, "bunker") || strstr(rel_ptex, "silo") ||
+                                  strstr(rel_ptex, "office") || strstr(rel_ptex, "cabinet") ||
+                                  strstr(rel_ptex, "furniture") || strstr(rel_ptex, "clutter") ||
+                                  strstr(rel_ptex, "door") || strstr(rel_ptex, "sign") ||
+                                  strstr(rel_ptex, "window") || strstr(rel_ptex, "trim") ||
+                                  strstr(rel_ptex, "glass") || strstr(rel_ptex, "decal") ||
+                                  strstr(rel_ptex, "grate") || strstr(rel_ptex, "fence") ||
+                                  strstr(rel_ptex, "pipe") || strstr(rel_ptex, "machin") ||
+                                  strstr(rel_ptex, "console") || strstr(rel_ptex, "panel") ||
+                                  strstr(rel_ptex, "terminal") || strstr(rel_ptex, "neon") ||
+                                  strstr(rel_ptex, "monitor") || strstr(rel_ptex, "locker") ||
+                                  strstr(rel_ptex, "crate") || strstr(rel_ptex, "desk") ||
+                                  strstr(rel_ptex, "table") || strstr(rel_ptex, "chair") ||
+                                  strstr(rel_ptex, "shelf") || strstr(rel_ptex, "billboard") ||
+                                  strstr(rel_ptex, "poster") || strstr(rel_ptex, "blood") ||
+                                  strstr(rel_ptex, "gore") || strstr(rel_ptex, "nuka"));
+            int is_warm_sand   = (ts.avg_r >= 95 && ts.avg_g >= 76 && (int)ts.avg_r >= (int)ts.avg_b + 10);
+            int is_warm_plaster = (ts.avg_r >= 115 && ts.avg_g >= 102 && ts.avg_b >= 72 &&
+                                   (int)ts.avg_g <= (int)ts.avg_r + 6 && (int)ts.avg_b <= (int)ts.avg_r + 6);
+            int is_warm_wood   = (ts.avg_r >= 72 && ts.avg_g >= 46 && (int)ts.avg_r >= (int)ts.avg_b + 12 &&
+                                  (int)ts.avg_g <= (int)ts.avg_r + 8);
+            int is_warm_floor  = (ts.avg_r >= 76 && ts.avg_g >= 54 && (int)ts.avg_r >= (int)ts.avg_b + 10 &&
+                                  (int)ts.avg_g <= (int)ts.avg_r + 6);
+            int is_warm_rock   = (ts.avg_r >= 84 && ts.avg_g >= 62 && (int)ts.avg_r >= (int)ts.avg_b + 6 &&
+                                  (int)ts.avg_r <= (int)ts.avg_g * 2);
 
             if (is_char) {
                 bucket = 6; tag = "CHAR";
-            } else if (!is_dark_ground && is_warm_sand &&
+            } else if (!is_dark_ground && !is_non_western && is_warm_sand &&
                        (strstr(rel_ptex, "mojave_sand") || strstr(rel_ptex, "nv_sand") ||
                         strstr(rel_ptex, "nv_dirt") || strstr(rel_ptex, "nv_desert") ||
                         (strstr(rel_ptex, "landscape") && (strstr(rel_ptex, "sand") || strstr(rel_ptex, "dirt") || strstr(rel_ptex, "desert"))))) {
                 bucket = 0; tag = "GROUND";
-            } else if (is_bright_wall && (strstr(rel_ptex, "plaster") || strstr(rel_ptex, "stucco") || strstr(rel_ptex, "wall") || strstr(rel_ptex, "adobe"))) {
+            } else if (!is_non_western && is_warm_plaster &&
+                       (strstr(rel_ptex, "plaster") || strstr(rel_ptex, "stucco") || strstr(rel_ptex, "adobe"))) {
                 bucket = 2; tag = "PLASTER";
-            } else if (strstr(rel_ptex, "floor") || strstr(rel_ptex, "carpet") || strstr(rel_ptex, "plank") || strstr(rel_ptex, "tile")) {
-                if (ts.avg_r >= 58 || ts.avg_g >= 58) { bucket = 3; tag = "FLOOR"; }
-            } else if (is_warm_wood && (strstr(rel_ptex, "wood") || strstr(rel_ptex, "saloon") || strstr(rel_ptex, "siding") || strstr(rel_ptex, "shack"))) {
+            } else if (!is_non_western && is_warm_floor &&
+                       (strstr(rel_ptex, "floor") || strstr(rel_ptex, "plank") || strstr(rel_ptex, "hardwood"))) {
+                bucket = 3; tag = "FLOOR";
+            } else if (!is_non_western && is_warm_wood &&
+                       (strstr(rel_ptex, "wood") || strstr(rel_ptex, "saloon") || strstr(rel_ptex, "siding") || strstr(rel_ptex, "shack"))) {
                 bucket = 1; tag = "WOOD";
-            } else if (is_warm_rock && (strstr(rel_ptex, "rock") || strstr(rel_ptex, "canyon") || strstr(rel_ptex, "cliff") || strstr(rel_ptex, "sandstone"))) {
+            } else if (!is_non_western && is_warm_rock &&
+                       (strstr(rel_ptex, "rock") || strstr(rel_ptex, "canyon") || strstr(rel_ptex, "cliff") || strstr(rel_ptex, "sandstone"))) {
                 bucket = 4; tag = "ROCK";
-            } else if (strstr(rel_ptex, "roof") || strstr(rel_ptex, "metal") || strstr(rel_ptex, "corrugated") || strstr(rel_ptex, "tin")) {
+            } else if (!is_non_western && (strstr(rel_ptex, "roof") || strstr(rel_ptex, "corrugated") || strstr(rel_ptex, "tin"))) {
                 bucket = 5; tag = "METAL";
-            } else if (strstr(rel_ptex, "architecture") && is_warm_wood) {
+            } else if (!is_non_western && strstr(rel_ptex, "architecture") && is_warm_wood) {
                 bucket = 1; tag = "WOOD";
             }
             if (c->cat_written[bucket] < 64u) {
@@ -542,7 +571,26 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                    strstr(rel_pmdl, "pouch") || strstr(rel_pmdl, "holster") ||
                                    strstr(rel_pmdl, "addon") || strstr(rel_pmdl, "backpack") ||
                                    strstr(rel_pmdl, "vest") || strstr(rel_pmdl, "skirt") ||
+                                   strstr(rel_pmdl, "dress") || strstr(rel_pmdl, "gown") ||
+                                   strstr(rel_pmdl, "robe") || strstr(rel_pmdl, "cape") ||
+                                   strstr(rel_pmdl, "apron") || strstr(rel_pmdl, "cloak") ||
                                    strstr(rel_pmdl, "belt"));
+                int is_bad_weap = (strstr(rel_pmdl, "ammo") || strstr(rel_pmdl, "clip") ||
+                                   strstr(rel_pmdl, "mag") || strstr(rel_pmdl, "case") ||
+                                   strstr(rel_pmdl, "box") || strstr(rel_pmdl, "casing") ||
+                                   strstr(rel_pmdl, "shell") || strstr(rel_pmdl, "projectile") ||
+                                   strstr(rel_pmdl, "missile") || strstr(rel_pmdl, "mine") ||
+                                   strstr(rel_pmdl, "bomb") || strstr(rel_pmdl, "scope") ||
+                                   strstr(rel_pmdl, "silencer") || strstr(rel_pmdl, "mod") ||
+                                   strstr(rel_pmdl, "crate") || strstr(rel_pmdl, "rack") ||
+                                   strstr(rel_pmdl, "grenade") || strstr(rel_pmdl, "dynamite"));
+                int is_card_flora = (strstr(rel_pmdl, "yucca") || strstr(rel_pmdl, "joshua") ||
+                                     strstr(rel_pmdl, "agave") || strstr(rel_pmdl, "bush") ||
+                                     strstr(rel_pmdl, "shrub") || strstr(rel_pmdl, "fern") ||
+                                     strstr(rel_pmdl, "grass") || strstr(rel_pmdl, "leaf") ||
+                                     strstr(rel_pmdl, "plant") || strstr(rel_pmdl, "vine") ||
+                                     strstr(rel_pmdl, "tree") || strstr(rel_pmdl, "flower") ||
+                                     strstr(rel_pmdl, "weed") || strstr(rel_pmdl, "tumble"));
 
                 if (strstr(rel_pmdl, "headhuman") || (strstr(rel_pmdl, "characters/head/") && strstr(rel_pmdl, "head"))) {
                     bucket = 6; tag = "HEAD";
@@ -556,11 +604,10 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                             strstr(rel_pmdl, "benny_suit") || strstr(rel_pmdl, "upperbody") ||
                             (strstr(rel_pmdl, "armor/") && strstr(rel_pmdl, "m.pmdl")))) {
                     bucket = 0; tag = "CHAR";
-                } else if (!is_bad_part && strstr(rel_pmdl, "weapons")) {
+                } else if (!is_bad_part && !is_bad_weap && strstr(rel_pmdl, "weapons")) {
                     bucket = 5; tag = "WEAP";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "plants") || strstr(rel_pmdl, "cactus") ||
-                                            strstr(rel_pmdl, "yucca") || strstr(rel_pmdl, "joshua") ||
-                                            strstr(rel_pmdl, "trees"))) {
+                } else if (!is_bad_part && !is_card_flora &&
+                           (strstr(rel_pmdl, "saguaro") || strstr(rel_pmdl, "cactus"))) {
                     bucket = 7; tag = "FLORA";
                 } else if (!is_bad_part && (strstr(rel_pmdl, "furniture") || strstr(rel_pmdl, "vigortester") ||
                                             strstr(rel_pmdl, "slotmachine") || strstr(rel_pmdl, "blackjack") ||
@@ -568,7 +615,11 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                             strstr(rel_pmdl, "bed") || strstr(rel_pmdl, "table") ||
                                             strstr(rel_pmdl, "chair") || strstr(rel_pmdl, "shelf"))) {
                     bucket = 8; tag = "FURN";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_"))) {
+                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture/goodsprings") ||
+                                            strstr(rel_pmdl, "architecture/wasteland") ||
+                                            strstr(rel_pmdl, "saloon") || strstr(rel_pmdl, "shack") ||
+                                            strstr(rel_pmdl, "motel") || strstr(rel_pmdl, "ranch") ||
+                                            (strstr(rel_pmdl, "architecture") && !strstr(rel_pmdl, "vault") && !strstr(rel_pmdl, "dungeon")))) {
                     bucket = 2; tag = "ARCH";
                 } else if (!is_bad_part && (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks"))) {
                     bucket = 3; tag = "ROCK";

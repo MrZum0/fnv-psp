@@ -371,13 +371,13 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text_shadow(74, 46, 3, acc, "FALLOUT");
     hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.14.0");
+    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.15.0");
 
     hud_rect(58, 108, 364, 48, 0xB80A0806u);
     hud_frame(58, 108, 364, 48, acc);
     snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
     hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "8 COMPANIONS  CASINOS/CARAVAN  26 QUESTS  ME RADIO");
+    snprintf(buf, sizeof(buf), "2.4KM 32-HUB MOJAVE  24H DAY/NIGHT  WAIT  SAVE V7");
     hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
@@ -593,6 +593,38 @@ static void draw_pickpocket_overlay(const EngineState *s, uint32_t acc, uint32_t
     }
     hud_text(68, 178, 1, 0xFFFFFFFFu, pp->status_msg);
     hud_text(68, 196, 1, acc, "[UP/DN] PICK   [R/ACT] ATTEMPT   [L] BACK OFF");
+}
+
+static void draw_wait_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
+    char buf[96], now_clk[32], end_clk[32];
+    engine_format_clock(s, now_clk, sizeof(now_clk));
+    EngineState preview = *s;
+    preview.game_hour += (float)s->wait_ui.hours;
+    while (preview.game_hour >= 24.0f) {
+        preview.game_hour -= 24.0f;
+        preview.game_day++;
+    }
+    engine_format_clock(&preview, end_clk, sizeof(end_clk));
+
+    hud_rect(64, 58, 352, 148, 0xF20B0906u);
+    hud_brackets(64, 58, 352, 148, 10, acc);
+    hud_text(78, 68, 2, acc, "WAIT (PASS TIME)");
+    hud_rect(76, 88, 328, 1, dim);
+
+    hud_text(78, 96, 1, 0xFFE2DCD0u, s->wait_ui.msg[0] ? s->wait_ui.msg : "HOW LONG WOULD YOU LIKE TO WAIT?");
+    snprintf(buf, sizeof(buf), "WAIT DURATION:   <  %2d HOUR%s  >", s->wait_ui.hours, s->wait_ui.hours == 1 ? "" : "S");
+    hud_text(78, 114, 1, 0xFFFFFFFFu, buf);
+
+    /* 24-hour amber progress slider bar */
+    hud_rect(78, 128, 312, 10, 0x66201812u);
+    hud_frame(78, 128, 312, 10, dim);
+    hud_rect(79, 129, (s->wait_ui.hours * 310) / 24, 8, acc);
+
+    snprintf(buf, sizeof(buf), "NOW: %-16s  ->  UNTIL: %s", now_clk, end_clk);
+    hud_text(78, 148, 1, acc, buf);
+    hud_text(78, 164, 1, 0xFFD0C8BEu,
+             s->player_stats.hardcore ? "HARDCORE: AP REFILLS, H2O & FOD INCREASE" : "RESTORES HP, AP & COMPANION HEALTH + AUTOSAVES");
+    hud_text(78, 186, 1, acc, "[L/R OR UP/DN] HOURS   [R/ACT] WAIT   [L] CANCEL");
 }
 
 static void draw_companion_wheel_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
@@ -848,18 +880,25 @@ void engine_ui_draw_hud(const EngineState *s) {
     snprintf(buf, sizeof(buf), "%.38s", s->quest.completed ? "QUEST COMPLETE" : s->quest.objective);
     hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
 
-    /* Subtle Top-Right Level / Caps / FPS + Auto-Save / Hardcore Warning / Perf Monitor */
+    /* Subtle Top-Right Level / Caps / FPS + Live Mojave Day/Night Clock & Light/Hardcore/AutoSave */
     snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
              (int)s->player_stats.level, (int)s->player_stats.caps,
              s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
     hud_text_shadow(348, 8, 1, acc, buf);
-    if (s->autosave_toast_timer > 0.0f) {
-        hud_text_shadow(384, 18, 1, 0xFFFFFFFFu, "AUTOSAVING...");
-    } else if (s->player_stats.hardcore) {
-        snprintf(buf, sizeof(buf), "HC  H2O:%d  FOD:%d",
-                 (int)s->player_stats.dehydration, (int)s->player_stats.starvation);
-        uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600) ? 0xFF4242FFu : acc;
-        hud_text_shadow(348, 18, 1, hc_col, buf);
+    {
+        char clk[32];
+        engine_format_clock(s, clk, sizeof(clk));
+        if (s->autosave_toast_timer > 0.0f) {
+            hud_text_shadow(384, 18, 1, 0xFFFFFFFFu, "AUTOSAVING...");
+        } else if (s->player_stats.hardcore) {
+            snprintf(buf, sizeof(buf), "HC H2O:%d FOD:%d",
+                     (int)s->player_stats.dehydration, (int)s->player_stats.starvation);
+            uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600) ? 0xFF4242FFu : acc;
+            hud_text_shadow(348, 18, 1, hc_col, buf);
+        } else {
+            snprintf(buf, sizeof(buf), "%s%s", clk, s->flashlight_on ? " [LIT]" : "");
+            hud_text_shadow(348, 18, 1, 0xFFE8E2D8u, buf);
+        }
     }
 
     /* ReSA-PSP-DX style Live Performance, Media Engine & Rust Telemetry Monitor (L+R+SELECT) */
@@ -871,7 +910,7 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_frame(252, 28, 218, 76, acc);
         snprintf(buf, sizeof(buf), "%.30s", fnv_rs_backend_name());
         hud_text(258, 33, 1, acc, buf);
-        snprintf(buf, sizeof(buf), "CPU:%2.1fMS SEC:(%d,%d) HUB:%d/28",
+        snprintf(buf, sizeof(buf), "CPU:%2.1fMS SEC:(%d,%d) HUB:%d/32",
                  (float)s->perf_cpu_us * 0.001f, (int)s->stream_plan.sector_gx,
                  (int)s->stream_plan.sector_gz, (int)s->stream_plan.primary_hub + 1);
         hud_text(258, 44, 1, 0xFFFFFFFFu, buf);
@@ -1050,6 +1089,7 @@ void engine_ui_draw_hud(const EngineState *s) {
     if (s->hack.active)       draw_hack_overlay(s);
     if (s->craft.active)      draw_craft_overlay(s, acc, dim);
     if (s->pickpocket.active) draw_pickpocket_overlay(s, acc, dim);
+    if (s->wait_ui.active)    draw_wait_overlay(s, acc, dim);
     if (s->comp_wheel.active) draw_companion_wheel_overlay(s, acc, dim);
     if (s->casino.active)     draw_casino_overlay(s, acc, dim);
     if (s->barter.active)     draw_barter_overlay(s, acc, dim);
@@ -1114,7 +1154,7 @@ void engine_ui_draw_hud(const EngineState *s) {
                 }
                 snprintf(buf, sizeof(buf), "KARMA: %s (%d)", fnv_karma_title(s->player_stats.karma), (int)s->player_stats.karma);
                 hud_text(44, 170, 1, acc, buf);
-                hud_text(44, 184, 1, 0xFFFFFFFFu, "[UP]STIM  [RLD]DOC BAG  [TRI]COMPANION WHEEL");
+                hud_text(44, 184, 1, 0xFFFFFFFFu, "[UP]STIM [ACT]WAIT [L]LIGHT [TRI]COMPANION");
             } else if (s->pipboy_subtab == 1) {
                 hud_text(44, 54, 1, acc, "S.P.E.C.I.A.L. & ALL 13 ORIGINAL FNV SKILLS");
                 snprintf(buf, sizeof(buf), "XP %d/%d  S:%u P:%u E:%u C:%u I:%u A:%u L:%u",
@@ -1338,25 +1378,27 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(68, 198, 1, acc, "[UP/DN] PICK SLOT   [R/ACT] CONFIRM   [L] BACK");
         } else {
-            const char *gfx_s = (s->gfx_preset == 0) ? "LOW (86M)" :
-                                ((s->gfx_preset == 2) ? "HIGH (185M)" :
-                                ((s->gfx_preset == 3) ? "HORIZON (250M)" : "BALANCED (134M)"));
+            const char *gfx_s = (s->gfx_preset == 0) ? "LOW (56M)" :
+                                ((s->gfx_preset == 2) ? "HIGH (115M)" :
+                                ((s->gfx_preset == 3) ? "HORIZON (158M)" : "BALANCED (82M)"));
             const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
                                  (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
-            hud_rect(96, 30, 288, 198, 0xEE0B0906u);
-            hud_brackets(96, 30, 288, 198, 10, acc);
-            hud_text(194, 38, 2, acc, "PAUSED");
-            char opt4[48], opt5[48], opt6[48], opt7[48];
-            snprintf(opt4, sizeof(opt4), "GRAPHICS: %s", gfx_s);
-            snprintf(opt5, sizeof(opt5), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
-            snprintf(opt6, sizeof(opt6), "DIFFICULTY: %s", diff_s);
-            snprintf(opt7, sizeof(opt7), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
-            const char *opts[9] = {
-                "RESUME GAME", "COMPANION WHEEL", "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
-                opt4, opt5, opt6, opt7, "SAVE & MAIN TITLE"
+            hud_rect(96, 18, 288, 224, 0xEE0B0906u);
+            hud_brackets(96, 18, 288, 224, 10, acc);
+            hud_text(194, 26, 2, acc, "PAUSED");
+            char opt2[48], opt6[48], opt7[48], opt8[48], opt9[48];
+            snprintf(opt2, sizeof(opt2), "PIP-BOY LIGHT: %s", s->flashlight_on ? "ON" : "OFF");
+            snprintf(opt6, sizeof(opt6), "GRAPHICS: %s", gfx_s);
+            snprintf(opt7, sizeof(opt7), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
+            snprintf(opt8, sizeof(opt8), "DIFFICULTY: %s", diff_s);
+            snprintf(opt9, sizeof(opt9), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
+            const char *opts[11] = {
+                "RESUME GAME", "WAIT (PASS TIME)", opt2, "COMPANION WHEEL",
+                "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
+                opt6, opt7, opt8, opt9, "SAVE & MAIN TITLE"
             };
-            for (int i = 0; i < 9; i++) {
-                int py = 62 + i * 17;
+            for (int i = 0; i < 11; i++) {
+                int py = 49 + i * 17;
                 int sel = (i == s->pause_cursor);
                 if (sel) hud_rect(104, py - 3, 272, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);

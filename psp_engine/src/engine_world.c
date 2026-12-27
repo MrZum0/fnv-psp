@@ -17,7 +17,7 @@ float engine_wrap_angle(float a) {
 }
 
 /* ============================================================================
- * VAST 1,400m x 1,400m OPEN-WORLD MOJAVE WASTELAND (28 HUBS, RUST-ACCELERATED)
+ * VAST 2,400m x 2,400m OPEN-WORLD MOJAVE WASTELAND (32 HUBS, RUST-ACCELERATED)
  * Coordinates, terrain & ReSA-PSP-DX multi-ring streaming live in `psp_rust_core`.
  * ============================================================================ */
 
@@ -33,8 +33,272 @@ static const char *const kMojaveHubNames[MOJAVE_HUB_COUNT] = {
     "Nelson (Legion)",      "Camp Forlorn Hope",    "Hoover Dam",
     "The Fort (Caesar)",    "Camp Golf (Rangers)",  "Black Mountain Radio",
     "Hidden Valley (BoS)",  "Camp McCarran (NCR)",  "Nellis AFB (Boomers)",
-    "Red Rock & Jacobstown"
+    "Red Rock & Jacobstown","Goodsprings Cemetery", "Primm Pass",
+    "Gibson Scrap Yard",    "188 Trading Post"
 };
+
+/* ============================================================================
+ * v0.15.0 24-HOUR MOJAVE DAY/NIGHT CLOCK, WAIT MENU & PERSISTENT WORLD MEMORY
+ * ============================================================================ */
+
+static int g_build_loc_id    = 0;
+static int g_build_actor_ord = 0;
+static int g_build_prop_ord  = 0;
+
+float world_total_hours(const EngineState *s) {
+    if (!s) return 9.5f;
+    int day = (s->game_day >= 1) ? (int)s->game_day : 1;
+    return (float)(day - 1) * 24.0f + s->game_hour;
+}
+
+void engine_format_clock(const EngineState *s, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    float h = s ? s->game_hour : 9.5f;
+    while (h < 0.0f) h += 24.0f;
+    while (h >= 24.0f) h -= 24.0f;
+    int hr24 = (int)h;
+    int mins = (int)((h - (float)hr24) * 60.0f);
+    if (mins < 0) mins = 0;
+    if (mins > 59) mins = 59;
+    const char *ampm = (hr24 >= 12) ? "PM" : "AM";
+    int hr12 = hr24 % 12;
+    if (hr12 == 0) hr12 = 12;
+    int day = (s && s->game_day >= 1) ? (int)s->game_day : 1;
+    snprintf(out, out_sz, "DAY %d %02d:%02d %s", day, hr12, mins, ampm);
+}
+
+uint32_t world_entity_key(int loc_id, const char *label, int ordinal) {
+    uint32_t h = 2166136261u;
+    uint32_t lv = (uint32_t)(loc_id + 1024);
+    h = (h ^ (lv & 0xFFu)) * 16777619u;
+    h = (h ^ ((lv >> 8) & 0xFFu)) * 16777619u;
+    if (label) {
+        for (const char *p = label; *p; p++) {
+            uint8_t c = (uint8_t)*p;
+            if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32);
+            h = (h ^ c) * 16777619u;
+        }
+    }
+    h = (h ^ (uint32_t)(ordinal & 0xFF)) * 16777619u;
+    return h ? h : 1u;
+}
+
+int world_actor_is_named_permanent(const char *name) {
+    if (!name || !name[0]) return 0;
+    return (strstr(name, "JOE COBB") || strstr(name, "BENNY") ||
+            strstr(name, "DRIVER NEPHI") || strstr(name, "VIOLET") ||
+            strstr(name, "COOK-COOK") || strstr(name, "MOTOR-RUNNER") ||
+            strstr(name, "DEAD SEA") || strstr(name, "CENTURION SILUS") ||
+            strstr(name, "CONVICT LEADER") || strstr(name, "VIPER LEADER") ||
+            strstr(name, "BLIND DEATHCLAW") || strstr(name, "YOUNG DEATHCLAW") ||
+            strstr(name, "GLOWING ONE") || strstr(name, "NIGHTKIN MASTER")) ? 1 : 0;
+}
+
+void world_mem_mark_dead(EngineState *s, uint32_t key, const char *name) {
+    if (!s || key == 0) return;
+    WorldMemory *wm = &s->world_mem;
+    float now_h = world_total_hours(s);
+    uint8_t perm = (uint8_t)(world_actor_is_named_permanent(name) ? 1 : 0);
+
+    for (int32_t i = 0; i < wm->dead_count; i++) {
+        if (wm->dead_keys[i] == key) {
+            wm->dead_hours[i] = now_h;
+            wm->dead_perm[i] = perm;
+            goto flush_check;
+        }
+    }
+    if (wm->dead_count < MAX_PERSIST_DEAD) {
+        int32_t idx = wm->dead_count++;
+        wm->dead_keys[idx] = key;
+        wm->dead_hours[idx] = now_h;
+        wm->dead_perm[idx] = perm;
+    } else {
+        /* RAM budget juggling: evict oldest non-permanent generic kill first so named kills stay forever! */
+        int32_t evict = 0;
+        float oldest = 1e30f;
+        int found_nonperm = 0;
+        for (int32_t i = 0; i < MAX_PERSIST_DEAD; i++) {
+            if (!wm->dead_perm[i] && wm->dead_hours[i] < oldest) {
+                oldest = wm->dead_hours[i];
+                evict = i;
+                found_nonperm = 1;
+            }
+        }
+        (void)found_nonperm;
+        wm->dead_keys[evict] = key;
+        wm->dead_hours[evict] = now_h;
+        wm->dead_perm[evict] = perm;
+    }
+
+flush_check:
+    wm->dirty_ops++;
+    if (perm || wm->dirty_ops >= 3) {
+        wm->dirty_ops = 0;
+        save_autosave(s);
+    }
+}
+
+int world_mem_is_dead(const EngineState *s, uint32_t key) {
+    if (!s || key == 0) return 0;
+    const WorldMemory *wm = &s->world_mem;
+    float now_h = world_total_hours(s);
+    for (int32_t i = 0; i < wm->dead_count; i++) {
+        if (wm->dead_keys[i] == key) {
+            if (wm->dead_perm[i]) return 1;
+            /* Authentic Fallout: New Vegas 72-hour (3-day) generic cell respawn timer! */
+            return ((now_h - wm->dead_hours[i]) < 72.0f) ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
+void world_mem_mark_looted(EngineState *s, uint32_t key) {
+    if (!s || key == 0) return;
+    WorldMemory *wm = &s->world_mem;
+    for (int32_t i = 0; i < wm->looted_count; i++) {
+        if (wm->looted_keys[i] == key) return;
+    }
+    if (wm->looted_count < MAX_PERSIST_PROPS) {
+        wm->looted_keys[wm->looted_count++] = key;
+    } else {
+        memmove(&wm->looted_keys[0], &wm->looted_keys[1], (MAX_PERSIST_PROPS - 1) * sizeof(uint32_t));
+        wm->looted_keys[MAX_PERSIST_PROPS - 1] = key;
+    }
+    wm->dirty_ops++;
+    if (wm->dirty_ops >= 3) {
+        wm->dirty_ops = 0;
+        save_autosave(s);
+    }
+}
+
+int world_mem_is_looted(const EngineState *s, uint32_t key) {
+    if (!s || key == 0) return 0;
+    const WorldMemory *wm = &s->world_mem;
+    for (int32_t i = 0; i < wm->looted_count; i++) {
+        if (wm->looted_keys[i] == key) return 1;
+    }
+    return 0;
+}
+
+void world_mem_mark_unlocked(EngineState *s, uint32_t key) {
+    if (!s || key == 0) return;
+    WorldMemory *wm = &s->world_mem;
+    for (int32_t i = 0; i < wm->unlocked_count; i++) {
+        if (wm->unlocked_keys[i] == key) return;
+    }
+    if (wm->unlocked_count < MAX_PERSIST_UNLOCKS) {
+        wm->unlocked_keys[wm->unlocked_count++] = key;
+    } else {
+        memmove(&wm->unlocked_keys[0], &wm->unlocked_keys[1], (MAX_PERSIST_UNLOCKS - 1) * sizeof(uint32_t));
+        wm->unlocked_keys[MAX_PERSIST_UNLOCKS - 1] = key;
+    }
+    wm->dirty_ops++;
+    if (wm->dirty_ops >= 3) {
+        wm->dirty_ops = 0;
+        save_autosave(s);
+    }
+}
+
+int world_mem_is_unlocked(const EngineState *s, uint32_t key) {
+    if (!s || key == 0) return 0;
+    const WorldMemory *wm = &s->world_mem;
+    for (int32_t i = 0; i < wm->unlocked_count; i++) {
+        if (wm->unlocked_keys[i] == key) return 1;
+    }
+    return 0;
+}
+
+static int hostiles_nearby_for_wait(const EngineState *s) {
+    for (int i = 0; i < s->enemy_count; i++) {
+        const ActorEntity *e = &s->enemies[i];
+        if (e->active && !e->dying && e->is_hostile && e->stats.hp > 0) {
+            if (engine_dist3(s->player_pos, e->pos) < 20.0f) return 1;
+        }
+    }
+    return 0;
+}
+
+void wait_open(EngineState *s) {
+    if (!s) return;
+    if (hostiles_nearby_for_wait(s)) {
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "CANNOT WAIT WHEN ENEMIES ARE NEARBY!");
+        s->vats.banner_timer = 1.8f;
+        audio_play_sfx(SFX_HIT);
+        return;
+    }
+    s->wait_ui.active = 1;
+    s->wait_ui.hours = 6;
+    snprintf(s->wait_ui.msg, sizeof(s->wait_ui.msg), "HOW LONG WOULD YOU LIKE TO WAIT?");
+    audio_play_sfx(SFX_UI_TICK);
+}
+
+int wait_execute(EngineState *s, int hours) {
+    if (!s) return -1;
+    if (hostiles_nearby_for_wait(s)) {
+        s->wait_ui.active = 0;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "CANNOT WAIT WHEN ENEMIES ARE NEARBY!");
+        s->vats.banner_timer = 1.8f;
+        return -1;
+    }
+    if (hours < 1) hours = 1;
+    if (hours > 24) hours = 24;
+
+    s->game_hour += (float)hours;
+    while (s->game_hour >= 24.0f) {
+        s->game_hour -= 24.0f;
+        s->game_day++;
+    }
+
+    /* Authentic FNV Wait effects: restore AP, heal HP outside Hardcore, advance Hardcore H2O/FOD */
+    s->player_stats.ap = s->player_stats.ap_max;
+    if (!s->player_stats.hardcore) {
+        s->player_stats.hp += hours * 15;
+        if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
+    } else {
+        s->player_stats.dehydration += hours * 28;
+        s->player_stats.starvation  += hours * 18;
+        if (s->player_stats.dehydration > 900) s->player_stats.dehydration = 900;
+        if (s->player_stats.starvation  > 900) s->player_stats.starvation  = 900;
+    }
+    for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+        if (s->companions[ci].recruited) s->companions[ci].hp = s->companions[ci].hp_max;
+    }
+
+    s->wait_ui.active = 0;
+    /* Re-stream sector if outdoors so 72-hour generic enemy respawns take immediate effect! */
+    if (!s->in_interior && s->open_world_active) {
+        world_stream_mojave_if_needed(s, 1);
+    }
+    save_autosave(s);
+    audio_play_sfx(SFX_UI_TICK);
+    char clk[32];
+    engine_format_clock(s, clk, sizeof(clk));
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "WAITED %d HR -> %s", hours, clk);
+    s->vats.banner_timer = 2.0f;
+    return 0;
+}
+
+void wait_update(EngineState *s, const InputState *in) {
+    if (!s || !s->wait_ui.active) return;
+    if (in->target_next || in->part_next) {
+        s->wait_ui.hours++;
+        if (s->wait_ui.hours > 24) s->wait_ui.hours = 1;
+        audio_play_sfx(SFX_UI_TICK);
+    }
+    if (in->target_prev || in->part_prev) {
+        s->wait_ui.hours--;
+        if (s->wait_ui.hours < 1) s->wait_ui.hours = 24;
+        audio_play_sfx(SFX_UI_TICK);
+    }
+    if (in->fire_pressed || in->interact_pressed) {
+        wait_execute(s, s->wait_ui.hours);
+        return;
+    }
+    if (in->vats_pressed || in->pause_pressed || in->pipboy_pressed) {
+        s->wait_ui.active = 0;
+        audio_play_sfx(SFX_UI_TICK);
+    }
+}
 
 int world_is_mojave_zone(ZoneId zone) {
     return (zone == ZONE_GOODSPRINGS || zone == ZONE_PRIMM || zone == ZONE_NOVAC ||
@@ -74,9 +338,9 @@ int world_road_proximity(float x, float z) {
  */
 int world_sample_plnd_height(const EngineState *s, float x, float z, float *out_h) {
     if (!s || !s->land_cells || s->land_cell_count == 0 || !out_h) return 0;
-    const float cell_m = 42.0f;
-    float fx = (x + 260.0f) / cell_m - 16.0f;
-    float fy = -(z - 140.0f) / cell_m - 6.0f;
+    const float cell_m = 64.0f;
+    float fx = (x + 440.0f) / cell_m - 16.0f;
+    float fy = -(z - 240.0f) / cell_m - 6.0f;
     int gx = (int)floorf(fx);
     int gy = (int)floorf(fy);
 
@@ -166,7 +430,9 @@ static void add_prop_styled(EngineState *s, float ax, float az,
     p->style = style;
     p->interior_id = (uint8_t)iid;
     p->model_idx = -1;
+    p->persist_key = world_entity_key(g_build_loc_id, label ? label : "prop", g_build_prop_ord++);
     if (label) snprintf(p->label, sizeof(p->label), "%.31s", label);
+    if (world_mem_is_looted(s, p->persist_key)) p->looted = 1;
 }
 
 static void add_prop_ex(EngineState *s, float ax, float az,
@@ -186,6 +452,8 @@ static void add_prop(EngineState *s, float ax, float az,
 static void add_actor(EngineState *s, float ax, float az,
                       const char *name, int hostile, int vendor, int doctor,
                       float lx, float lz, int hp, int dt, float dr, int level) {
+    uint32_t pkey = world_entity_key(g_build_loc_id, name, g_build_actor_ord++);
+    if (world_mem_is_dead(s, pkey)) return; /* Remembered dead in RAM / Save v7! */
     if (s->enemy_count >= MAX_ENEMIES) return;
     ActorEntity *e = &s->enemies[s->enemy_count++];
     memset(e, 0, sizeof(*e));
@@ -195,6 +463,7 @@ static void add_actor(EngineState *s, float ax, float az,
     e->is_hostile = hostile;
     e->is_vendor = vendor;
     e->is_doctor = doctor;
+    e->persist_key = pkey;
     snprintf(e->name, sizeof(e->name), "%.23s", name);
     e->faction_id = -1;
     if (strstr(name, "POWDER") || strstr(name, "JOE COBB") || strstr(name, "CONVICT")) e->faction_id = (int8_t)FNV_FAC_POWDERGANGERS;
@@ -267,7 +536,7 @@ void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, co
 static void tag_last_prop(EngineState *s, uint8_t lock_level, uint8_t is_owned, uint8_t station_kind) {
     if (s->prop_count <= 0) return;
     WorldProp *p = &s->props[s->prop_count - 1];
-    p->lock_level = lock_level;
+    p->lock_level = world_mem_is_unlocked(s, p->persist_key) ? 0 : lock_level;
     p->is_owned = is_owned;
     p->station_kind = station_kind;
 }
@@ -671,9 +940,56 @@ static void build_jacobstown(EngineState *s, float ax, float az) {
     add_actor(s, ax, az, "SPORE CARRIER",     1, 0, 0,  6.5f,  7.0f, 145,  7, 0.12f, 8);
 }
 
+static void build_goodsprings_cemetery(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az,  0.0f, 0.0f, -11.5f, 2.8f, 6.8f, 2.8f, 0.0f, 0xFF5C6C7Eu, 1, "WATER TOWER");
+    add_prop(s, ax, az, -5.0f, 0.0f,  -4.0f, 0.25f, 1.5f, 0.25f, 0.1f, 0xFF5A6878u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az,  5.0f, 0.0f,  -4.5f, 0.25f, 1.5f, 0.25f,-0.1f, 0xFF5A6878u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az,  0.0f, 0.0f,  -3.0f, 1.8f, 0.35f, 2.6f, 0.0f, 0xFF6A8098u, 2, "SHALLOW GRAVE");
+    add_prop(s, ax, az,  3.5f, 0.0f,  -2.5f, 1.1f, 0.85f, 1.1f, 0.2f, 0xFF3E6082u, 5, "GRAVE STASH");
+    add_prop(s, ax, az, -9.0f, 0.0f,   2.0f, 0.45f, 2.4f, 0.45f, 0.0f, 0xFF3E7245u, 3, NULL);
+    add_actor(s, ax, az, "BARK SCORPION",   1, 0, 0, -4.5f, -7.5f,  72, 3, 0.06f, 3);
+    add_actor(s, ax, az, "RADSCORPION",     1, 0, 0,  5.5f, -8.0f,  95, 6, 0.10f, 4);
+}
+
+static void build_primm_pass(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -11.5f, 0.0f, -5.0f, 6.2f, 5.2f, 6.0f, 0.2f,  0xFF6A84A2u, 2, "CANYON WALL W");
+    add_prop(s, ax, az,  11.5f, 0.0f, -5.0f, 6.2f, 5.2f, 6.0f,-0.2f,  0xFF6A84A2u, 2, "CANYON WALL E");
+    add_prop(s, ax, az,  -2.5f, 0.0f, -8.5f, 4.4f, 1.8f, 2.4f, 0.35f, 0xFF4E6278u, 4, "WRECKED CARAVAN");
+    add_prop(s, ax, az,   3.0f, 0.0f, -6.0f, 1.2f, 0.9f, 1.2f, 0.0f,  0xFF3E6082u, 5, "CARAVAN STRONGBOX");
+    tag_last_prop(s, 3, 0, 0); /* Average(50) Lockbox */
+    add_actor(s, ax, az, "BLIND DEATHCLAW", 1, 0, 0,  0.0f, -12.5f, 235, 14, 0.20f, 9);
+    add_actor(s, ax, az, "VIPER SCOUT",     1, 0, 0, -4.0f,   5.0f,  80,  4, 0.08f, 4);
+}
+
+static void build_gibson_scrap_yard(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -8.0f, 0.0f, -8.0f, 6.4f, 3.2f, 4.8f, 0.08f, 0xFF566E88u, 0, "GIBSON SHACK");
+    add_prop_styled(s, ax, az, 6.5f, 0.0f, -6.5f, 3.8f, 1.4f, 1.8f, 0.4f, 0xFF56687Au, 4, 9, INT_NONE, "SCRAP SEDAN");
+    add_prop_styled(s, ax, az, 4.2f, 0.0f, -2.5f, 1.6f, 1.1f, 0.85f, 0.0f, 0xFF566A7Au, 7, 19, INT_NONE, "SCRAP WORKBENCH");
+    tag_last_prop(s, 0, 0, 4);
+    add_prop(s, ax, az, -2.0f, 0.0f, -4.0f, 1.1f, 0.9f, 1.1f, 0.1f, 0xFF3E6082u, 5, "SCRAP PARTS CRATE");
+    add_actor(s, ax, az, "OLD LADY GIBSON", 0, 1, 0, -4.5f, -2.0f, 130, 4, 0.08f, 5);
+    add_actor(s, ax, az, "VIPER GUNSLINGER",1, 0, 0,  8.5f,  4.5f,  85, 4, 0.08f, 5);
+}
+
+static void build_188_trading_post(EngineState *s, float ax, float az) {
+    add_prop(s, ax, az, -9.0f, 0.0f, -10.0f, 2.2f, 8.0f, 2.2f, 0.0f, 0xFF6A727Au, 1, "I-95 OVERPASS W");
+    add_prop(s, ax, az,  9.0f, 0.0f, -10.0f, 2.2f, 8.0f, 2.2f, 0.0f, 0xFF6A727Au, 1, "I-95 OVERPASS E");
+    add_prop(s, ax, az, -8.5f, 0.0f,  -4.0f, 6.0f, 3.2f, 4.6f, 0.0f, 0xFF4E6884u, 0, "188 ARMS STALL");
+    add_prop(s, ax, az,  8.5f, 0.0f,  -4.0f, 5.8f, 3.2f, 4.4f, 0.0f, 0xFF566B7Cu, 0, "NCR TRADING TENT");
+    add_prop_styled(s, ax, az, 0.0f, 0.0f, -7.2f, 1.6f, 1.1f, 0.85f, 0.0f, 0xFF566A7Au, 7, 19, INT_NONE, "188 WORKBENCH");
+    tag_last_prop(s, 0, 0, 4);
+    add_prop(s, ax, az,  3.2f, 0.0f,  -4.5f, 1.1f, 0.9f, 1.1f, 0.0f, 0xFF3E6082u, 5, "TRADER FOOTLOCKER");
+    add_actor(s, ax, az, "VERONICA",        0, 0, 0,  2.5f,  1.5f, 225, 14, 0.16f, 6);
+    add_actor(s, ax, az, "ARMS MERCHANT",   0, 1, 0, -5.0f,  0.5f, 140,  5, 0.08f, 5);
+    add_actor(s, ax, az, "FORECASTER",      0, 0, 0,  6.0f,  2.5f, 110,  2, 0.05f, 4);
+}
+
 static void populate_mojave_hub(EngineState *s, int hub_idx) {
     RsHubMeta hm;
     if (fnv_rs_get_hub_meta((uint32_t)hub_idx, &hm) != 0) return;
+    g_build_loc_id = hub_idx;
+    g_build_actor_ord = 0;
+    g_build_prop_ord = 0;
     float ax = hm.ax, az = hm.az;
     switch (hub_idx) {
         case 0:  build_goodsprings_exterior(s, ax, az); break;
@@ -704,6 +1020,10 @@ static void populate_mojave_hub(EngineState *s, int hub_idx) {
         case 25: build_camp_mccarran(s, ax, az); break;
         case 26: build_nellis_afb(s, ax, az); break;
         case 27: build_jacobstown(s, ax, az); break;
+        case 28: build_goodsprings_cemetery(s, ax, az); break;
+        case 29: build_primm_pass(s, ax, az); break;
+        case 30: build_gibson_scrap_yard(s, ax, az); break;
+        case 31: build_188_trading_post(s, ax, az); break;
         default: break;
     }
 }
@@ -743,7 +1063,7 @@ static void scatter_mojave_roadside_details(EngineState *s, float cx, float cz) 
 }
 
 /*
- * ReSA-PSP-DX Multi-Ring Open-World Streamer (1,400m x 1,400m, 28 Mojave Hubs):
+ * ReSA-PSP-DX Multi-Ring Open-World Streamer (2,400m x 2,400m, 32 Mojave Hubs):
  *  - Driven by compiled Rust `fnv_rs_plan_stream()` (O(1) sector + 2 neighbors + 8 skyline LODs!)
  *  - Rebuilds sector cleanly on hub change OR 65m wilderness scroll (ZERO disk I/O while walking!)
  */
@@ -751,7 +1071,7 @@ void world_stream_mojave_if_needed(EngineState *s, int force) {
     if (!s || s->in_interior || !s->open_world_active) return;
 
     RsStreamPlan plan;
-    fnv_rs_plan_stream(s->player_pos.x, s->player_pos.z, 135.0f, 480.0f, &plan);
+    fnv_rs_plan_stream(s->player_pos.x, s->player_pos.z, 230.0f, 920.0f, &plan);
     s->stream_plan = plan;
 
     int best = plan.primary_hub;
@@ -832,6 +1152,7 @@ void engine_load_zone(EngineState *s, ZoneId zone) {
         s->player_pos.x = ax;
         s->player_pos.z = az + 8.5f;
         s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
+    s->cam_inited = 0;
         s->active_hub_idx = -1;
         world_stream_mojave_if_needed(s, 1);
         return;
@@ -861,11 +1182,15 @@ void engine_load_zone(EngineState *s, ZoneId zone) {
             snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Hopeville Silo");
             break;
     }
+    g_build_loc_id = 100 + (int)zone;
+    g_build_actor_ord = 0;
+    g_build_prop_ord = 0;
     build_dlc_zone(s, zone);
     scatter_desert_perimeter(s, 0.0f, 0.0f);
     s->player_pos.x = 0.0f;
     s->player_pos.z = 8.0f;
     s->player_pos.y = world_terrain_height(s, 0.0f, 8.0f);
+    s->cam_inited = 0;
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     assets_bind_character_models(s);
     assets_bind_world_models(s);
@@ -887,6 +1212,10 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
     s->in_interior = 1;
     s->open_world_active = 0;
     s->current_interior = id;
+    s->cam_inited = 0;
+    g_build_loc_id = 200 + (int)id;
+    g_build_actor_ord = 0;
+    g_build_prop_ord = 0;
 
     if (id == INT_DOC_MITCHELL) {
         snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Doc Mitchell's House");
@@ -1026,6 +1355,7 @@ void engine_exit_to_exterior(EngineState *s) {
         s->cam_yaw = 3.14f;
     }
     s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
+    s->cam_inited = 0;
 
     if (s->open_world_active) {
         s->active_hub_idx = -1;
@@ -1186,9 +1516,12 @@ void engine_init_defaults(EngineState *s) {
     s->weapon = s->weapons[0];
     s->player_ammo = fnv_calc_weapon_eff_clip(&s->weapon);
 
-    s->cam_pitch = 0.16f;
-    s->cam_dist = 4.6f;
-    s->gfx_preset = 1;    /* BALANCED (60m + 480m Skyline LODs) */
+    s->cam_pitch = 0.12f;
+    s->cam_dist = 3.65f;
+    s->game_hour = 9.5f;   /* 09:30 AM Mojave morning */
+    s->game_day = 1;
+    s->flashlight_on = 0;
+    s->gfx_preset = 1;     /* BALANCED (82m atmospheric fog + 920m Skyline LODs) */
     s->perf_monitor = 0;
     s->ammo_subtype = FNV_AMMO_STD;
 
@@ -1466,6 +1799,7 @@ int engine_try_interact(EngineState *s) {
                 return lockpick_open(s, i);
             }
             p->looted = 1;
+            world_mem_mark_looted(s, p->persist_key);
             if (p->is_owned) crime_apply_karma(s, -15, "STOLEN ITEM");
             quest_on_looted_crate(s);
             return 1;
@@ -1517,6 +1851,7 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
                     s->player_pos.x = hm.ax;
                     s->player_pos.z = hm.az + 5.5f;
                     s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
+    s->cam_inited = 0;
                     world_stream_mojave_if_needed(s, 1);
                 }
                 break;
@@ -1534,6 +1869,7 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
     companion_teleport_near_player(s);
 
     s->cam_yaw = 0.0f;
+    s->cam_inited = 0;
     s->pipboy_open = 0;
     audio_play_sfx(SFX_DOOR);
     save_autosave(s);
@@ -1876,6 +2212,7 @@ static void fire_hipfire_shot(EngineState *s) {
             if (e->stats.hp <= 0) {
                 e->stats.hp = 0; e->dying = 1; e->death_timer = 0.0f;
                 s->score_kills++;
+                world_mem_mark_dead(s, e->persist_key, e->name);
                 snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s SLAIN +75XP", e->name);
                 s->vats.banner_timer = 1.2f;
                 quest_on_named_kill(s, e->name);
@@ -1965,6 +2302,7 @@ static void fire_hipfire_shot(EngineState *s) {
             e->dying = 1;
             e->death_timer = 0.0f;
             s->score_kills++;
+            world_mem_mark_dead(s, e->persist_key, e->name);
             snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s ELIMINATED +75XP", e->name);
             s->vats.banner_timer = 1.2f;
             quest_on_named_kill(s, e->name);
@@ -2061,6 +2399,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->hack.active)       { hack_update(s, in);         goto update_camera; }
     if (s->craft.active)      { craft_update(s, in);        goto update_camera; }
     if (s->pickpocket.active) { pickpocket_update(s, in);   goto update_camera; }
+    if (s->wait_ui.active)    { wait_update(s, in);         goto update_camera; }
     if (s->comp_wheel.active) { companion_wheel_update(s, in); goto update_camera; }
     if (s->casino.active)     { casino_update(s, in);       goto update_camera; }
     if (s->levelup.active)    { rpg_levelup_update(s, in);  goto update_camera; }
@@ -2102,32 +2441,41 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             return;
         }
 
-        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 9; audio_play_sfx(SFX_UI_TICK); }
-        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 8) % 9; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 11; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 10) % 11; audio_play_sfx(SFX_UI_TICK); }
         if (in->fire_pressed || in->interact_pressed) {
             if (s->pause_cursor == 0) {
                 s->paused = 0;
             } else if (s->pause_cursor == 1) {
                 s->paused = 0;
-                companion_wheel_open_active(s);
+                wait_open(s);
             } else if (s->pause_cursor == 2) {
+                s->flashlight_on = !s->flashlight_on;
+                audio_play_sfx(SFX_UI_TICK);
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "PIP-BOY LIGHT: %s",
+                         s->flashlight_on ? "ON" : "OFF");
+                s->vats.banner_timer = 1.2f;
+            } else if (s->pause_cursor == 3) {
+                s->paused = 0;
+                companion_wheel_open_active(s);
+            } else if (s->pause_cursor == 4) {
                 save_refresh_metas(s);
                 s->pause_submode = 1;
                 s->save_slot_cursor = 1;
-            } else if (s->pause_cursor == 3) {
+            } else if (s->pause_cursor == 5) {
                 save_refresh_metas(s);
                 s->pause_submode = 2;
                 s->save_slot_cursor = 0;
-            } else if (s->pause_cursor == 4) {
+            } else if (s->pause_cursor == 6) {
                 s->gfx_preset = (uint8_t)((s->gfx_preset + 1) % 4);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 5) {
+            } else if (s->pause_cursor == 7) {
                 s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 6) {
+            } else if (s->pause_cursor == 8) {
                 s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 7) {
+            } else if (s->pause_cursor == 9) {
                 s->player_stats.hardcore = (uint8_t)(1 - s->player_stats.hardcore);
                 audio_play_sfx(SFX_UI_TICK);
             } else {
@@ -2161,6 +2509,14 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->part_prev) { s->pipboy_subtab = (s->pipboy_subtab + 2) % 3; audio_play_sfx(SFX_UI_TICK); }
             if (in->stimpak_pressed) engine_use_stimpak(s);
             if (in->reload_pressed) engine_use_doctors_bag(s);
+            if (in->vats_pressed) {
+                s->flashlight_on = !s->flashlight_on;
+                audio_play_sfx(SFX_UI_TICK);
+            }
+            if (in->interact_pressed || in->fire_pressed) {
+                s->pipboy_open = 0;
+                wait_open(s);
+            }
             if (in->swap_weapon_pressed) { s->pipboy_open = 0; companion_wheel_open_active(s); }
         } else if (s->pipboy_tab == 1) {
             if (in->stimpak_pressed || in->part_prev) engine_use_stimpak(s);
@@ -2201,6 +2557,12 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
 
     s->time_sec += dt;
     s->playtime_sec += dt;
+    /* Retail Fallout: New Vegas 24-hour Day/Night Cycle (TimeScale = 30: 1 real min = 30 Mojave mins) */
+    s->game_hour += dt * (30.0f / 3600.0f);
+    while (s->game_hour >= 24.0f) {
+        s->game_hour -= 24.0f;
+        s->game_day++;
+    }
 
     /* Hardcore Mode H2O Dehydration & FOD Starvation simulation */
     if (s->player_stats.hardcore) {
@@ -2245,6 +2607,14 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->cam_pitch < -0.18f) s->cam_pitch = -0.18f;
     if (s->cam_pitch > 0.55f) s->cam_pitch = 0.55f;
 
+    if (in->fire_held || in->fire_pressed || s->player_recoil > 0.05f ||
+        s->player_crouching || s->vats.active || s->vats.executing) {
+        s->player_aim_timer = 0.85f;
+    } else if (s->player_aim_timer > 0.0f) {
+        s->player_aim_timer -= dt;
+        if (s->player_aim_timer < 0.0f) s->player_aim_timer = 0.0f;
+    }
+
     float speed = s->player_crouching ? 3.5f : 7.2f; /* Brisk Mojave exploration speed */
     if (fnv_has_crippled_leg(&s->player_stats)) speed *= 0.62f;
     float fwd_x = sinf(s->cam_yaw), fwd_z = -cosf(s->cam_yaw);
@@ -2257,7 +2627,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         s->player_pos.x += mx * speed * dt;
         s->player_pos.z += mz * speed * dt;
         s->player_walk_phase += dt * (s->player_crouching ? 6.0f : 10.5f) * mag;
-        s->player_yaw = s->cam_yaw;
+        /* Modern FNV 3rd-person locomotion: 360-deg walk facing when exploring, instant aim-lock when firing/crouching! */
+        float desired_yaw = (s->player_aim_timer > 0.0f) ? s->cam_yaw : atan2f(mx, -mz);
+        float dyaw = engine_wrap_angle(desired_yaw - s->player_yaw);
+        float turn_k = fminf(1.0f, dt * ((s->player_aim_timer > 0.0f) ? 18.0f : 11.5f));
+        s->player_yaw = engine_wrap_angle(s->player_yaw + dyaw * turn_k);
+    } else if (s->player_aim_timer > 0.0f) {
+        float dyaw = engine_wrap_angle(s->cam_yaw - s->player_yaw);
+        float turn_k = fminf(1.0f, dt * 18.0f);
+        s->player_yaw = engine_wrap_angle(s->player_yaw + dyaw * turn_k);
     }
 
     float ground_y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
@@ -2537,24 +2915,115 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     }
 
 update_camera: {
+        /* Overhauled Modern Over-the-Right-Shoulder 3rd-Person Camera (v0.15.0):
+         *  - Tight shoulder framing, dynamic fire zoom, raycast wall/prop collision pull-in,
+         *    and smooth exponential spring damping (zero wall clipping, zero camera snap!) */
+        float dt_cam = (dt > 0.001f) ? dt : 0.033f;
+        float target_zoom = (s->mode == MODE_PLAY && (in->fire_held || s->player_recoil > 0.08f)) ? 0.42f : 0.0f;
+        s->cam_fire_zoom += (target_zoom - s->cam_fire_zoom) * fminf(1.0f, dt_cam * 11.0f);
+
         float cp = cosf(s->cam_pitch), sp = sinf(s->cam_pitch);
         float cy = sinf(s->cam_yaw), cz = -cosf(s->cam_yaw);
         float rgt_x = cosf(s->cam_yaw), rgt_z = sinf(s->cam_yaw);
-        float shoulder = (s->mode == MODE_TITLE) ? 0.0f : 0.72f;
-        float dist = (s->mode == MODE_TITLE) ? 8.5f : (s->in_interior ? 3.5f : (s->vats.active ? 3.2f : s->cam_dist));
-        float eye_h = (s->mode == MODE_TITLE) ? 3.0f : (s->player_crouching ? 1.55f : 2.15f);
-        s->cam_eye.x = s->player_pos.x - cy * cp * dist + rgt_x * shoulder;
-        s->cam_eye.y = s->player_pos.y + eye_h + sp * dist * 0.65f;
-        s->cam_eye.z = s->player_pos.z - cz * cp * dist + rgt_z * shoulder;
 
-        /* Keep camera safely above rolling hills */
-        if (!s->in_interior) {
-            float cam_gy = world_terrain_height(s, s->cam_eye.x, s->cam_eye.z) + 0.65f;
-            if (s->cam_eye.y < cam_gy) s->cam_eye.y = cam_gy;
+        float shoulder = (s->mode == MODE_TITLE) ? 0.0f : (s->in_interior ? 0.48f : 0.62f);
+        float base_dist = (s->mode == MODE_TITLE) ? 7.8f :
+                          (s->in_interior ? 2.85f : (s->vats.active ? 2.75f : s->cam_dist));
+        float dist = base_dist - s->cam_fire_zoom;
+        if (dist < 1.35f) dist = 1.35f;
+
+        Vec3 pivot = {
+            s->player_pos.x + rgt_x * shoulder,
+            s->player_pos.y + ((s->mode == MODE_TITLE) ? 1.85f : (s->player_crouching ? 1.24f : 1.56f)),
+            s->player_pos.z + rgt_z * shoulder
+        };
+        Vec3 desired_eye = {
+            pivot.x - cy * cp * dist,
+            pivot.y + ((s->mode == MODE_TITLE) ? 0.85f : 0.14f) + sp * dist * 0.72f,
+            pivot.z - cz * cp * dist
+        };
+
+        /* Pull camera cleanly inside interior walls (zero clipping outside room shell!) */
+        int pulled_in = 0;
+        if (s->in_interior && s->mode == MODE_PLAY) {
+            float dx = desired_eye.x - pivot.x;
+            float dy = desired_eye.y - pivot.y;
+            float dz = desired_eye.z - pivot.z;
+            float t_max = 1.0f;
+            if (desired_eye.x < -7.55f && dx < -1e-4f) { float t = (-7.55f - pivot.x) / dx; if (t < t_max) t_max = t; }
+            if (desired_eye.x >  7.55f && dx >  1e-4f) { float t = ( 7.55f - pivot.x) / dx; if (t < t_max) t_max = t; }
+            if (desired_eye.z < -9.05f && dz < -1e-4f) { float t = (-9.05f - pivot.z) / dz; if (t < t_max) t_max = t; }
+            if (desired_eye.z >  5.15f && dz >  1e-4f) { float t = ( 5.15f - pivot.z) / dz; if (t < t_max) t_max = t; }
+            if (desired_eye.y >  3.35f && dy >  1e-4f) { float t = ( 3.35f - pivot.y) / dy; if (t < t_max) t_max = t; }
+            if (t_max < 0.0f) t_max = 0.0f;
+            if (t_max < 0.995f) {
+                desired_eye.x = pivot.x + dx * t_max;
+                desired_eye.y = pivot.y + dy * t_max;
+                desired_eye.z = pivot.z + dz * t_max;
+                pulled_in = 1;
+            }
+            if (desired_eye.x < -7.55f) desired_eye.x = -7.55f;
+            if (desired_eye.x >  7.55f) desired_eye.x =  7.55f;
+            if (desired_eye.z < -9.05f) desired_eye.z = -9.05f;
+            if (desired_eye.z >  5.15f) desired_eye.z =  5.15f;
+            if (desired_eye.y <  0.45f) desired_eye.y =  0.45f;
         }
 
-        s->cam_look.x = s->player_pos.x + cy * 8.0f + rgt_x * (shoulder * 0.5f);
-        s->cam_look.y = s->player_pos.y + (s->player_crouching ? 1.0f : 1.35f) - sp * 1.4f;
-        s->cam_look.z = s->player_pos.z + cz * 8.0f + rgt_z * (shoulder * 0.5f);
+        /* Raycast camera against solid buildings, pillars & boulders -> smooth collision pull-in! */
+        if (s->mode == MODE_PLAY) {
+            Vec3 ray = { desired_eye.x - pivot.x, desired_eye.y - pivot.y, desired_eye.z - pivot.z };
+            float rlen = sqrtf(ray.x * ray.x + ray.y * ray.y + ray.z * ray.z);
+            if (rlen > 0.25f) {
+                Vec3 rdir = { ray.x / rlen, ray.y / rlen, ray.z / rlen };
+                float best_t = rlen;
+                for (int i = 0; i < s->prop_count; i++) {
+                    const WorldProp *p = &s->props[i];
+                    if (p->kind != 0 && p->kind != 1 && p->kind != 2 && p->kind != 4) continue;
+                    Aabb3 box = physics_prop_aabb(p);
+                    float ht = 0.0f;
+                    if (physics_ray_hits_aabb(pivot, rdir, best_t, &box, &ht) && ht > 0.05f && ht < best_t) {
+                        best_t = ht;
+                    }
+                }
+                if (best_t < rlen - 0.02f) {
+                    float safe_t = best_t - 0.35f;
+                    if (safe_t < 0.85f) safe_t = 0.85f;
+                    desired_eye.x = pivot.x + rdir.x * safe_t;
+                    desired_eye.y = pivot.y + rdir.y * safe_t;
+                    desired_eye.z = pivot.z + rdir.z * safe_t;
+                    pulled_in = 1;
+                }
+            }
+        }
+
+        /* Keep exterior camera smoothly above Mojave terrain dunes */
+        if (!s->in_interior) {
+            float cam_gy = world_terrain_height(s, desired_eye.x, desired_eye.z) + 0.55f;
+            if (desired_eye.y < cam_gy) desired_eye.y = cam_gy;
+        }
+
+        Vec3 desired_look = {
+            pivot.x + cy * 10.0f,
+            pivot.y - 0.06f - sp * 2.2f,
+            pivot.z + cz * 10.0f
+        };
+
+        if (!s->cam_inited || engine_dist3(s->cam_smooth_eye, desired_eye) > 6.5f) {
+            s->cam_smooth_eye = desired_eye;
+            s->cam_smooth_look = desired_look;
+            s->cam_inited = 1;
+        } else {
+            float a_eye = pulled_in ? fminf(1.0f, dt_cam * 28.0f) : (1.0f - expf(-14.0f * dt_cam));
+            float a_look = 1.0f - expf(-18.0f * dt_cam);
+            s->cam_smooth_eye.x  += (desired_eye.x  - s->cam_smooth_eye.x)  * a_eye;
+            s->cam_smooth_eye.y  += (desired_eye.y  - s->cam_smooth_eye.y)  * a_eye;
+            s->cam_smooth_eye.z  += (desired_eye.z  - s->cam_smooth_eye.z)  * a_eye;
+            s->cam_smooth_look.x += (desired_look.x - s->cam_smooth_look.x) * a_look;
+            s->cam_smooth_look.y += (desired_look.y - s->cam_smooth_look.y) * a_look;
+            s->cam_smooth_look.z += (desired_look.z - s->cam_smooth_look.z) * a_look;
+        }
+
+        s->cam_eye = s->cam_smooth_eye;
+        s->cam_look = s->cam_smooth_look;
     }
 }

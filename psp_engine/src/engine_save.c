@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 6u
+#define FNV_SAVE_VERSION 7u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -50,6 +50,10 @@ typedef struct FnvSaveSnapshot {
     uint8_t         casino_banned[MAX_CASINOS];
     CompanionMember companions[MAX_COMPANIONS];
     int32_t         zone_kills[MAX_ZONES];
+    float           game_hour;
+    int32_t         game_day;
+    int32_t         flashlight_on;
+    WorldMemory     world_mem;
     char          active_world[40];
     FnvActorStats player_stats;
     FnvInventory  inventory;
@@ -176,6 +180,10 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     memcpy(snap.casino_banned, s->casino_banned, sizeof(snap.casino_banned));
     memcpy(snap.companions, s->companions, sizeof(snap.companions));
     memcpy(snap.zone_kills, s->zone_kills, sizeof(snap.zone_kills));
+    snap.game_hour = s->game_hour;
+    snap.game_day = s->game_day;
+    snap.flashlight_on = s->flashlight_on;
+    snap.world_mem = s->world_mem;
     snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
     snap.inventory = s->inventory;
@@ -215,6 +223,13 @@ int save_read_slot(EngineState *s, const char *save_path) {
     memcpy(s->companions, snap.companions, sizeof(snap.companions));
     s->playtime_sec = (float)snap.hdr.playtime_sec;
     memcpy(s->zone_kills, snap.zone_kills, sizeof(snap.zone_kills));
+    /* Restore 24h solar clock & persistent RAM/AutoSave world memory BEFORE streaming the cell! */
+    s->game_hour = (snap.game_hour >= 0.0f && snap.game_hour < 24.0f) ? snap.game_hour : 9.5f;
+    s->game_day = (snap.game_day >= 1) ? snap.game_day : 1;
+    s->flashlight_on = snap.flashlight_on ? 1 : 0;
+    s->world_mem = snap.world_mem;
+    s->world_mem.dirty_ops = 0;
+    s->cam_inited = 0;
 
     ZoneId z = (snap.current_zone >= 0 && snap.current_zone < MAX_ZONES)
                ? (ZoneId)snap.current_zone : ZONE_GOODSPRINGS;

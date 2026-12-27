@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.14.0")
+                    Text("FNV PSP Builder v0.15.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,22 +456,22 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.14.0)",
+            SectionCard("Current Implementation Status (v0.15.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
-                roadmapRow("Rigging, Sizing, Lossless Retail Models & Original Radio MP3 Fixes", "Working (v0.14.0)", .green,
-                           "Exact measured arm-angle de-T-pose (zero waist-crossed arms!), calf-preserving sanitizer + horizontal torso clamp (correct body proportions!), lossless retail NIF pass-through (<=2,800 verts) with real retail weapons/flora/furniture/buildings, and fixed native 44.1 kHz stereo retail Radio MP3 fast-copy (even without ffmpeg, skipping 22 kHz _mono duplicates) + official PSPSDK sceMp3 protocol!")
-                roadmapRow("All 8 Companions, 8-Slice Companion Wheel, Casinos, Caravan & 26 Quests", "Working (v0.14.0)", .green,
-                           "All 8 iconic companions (Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) with 1+1 slot rules, live perks, combat AI & loyalty quests; playable Blackjack, Roulette, Slots (with Luck bias & bans) + 3-lane Caravan; 26 total quests incl. Volare!, Still in the Dark, Beyond the Beef, G.I. Blues, Three-Card Bounty, Oh My Papa, Legend of the Star & Vaults 3/11/19/22/34; Save v6.")
-                roadmapRow("Zero-FPS-Drop PSP 333 MHz Media Engine Audio & VFPU Skinning", "Working (v0.13.5)", .green,
-                           "Hardware sceMp3 decoding on PSP's 2nd 333 MHz Media Engine for 4 Radio stations, Inon Zur Ambient & NPC Voice Acting + RAM-cached retail SFX WAVs (locked 30 FPS!) + Allegrex VFPU 2-bone LBS skinning & live 4-layer LAND terrain.")
-                roadmapRow("Core RPG Depth, Minigames, Rust MIPS2 Core & 28-Hub 1.4km Mojave", "Working (v0.11–13)", .green,
-                           "Doc Mitchell CharGen, Lockpicking, RobCo Hacking, Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime/Pickpocket/Disguises, audited no_std Rust MIPS2 core, 480m Skyline LODs & Folder/ISO/CSO/ZSO exporter.")
+                roadmapRow("Pinned 256-Slot VRAM/RAM Textures, Model Fixes & Full Surface Texturing", "Working (v0.15.0)", .green,
+                           "Fixes VRAM eviction corruption (black/maroon roads & Pepsi boulders) by pinning all 17 core surface/NPC slots in EDRAM + 16-byte-aligned Main RAM overflow (MEMSIZE=1). Filters Vault/cabinet/card-bush/ammo-box mis-matches, rejects tapered cone NPC slivers, aligns firearm barrels forward & textures porches, railings, trims, crates & horizon landmarks!")
+                roadmapRow("2.4km 32-Hub Mojave, 24h Day/Night, Wait Menu, World Memory & 3rd-Person Camera", "Working (v0.15.0)", .green,
+                           "Expands continuous open world ~1.7x to 2,400m x 2,400m with 32 hubs (+Goodsprings Cemetery, Primm Pass, Gibson Scrap Yard, 188 Trading Post); dynamic 24-hour sun/moon/stars & Pip-Boy Flashlight; authentic Wait menu (1-24h, hostile check, HP/Hardcore); persistent dead enemies (72h generic respawn / permanent bosses), looted crates & unlocked safes across RAM & Save v7; overhauled right-shoulder 3rd-person camera with 360° walk facing & raycast wall collision pull-in; less-subtle atmospheric fog (28–82m).")
+                roadmapRow("All 8 Companions, 8-Slice Companion Wheel, Casinos, Caravan, 26 Quests & ME Radio", "Working (v0.14.0)", .green,
+                           "All 8 iconic companions with 1+1 slot rules, live perks & loyalty quests; playable Blackjack, Roulette, Slots & 3-lane Caravan; 26 total quests incl. Vaults 3/11/19/22/34; native 44.1 kHz stereo retail Radio MP3 fast-copy on PSP 333 MHz Media Engine (4 stations) + Allegrex VFPU 2-bone LBS skinning.")
+                roadmapRow("Core RPG Depth, Minigames, Rust MIPS2 Core & Cross-Platform Builders", "Working (v0.11–13.5)", .green,
+                           "Doc Mitchell CharGen, Lockpicking, RobCo Hacking, Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime/Pickpocket/Disguises, audited no_std Rust MIPS2 core & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.15.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.15.5 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.15.0 — 1:1 Living Mojave, Act II–III Campaign & 4 Endings", "Next (v0.15.0)", .orange,
-                           "24h Day/Night + Wait/Sleep + Flashlight + Weather + Swimming + Radiant AI NPC schedules; complete NCR, Legion, House & Yes Man alliances; Second Battle of Hoover Dam (4 endings) + Ending Slideshow; full Hardcore SLP/weighted ammo/Stimpak HoT.")
+                roadmapRow("v0.15.5 — Act II–III Campaign, Second Battle of Hoover Dam & 4 Endings", "Next (v0.15.5)", .orange,
+                           "Dynamic weather (dust storms/rain), Swimming/Water & Radiant AI NPC schedules; complete NCR, Legion, House & Yes Man alliances; Second Battle of Hoover Dam (4 endings + Legate Lanius / Gen. Oliver) + dynamic Ending Slideshow; full Hardcore SLP/weighted ammo/Stimpak HoT.")
                 roadmapRow("v0.16.0 — 1:1 Complete 5-DLC Campaigns & Unique Mechanics", "Planned (v0.16)", .orange,
                            "Dead Money (Collar/Cloud/Ghost People/Holograms/37 Gold Bars), Honest Hearts (Zion Canyon + rain), Old World Blues (Big MT + 9 Sink AIs), Lonesome Road (Divide + Warheads/Ulysses) & GRA (all 27 unique weapons, 40+ mods & challenges).")
                 roadmapRow("v0.17.0 — 1:1 Full World (~187 Locations), XTEL Interiors & FaceGen", "Planned (v0.17)", .orange,
