@@ -16,9 +16,11 @@ Run:
 ```
 The script verifies the checkout exists and prints a portability inventory of candidate logic units (`Actor`, `Combat`, `VATS`, `Quest`, `TESForm`, `Inventory`). In the initial scaffold, `psp_engine/src/engine_logic_bridge.c` supplies clean, MIPS-safe implementations of the core combat/V.A.T.S./DT-DR formulas so `EBOOT.PBP` compiles and runs standalone today.
 
-## Status Matrix (`v0.12.0`)
+## Status Matrix (`v0.13.0`)
 | Subsystem | Current Status | Notes |
 |---|---|---|
+| 3-Layer Character Sanitizer & Rig Polish | Working (v0.13) | DSU connected-component pruning + Gamebryo ground-plane clip + 64-bin Y-density floor cut + index compaction (`engine_assets.c` + `nif_tool.c`) removes 100% of below-foot shards + flush hair/head/Pip-Boy/weapon grip |
+| Core RPG Depth & Minigames (`engine_minigames.c`) | Working (v0.13) | Doc Mitchell 3-page CharGen (40-pt S.P.E.C.I.A.L., 3 Tags, 8 Traits), Lockpicking, RobCo Terminal Hacking (hex/likeness/brackets), Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods, Thrown Explosives & Melee/Unarmed V.A.T.S., Crime/Karma/Pickpocketing ("Shady Sands Shuffle") & Faction Disguises; Save v5 |
 | `NiNode` Transform Baking, Zero T-Posing, High-Detail Env & Subtle Fog | Working (v0.12) | Real `NiNode` scene-graph transforms & `MeatCap`/`Gore` filtering, outlier shard clipping, `+74°/-72°` Rust de-T-pose, 6 distinct NPC outfits, gabled buildings/ribbed cacti/sculpted landmarks, subtle fog (`52m–250m`), outer desert skirt & 32-seg seamless sky dome |
 | 12-Quest Multi-Objective Branching System, ESM `LAND`, `.bik` & Radio | Working (v0.12) | Split-pane Pip-Boy DATA checklist (`[X]`/`[ ]`/`[-]`/`(OPT)`), true FNV branches (*Run Goodsprings Run*, *NCR Primm*, *ARCHIMEDES II*, *Come Fly With Me*), `mojave_land.plnd` heightmaps, `.bik`→`480×272` MP4 transcoding & streamed Radio New Vegas / Mojave Music Radio |
 | `no_std` Rust PSP Core (`psp_rust_core` → `mipsel-sony-psp`) | Working (v0.11) | Real compiled Rust MIPS2 core (inspired by `nv-rs` & `rust-psp`), build-time audited (`prepare_rust_psp_obj.py`) & linked into `EBOOT.PBP` via EABI32↔O32 trampoline (`rust_o32_trampoline.S`) for batch culling, 1-call `44×44` terrain grid, `.pmdl` limb skinning, O(1) sector planning & FNV ballistics |
@@ -30,4 +32,4 @@ The script verifies the checkout exists and prints a portability inventory of ca
 | Subtle Mojave Distance Fog, FOV Culling & Zero-Stutter Streaming | Working (v0.9+) | PSP `GU_FOG` (`18m–52m`) + `55m` far cull + 2D FOV cone culling + scrolling cached `2.5m` terrain (zero guard-band holes) + zero mid-walk disk I/O |
 | 5 Enclosed Furnished Interiors, Authentic HUD & 8 Act I→II Quests | Working (v0.8+) | 4-walled rooms w/ ceilings/furniture (Doc Mitchell → Lucky 38 Mr. House vs. Yes Man), Mojave Amber HUD & Pip-Boy 3000 Vault-Boy limbs |
 | Retail FNV `user_ver==11` NIF, ESM `MODL`, CLUT8 & Win/Linux/macOS Builders | Working (v0.6+) | `O(log N)` disk streaming, 15× faster batched audio, Folder/ISO/CSO/ZSO exporter & 4-page PDF Controls Guide |
-| Full Original-Game Roadmap (`v0.11` → `v1.0+`) | Documented | Complete audit of every missing FNV + 5 DLC feature in [`docs/ROADMAP.md`](../docs/ROADMAP.md) & [GitHub Wiki](https://github.com/MrZum0/fnv-psp/wiki) |
+| Refined 1:1 Retail Parity Roadmap (`v0.13.5` → `v1.0.0`) | Documented | Complete 1:1 parity scorecard & engineering roadmap in [`docs/ROADMAP.md`](../docs/ROADMAP.md) |

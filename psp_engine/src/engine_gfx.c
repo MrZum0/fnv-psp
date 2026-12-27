@@ -489,9 +489,28 @@ static void draw_weapon_in_hand(Vec3 pos, float yaw, float py, const ActorPose *
     float gyaw = -yaw;
     float rx = cosf(yaw), rz = sinf(yaw);
     float fx = sinf(yaw), fz = -cosf(yaw);
-    float bx = pos.x + rx * 0.28f + fx * (0.32f - pose->gun_kick * 0.12f);
-    float by = py + 1.08f + pose->gun_kick * 0.07f;
-    float bz = pos.z + rz * 0.28f + fz * (0.32f - pose->gun_kick * 0.12f);
+    float bx = pos.x + rx * 0.20f + fx * (0.27f - pose->gun_kick * 0.10f);
+    float by = py + 0.94f + pose->gun_kick * 0.06f;
+    float bz = pos.z + rz * 0.20f + fz * (0.27f - pose->gun_kick * 0.10f);
+
+    /* Melee / Unarmed / Explosive visual models! */
+    if (weapon_name && (strstr(weapon_name, "KNIFE") || strstr(weapon_name, "MACHETE"))) {
+        float bl = strstr(weapon_name, "MACHETE") ? 0.56f : 0.30f;
+        draw_box_local((Vec3){ bx, by - 0.03f, bz }, (Vec3){ 0.045f, 0.12f, 0.055f }, -0.35f, gyaw, 0xFF283648u);
+        draw_box_local((Vec3){ bx + fx * (bl * 0.5f), by + 0.05f, bz + fz * (bl * 0.5f) },
+                       (Vec3){ 0.03f, 0.07f, bl }, -0.25f - pose->gun_kick * 1.1f, gyaw, 0xFFC8CED4u);
+        return;
+    }
+    if (weapon_name && strstr(weapon_name, "FIST")) {
+        draw_box_local((Vec3){ bx, by - 0.02f, bz }, (Vec3){ 0.18f, 0.18f, 0.28f }, -pose->gun_kick * 0.6f, gyaw, 0xFF6A747Eu);
+        draw_box_local((Vec3){ bx + fx * 0.16f, by, bz + fz * 0.16f }, (Vec3){ 0.14f, 0.14f, 0.08f }, 0.0f, gyaw, 0xFF42B6FFu);
+        return;
+    }
+    if (weapon_name && (strstr(weapon_name, "GRENADE") || strstr(weapon_name, "DYNAMITE"))) {
+        uint32_t ec = strstr(weapon_name, "DYNAMITE") ? 0xFF3842B8u : 0xFF3A5C44u;
+        draw_box_local((Vec3){ bx, by, bz }, (Vec3){ 0.10f, 0.14f, 0.10f }, 0.2f, gyaw, ec);
+        return;
+    }
 
     int is_laser   = (weapon_name && (strstr(weapon_name, "LASER") || strstr(weapon_name, "PLASMA")));
     int is_shotgun = (weapon_name && strstr(weapon_name, "SHOTGUN"));
@@ -577,8 +596,8 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
     float fx = sinf(yaw), fz = -cosf(yaw);
     float rx = cosf(yaw), rz = sinf(yaw);
 
-    /* Slim tapered neck connecting cleanly from collar into jawline */
-    draw_box_local((Vec3){ pos.x, hy - 0.04f, pos.z }, (Vec3){ 0.085f, 0.09f, 0.085f }, 0.0f, gyaw, mul_color(skin_abgr, 0.88f));
+    /* Slim tucked neck connecting seamlessly inside collar (no visible blocky box!) */
+    draw_box_local((Vec3){ pos.x, hy - 0.065f, pos.z }, (Vec3){ 0.064f, 0.070f, 0.064f }, 0.0f, gyaw, mul_color(skin_abgr, 0.88f));
 
     int used_retail_head = 0;
     if (s->head_model_idx >= 0 && s->head_model_idx < s->model_count &&
@@ -588,7 +607,7 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
         float h_norm = (h_span > 0.01f) ? (0.24f / h_span) : 1.0f;
         sceGumMatrixMode(GU_MODEL);
         sceGumLoadIdentity();
-        ScePspFVector3 t = { pos.x, hy + 0.01f, pos.z };
+        ScePspFVector3 t = { pos.x, hy - 0.018f, pos.z };
         ScePspFVector3 sc = { h_norm, h_norm, h_norm };
         ScePspFVector3 piv = { -hm->hdr.bounds_center[0], -hm->bounds_min[1], -hm->hdr.bounds_center[2] };
         sceGumTranslate(&t);
@@ -620,28 +639,27 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
                        (Vec3){ 0.028f, 0.042f, 0.022f }, 0.0f, gyaw, mul_color(skin_abgr, 0.90f));
     }
 
-    /* Sleek contoured hair crown (NO bulky Minecraft boxes!) / Mojave Hat / NCR Ranger Riot Helmet! */
+    /* Flush contoured hair dome (zero floating ring!) / Mojave Hat / NCR Ranger Riot Helmet! */
     if (has_ranger_visor) {
-        draw_box_local((Vec3){ pos.x, hy + 0.05f, pos.z }, (Vec3){ 0.21f, 0.21f, 0.21f }, 0.0f, gyaw, hat_c);
-        draw_box_local((Vec3){ pos.x + fx * 0.11f - rx * 0.042f, hy + 0.135f, pos.z + fz * 0.11f - rz * 0.042f },
+        draw_box_local((Vec3){ pos.x, hy + 0.03f, pos.z }, (Vec3){ 0.21f, 0.21f, 0.21f }, 0.0f, gyaw, hat_c);
+        draw_box_local((Vec3){ pos.x + fx * 0.11f - rx * 0.042f, hy + 0.115f, pos.z + fz * 0.11f - rz * 0.042f },
                        (Vec3){ 0.042f, 0.030f, 0.02f }, 0.0f, gyaw, 0xFF3030FFu);
-        draw_box_local((Vec3){ pos.x + fx * 0.11f + rx * 0.042f, hy + 0.135f, pos.z + fz * 0.11f + rz * 0.042f },
+        draw_box_local((Vec3){ pos.x + fx * 0.11f + rx * 0.042f, hy + 0.115f, pos.z + fz * 0.11f + rz * 0.042f },
                        (Vec3){ 0.042f, 0.030f, 0.02f }, 0.0f, gyaw, 0xFF3030FFu);
     } else if (has_hat) {
-        draw_box_local((Vec3){ pos.x, hy + 0.195f, pos.z }, (Vec3){ 0.27f, 0.022f, 0.27f }, 0.0f, gyaw, hat_c);
-        draw_box_local((Vec3){ pos.x, hy + 0.212f, pos.z }, (Vec3){ 0.17f, 0.075f, 0.17f }, 0.0f, gyaw, mul_color(hat_c, 0.90f));
+        draw_box_local((Vec3){ pos.x, hy + 0.175f, pos.z }, (Vec3){ 0.27f, 0.022f, 0.27f }, 0.0f, gyaw, hat_c);
+        draw_box_local((Vec3){ pos.x, hy + 0.192f, pos.z }, (Vec3){ 0.165f, 0.072f, 0.165f }, 0.0f, gyaw, mul_color(hat_c, 0.90f));
     } else if (!used_retail_head) {
-        /* Close-fitted tapered multi-tier hair cap */
         draw_box_local((Vec3){ pos.x - fx * 0.01f, hy + 0.195f, pos.z - fz * 0.01f },
                        (Vec3){ 0.155f, 0.038f, 0.16f }, 0.0f, gyaw, hair_c);
         draw_box_local((Vec3){ pos.x - fx * 0.065f, hy + 0.105f, pos.z - fz * 0.065f },
                        (Vec3){ 0.15f, 0.095f, 0.042f }, 0.0f, gyaw, hair_c);
     } else {
-        /* Snug crown & tapered nape hair fitted cleanly onto retail headhuman.pmdl */
-        draw_box_local((Vec3){ pos.x - fx * 0.015f, hy + 0.20f, pos.z - fz * 0.015f },
-                       (Vec3){ 0.145f, 0.032f, 0.155f }, 0.0f, gyaw, hair_c);
-        draw_box_local((Vec3){ pos.x - fx * 0.055f, hy + 0.125f, pos.z - fz * 0.055f },
-                       (Vec3){ 0.135f, 0.085f, 0.045f }, 0.0f, gyaw, mul_color(hair_c, 0.92f));
+        /* Flush skull-hugging crown + tapered back nape fitted cleanly onto retail headhuman.pmdl */
+        draw_box_local((Vec3){ pos.x - fx * 0.012f, hy + 0.168f, pos.z - fz * 0.012f },
+                       (Vec3){ 0.125f, 0.044f, 0.135f }, 0.0f, gyaw, hair_c);
+        draw_box_local((Vec3){ pos.x - fx * 0.056f, hy + 0.098f, pos.z - fz * 0.056f },
+                       (Vec3){ 0.120f, 0.082f, 0.040f }, 0.0f, gyaw, mul_color(hair_c, 0.92f));
     }
 }
 
@@ -1736,6 +1754,35 @@ static void draw_furniture_prop(const EngineState *s, const WorldProp *p) {
             draw_sub_box(p->pos, p->yaw, 0.0f, 1.65f, 0.0f, 0.98f, 0.18f, 0.98f, 0xFF80EEFFu);
             draw_sub_box(p->pos, p->yaw, 0.0f, 3.40f, 0.0f, 1.20f, 0.35f, 1.20f, 0xFF55C4FFu);
             break;
+        case 17: /* RobCo Industries Green CRT Terminal (Hacking Minigame!) */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.82f, 0.85f, 0.68f, 0xFF7A8C84u, mtex, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.85f, -0.06f, 0.72f, 0.56f, 0.54f, 0xFF667A72u, mtex, 1.0f);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.94f, 0.22f, 0.54f, 0.38f, 0.04f, p->looted ? 0xFF385038u : 0xFF60FF68u);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.84f, 0.26f, 0.62f, 0.06f, 0.20f, 0xFF323A38u);
+            break;
+        case 18: /* Mojave Survival Campfire (Stones + Crossed Logs + Glowing Flame!) */
+            for (int ri = 0; ri < 6; ri++) {
+                float a = (float)ri * 1.0472f;
+                draw_sub_tex_box(p->pos, p->yaw, cosf(a) * 0.46f, 0.0f, sinf(a) * 0.46f, 0.26f, 0.20f, 0.26f, 0xFFBCA890u, s->rock_tex_slot, 1.0f);
+            }
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.06f, 0.0f, 0.68f, 0.14f, 0.16f, 0xFF6C5038u, wtex, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.06f, 0.0f, 0.16f, 0.14f, 0.68f, 0xFF6C5038u, wtex, 1.0f);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.16f, 0.0f, 0.28f, 0.34f + 0.08f * sinf(s->time_sec * 9.0f), 0.28f, 0xFF3088FFu);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.24f, 0.0f, 0.16f, 0.24f + 0.06f * cosf(s->time_sec * 12.0f), 0.16f, 0xFF55E0FFu);
+            break;
+        case 19: /* Mojave Workbench (Timber Table + Steel Vise + Tool Board!) */
+            draw_sub_tex_box(p->pos, p->yaw, -0.68f, 0.0f, 0.0f, 0.14f, 0.88f, 0.72f, 0xFF8C7258u, wtex, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw,  0.68f, 0.0f, 0.0f, 0.14f, 0.88f, 0.72f, 0xFF8C7258u, wtex, 1.0f);
+            draw_sub_tex_box(p->pos, p->yaw,  0.0f, 0.86f, 0.0f, 1.62f, 0.12f, 0.86f, 0xFFB09070u, wtex, 1.5f);
+            draw_sub_tex_box(p->pos, p->yaw,  0.0f, 0.98f,-0.38f, 1.54f, 0.72f, 0.08f, 0xFF7A8892u, mtex, 1.5f);
+            draw_sub_box(p->pos, p->yaw,  0.48f, 0.98f, 0.22f, 0.24f, 0.22f, 0.28f, 0xFF425468u);
+            break;
+        case 20: /* Reloading Bench (Brass Press + Powder Hopper + Ammo Trays!) */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 1.38f, 0.88f, 0.78f, 0xFF8C7056u, wtex, 1.2f);
+            draw_sub_box(p->pos, p->yaw, -0.35f, 0.88f, 0.12f, 0.22f, 0.44f, 0.22f, 0xFF3E487Au);
+            draw_sub_box(p->pos, p->yaw, -0.35f, 1.30f, 0.12f, 0.16f, 0.22f, 0.16f, 0xFF55C4FFu);
+            draw_sub_box(p->pos, p->yaw,  0.32f, 0.88f, 0.05f, 0.36f, 0.20f, 0.26f, 0xFF3E6A44u);
+            break;
         default: {
             int tslot = (p->kind == 2) ? s->rock_tex_slot :
                         ((p->kind == 5) ? mtex :
@@ -2021,12 +2068,12 @@ void engine_gfx_render_frame(const EngineState *s) {
         /* RobCo Pip-Boy 3000 bracer snugly fitted onto de-T-posed left forearm (NEVER floating!) */
         float crx = cosf(s->player_yaw), crz = sinf(s->player_yaw);
         float cfx = sinf(s->player_yaw), cfz = -cosf(s->player_yaw);
-        float arm_fwd = sinf(s->player_pose.l_arm_pitch) * 0.14f;
-        float py_pb = s->player_pos.y + s->player_pose.pelvis_y + 0.88f;
-        draw_box_local((Vec3){ s->player_pos.x - crx * 0.22f + cfx * arm_fwd, py_pb, s->player_pos.z - crz * 0.22f + cfz * arm_fwd },
-                       (Vec3){ 0.11f, 0.11f, 0.12f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF424A48u);
-        draw_box_local((Vec3){ s->player_pos.x - crx * 0.275f + cfx * arm_fwd, py_pb + 0.02f, s->player_pos.z - crz * 0.275f + cfz * arm_fwd },
-                       (Vec3){ 0.025f, 0.055f, 0.065f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF42B6FFu);
+        float arm_fwd = sinf(s->player_pose.l_arm_pitch) * 0.12f;
+        float py_pb = s->player_pos.y + s->player_pose.pelvis_y + 0.82f;
+        draw_box_local((Vec3){ s->player_pos.x - crx * 0.175f + cfx * arm_fwd, py_pb, s->player_pos.z - crz * 0.175f + cfz * arm_fwd },
+                       (Vec3){ 0.082f, 0.085f, 0.095f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF424A48u);
+        draw_box_local((Vec3){ s->player_pos.x - crx * 0.215f + cfx * arm_fwd, py_pb + 0.015f, s->player_pos.z - crz * 0.215f + cfz * arm_fwd },
+                       (Vec3){ 0.020f, 0.048f, 0.056f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF42B6FFu);
     } else {
         draw_courier_armor_rig(s);
     }
@@ -2094,6 +2141,21 @@ void engine_gfx_render_frame(const EngineState *s) {
         lv[0] = (ColorVert){ tc, s->tracers[i].a.x, s->tracers[i].a.y, s->tracers[i].a.z };
         lv[1] = (ColorVert){ tc, s->tracers[i].b.x, s->tracers[i].b.y, s->tracers[i].b.z };
         sceGumDrawArray(GU_LINES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, 2, 0, lv);
+    }
+
+    /* Render flying & exploding Thrown Grenades / Dynamite! */
+    for (int i = 0; i < MAX_GRENADES; i++) {
+        const ThrownGrenade *g = &s->grenades[i];
+        if (!g->active) continue;
+        if (g->exploding) {
+            float r = (0.34f - g->blast_timer) * 14.0f + 0.8f;
+            draw_box_local((Vec3){ g->pos.x, g->pos.y, g->pos.z }, (Vec3){ r, r, r }, 0.0f, s->time_sec * 8.0f,
+                           g->is_plasma ? 0xFF55FF88u : 0xFF3898FFu);
+        } else {
+            draw_box_local(g->pos, (Vec3){ 0.14f, 0.18f, 0.14f }, s->time_sec * 9.0f, s->time_sec * 6.0f,
+                           g->is_plasma ? 0xFF48CC68u : 0xFF3A5C44u);
+            draw_box_local((Vec3){ g->pos.x, g->pos.y + 0.16f, g->pos.z }, (Vec3){ 0.08f, 0.08f, 0.08f }, 0.0f, 0.0f, 0xFF40D8FFu);
+        }
     }
 
     /* Re-enable alpha blending strictly for crisp 2D translucent HUD & Pip-Boy overlays! */

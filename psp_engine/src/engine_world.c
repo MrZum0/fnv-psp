@@ -130,6 +130,13 @@ static void add_actor(EngineState *s, float ax, float az,
     e->is_vendor = vendor;
     e->is_doctor = doctor;
     snprintf(e->name, sizeof(e->name), "%.23s", name);
+    e->faction_id = -1;
+    if (strstr(name, "POWDER") || strstr(name, "JOE COBB") || strstr(name, "CONVICT")) e->faction_id = (int8_t)FNV_FAC_POWDERGANGERS;
+    else if (strstr(name, "NCR") || strstr(name, "BOONE") || strstr(name, "RANGER") ||
+             strstr(name, "HAYES") || strstr(name, "MONROE") || strstr(name, "GRANT") ||
+             strstr(name, "CROCKER") || strstr(name, "HSU") || strstr(name, "HANLON")) e->faction_id = (int8_t)FNV_FAC_NCR;
+    else if (strstr(name, "LEGION") || strstr(name, "CAESAR") || strstr(name, "CENTURION") ||
+             strstr(name, "PRAETORIAN") || strstr(name, "DEAD SEA") || strstr(name, "LUCULLUS")) e->faction_id = (int8_t)FNV_FAC_LEGION;
     e->pos.x = wx;
     e->pos.y = world_terrain_height(s, wx, wz);
     e->pos.z = wz;
@@ -146,8 +153,8 @@ static void add_actor(EngineState *s, float ax, float az,
     fnv_limbs_init(&e->stats);
 }
 
-static void add_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
-                       int dmg, int ap, int clip, float range, float interval, int crit) {
+static void add_weapon_ex(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                          int dmg, int ap, int clip, float range, float interval, int crit, FnvWeaponClass wclass) {
     if (s->weapon_count >= MAX_WEAPONS) return;
     FnvWeaponDef *w = &s->weapons[s->weapon_count++];
     memset(w, 0, sizeof(*w));
@@ -162,6 +169,25 @@ static void add_weapon(EngineState *s, uint32_t form_id, const char *name, const
     w->spread_deg = 2.0f;
     w->crit_bonus_pct = crit;
     w->condition = 92.0f;
+    w->weapon_class = (uint8_t)wclass;
+}
+
+static void add_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                       int dmg, int ap, int clip, float range, float interval, int crit) {
+    FnvWeaponClass wc = FNV_WCLASS_GUN;
+    if (name && (strstr(name, "LASER") || strstr(name, "PLASMA"))) wc = FNV_WCLASS_ENERGY;
+    else if (name && (strstr(name, "KNIFE") || strstr(name, "MACHETE") || strstr(name, "SLEDGE"))) wc = FNV_WCLASS_MELEE;
+    else if (name && strstr(name, "FIST")) wc = FNV_WCLASS_UNARMED;
+    else if (name && (strstr(name, "GRENADE") || strstr(name, "DYNAMITE"))) wc = FNV_WCLASS_EXPLOSIVE;
+    add_weapon_ex(s, form_id, name, ammo_name, dmg, ap, clip, range, interval, crit, wc);
+}
+
+void engine_unlock_weapon_ex(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                             int dmg, int ap, int clip, float range, float interval, int crit, FnvWeaponClass wclass) {
+    for (int i = 0; i < s->weapon_count; i++) {
+        if (strcasecmp(s->weapons[i].name, name) == 0) return;
+    }
+    add_weapon_ex(s, form_id, name, ammo_name, dmg, ap, clip, range, interval, crit, wclass);
 }
 
 void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
@@ -170,6 +196,14 @@ void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, co
         if (strcasecmp(s->weapons[i].name, name) == 0) return;
     }
     add_weapon(s, form_id, name, ammo_name, dmg, ap, clip, range, interval, crit);
+}
+
+static void tag_last_prop(EngineState *s, uint8_t lock_level, uint8_t is_owned, uint8_t station_kind) {
+    if (s->prop_count <= 0) return;
+    WorldProp *p = &s->props[s->prop_count - 1];
+    p->lock_level = lock_level;
+    p->is_owned = is_owned;
+    p->station_kind = station_kind;
 }
 
 /* ============================================================================
@@ -195,7 +229,15 @@ static void build_goodsprings_exterior(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  5.5f,  0.0f, 16.5f, 3.8f, 2.4f, 0.28f,  0.25f, 0xFF425468u, 4, "I-15 SOUTH: PRIMM");
     add_prop(s, ax, az,  5.2f,  0.0f,-15.0f, 3.6f, 2.2f, 0.28f, -0.25f, 0xFF425468u, 4, "NORTH: SLOAN / VEGAS");
     add_prop(s, ax, az, -2.5f,  0.0f, -4.5f, 1.1f, 0.85f, 1.1f,  0.1f,  0xFF3E6082u, 5, "SUPPLY CRATE");
-    add_prop(s, ax, az,  2.8f,  0.0f, -6.2f, 1.1f, 0.85f, 1.1f, -0.2f,  0xFF3E6082u, 5, "AMMO BOX");
+    add_prop(s, ax, az,  2.8f,  0.0f, -6.2f, 1.1f, 0.85f, 1.1f, -0.2f,  0xFF3E6082u, 5, "CHET'S LOCKBOX");
+    tag_last_prop(s, 2, 1, 0); /* Easy(25) Owned Safe! */
+    /* Authentic Goodsprings Workbench, Reloading Bench & Campfire stations! */
+    add_prop_styled(s, ax, az,  5.5f, 0.0f, -7.6f, 1.6f, 1.1f, 0.85f, 0.0f, 0xFF566A7Au, 7, 19, INT_NONE, "WORKBENCH");
+    tag_last_prop(s, 0, 0, 4);
+    add_prop_styled(s, ax, az, 12.6f, 0.0f, -7.2f, 1.4f, 1.1f, 0.85f, 0.0f, 0xFF665848u, 7, 20, INT_NONE, "RELOADING BENCH");
+    tag_last_prop(s, 0, 0, 5);
+    add_prop_styled(s, ax, az, -6.5f, 0.0f,  4.2f, 1.2f, 0.45f, 1.2f, 0.0f, 0xFF38528Eu, 7, 18, INT_NONE, "CAMPFIRE");
+    tag_last_prop(s, 0, 0, 3);
 
     add_actor(s, ax, az, "JOE COBB",      1, 0, 0, -3.8f, -8.5f,  75, 3, 0.06f, 3);
     add_actor(s, ax, az, "POWDER GANGER", 1, 0, 0,  3.8f, -9.2f,  60, 2, 0.05f, 2);
@@ -389,6 +431,8 @@ static void build_goodsprings_source(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  8.5f, 0.0f,  2.0f, 3.2f, 1.5f, 2.8f,-0.25f, 0xFF6A84A2u, 2, NULL);
     add_prop(s, ax, az, -5.0f, 0.0f,  6.5f, 0.45f, 2.3f, 0.45f, 0.0f, 0xFF3E7245u, 3, NULL);
     add_prop(s, ax, az,  4.0f, 0.0f, -1.5f, 1.1f, 0.85f, 1.1f, 0.2f, 0xFF3E6082u, 5, "PROSPECTOR STASH");
+    add_prop_styled(s, ax, az, -4.5f, 0.0f, -0.5f, 1.2f, 0.45f, 1.2f, 0.0f, 0xFF38528Eu, 7, 18, INT_NONE, "SOURCE CAMPFIRE");
+    tag_last_prop(s, 0, 0, 3);
     add_actor(s, ax, az, "BARTON THORN",  0, 0, 0, -4.2f,  3.5f, 115, 3, 0.05f, 3);
     add_actor(s, ax, az, "MOJAVE GECKO",  1, 0, 0,  3.5f, -7.5f,  68, 1, 0.04f, 3);
     add_actor(s, ax, az, "GOLDEN GECKO",  1, 0, 0, -2.5f, -9.0f,  85, 2, 0.06f, 4);
@@ -769,14 +813,18 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
 
     if (id == INT_DOC_MITCHELL) {
         snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Doc Mitchell's House");
-        /* Cozy Mojave clinic: Exam Bed, Retro Vigor Tester, Desk+Lamp, Couch, Shelves, Braided Rug */
+        /* Cozy Mojave clinic: Exam Bed, Interactive Vigor Tester, Desk+Terminal, Couch, Shelves, Locked Safe */
         add_prop_styled(s, 0.0f, 0.0f, -4.8f, 0.0f, -6.2f, 2.5f, 0.9f, 1.4f, 0.0f,  0xFF566E84u, 7, 1, INT_NONE, "EXAM BED");
         add_prop_styled(s, 0.0f, 0.0f,  5.6f, 0.0f, -5.6f, 0.95f, 2.1f, 0.75f, -0.55f, 0xFF324B3Au, 7, 2, INT_NONE, "VIGOR TESTER");
+        tag_last_prop(s, 0, 0, 1); /* Opens full 3-page CharGen! */
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -7.2f, 2.0f, 0.9f, 1.1f, 0.0f,  0xFF3A5474u, 7, 3, INT_NONE, "DOC DESK");
+        add_prop_styled(s, 0.0f, 0.0f,  3.2f, 0.0f, -7.2f, 0.85f, 1.45f, 0.75f, 0.0f, 0xFF385242u, 7, 17, INT_NONE, "CLINIC TERMINAL");
+        tag_last_prop(s, 1, 0, 2); /* Very Easy(0) RobCo Terminal Hacking! */
         add_prop_styled(s, 0.0f, 0.0f, -5.6f, 0.0f, -1.2f, 2.1f, 0.9f, 1.0f, 1.57f, 0xFF385068u, 7, 4, INT_NONE, "CLINIC COUCH");
         add_prop_styled(s, 0.0f, 0.0f,  6.8f, 0.0f, -1.4f, 1.6f, 2.0f, 0.6f, -1.57f,0xFF32465Cu, 7, 5, INT_NONE, "MEDICINE SHELF");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -2.2f, 4.8f, 0.04f, 3.8f, 0.0f, 0xFF324A6Eu, 8, 13, INT_NONE, "CLINIC RUG");
-        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -8.0f, 1.0f, 0.8f, 1.0f, 0.0f, 0xFF3E6082u, 5, "MEDICAL FOOTLOCKER");
+        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -8.0f, 1.0f, 0.8f, 1.0f, 0.0f, 0xFF3E6082u, 5, "MEDICAL SAFE [EASY]");
+        tag_last_prop(s, 2, 0, 0); /* Easy(25) Lockpicking Safe! */
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E4D72u, 6, INT_NONE, "GOODSPRINGS");
         add_actor(s, 0.0f, 0.0f, "DOC MITCHELL", 0, 0, 1, 0.0f, -4.6f, 160, 4, 0.05f, 6);
         s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 0.2f;
@@ -832,7 +880,10 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
         add_prop_styled(s, 0.0f, 0.0f,  4.2f, 0.0f, -1.5f, 1.6f, 0.9f, 1.6f, 0.0f,  0xFF385272u, 7, 7, INT_NONE, "POKER TABLE");
         add_prop_styled(s, 0.0f, 0.0f,  6.5f, 0.0f, -5.2f, 1.1f, 1.8f, 0.8f, -1.57f,0xFF2A3E5Eu, 7, 8, INT_NONE, "SALOON JUKEBOX");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -1.5f, 4.2f, 0.04f, 4.6f, 0.0f, 0xFF384864u, 8, 13, INT_NONE, "SALOON RUG");
-        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -7.8f, 1.0f, 0.85f, 1.0f, 0.1f, 0xFF3E6082u, 5, "SALOON FOOTLOCKER");
+        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -7.8f, 1.0f, 0.85f, 1.0f, 0.1f, 0xFF3E6082u, 5, "SALOON SAFE [AVG]");
+        tag_last_prop(s, 3, 1, 0); /* Average(50) Owned Safe */
+        add_prop_styled(s, 0.0f, 0.0f, -6.2f, 0.0f, -5.2f, 0.85f, 1.45f, 0.75f, 1.57f, 0xFF385242u, 7, 17, INT_NONE, "SALOON TERMINAL");
+        tag_last_prop(s, 2, 0, 2); /* Easy(25) RobCo Terminal */
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E4D72u, 6, INT_NONE, "GOODSPRINGS");
         add_actor(s, 0.0f, 0.0f, "TRUDY (BAR)",  0, 1, 0,  0.0f, -7.2f, 130, 3, 0.05f, 4);
         add_actor(s, 0.0f, 0.0f, "EASY PETE",    0, 0, 0, -4.5f, -4.6f, 125, 3, 0.05f, 4);
@@ -1011,13 +1062,39 @@ void engine_init_defaults(EngineState *s) {
     snprintf(item.name, sizeof(item.name), "MICROFUSION CELL");
     item.kind = FNV_ITEM_AMMO; item.quantity = 24; item.weight = 0.04f; item.value = 4;
     fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "FRAG GRENADE");
+    item.kind = FNV_ITEM_AMMO; item.quantity = 3; item.weight = 0.5f; item.value = 40;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "BOBBY PIN");
+    item.kind = FNV_ITEM_MISC; item.quantity = 6; item.weight = 0.0f; item.value = 5;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "SCRAP METAL");
+    item.kind = FNV_ITEM_MISC; item.quantity = 3; item.weight = 1.0f; item.value = 12;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "EMPTY CASING");
+    item.kind = FNV_ITEM_MISC; item.quantity = 4; item.weight = 0.02f; item.value = 2;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "GECKO MEAT");
+    item.kind = FNV_ITEM_MISC; item.quantity = 2; item.weight = 0.8f; item.value = 10;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "BROC FLOWER");
+    item.kind = FNV_ITEM_MISC; item.quantity = 2; item.weight = 0.2f; item.value = 8;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "XANDER ROOT");
+    item.kind = FNV_ITEM_MISC; item.quantity = 2; item.weight = 0.2f; item.value = 8;
+    fnv_inv_add(&s->inventory, &item);
+    snprintf(item.name, sizeof(item.name), "DUCT TAPE");
+    item.kind = FNV_ITEM_MISC; item.quantity = 2; item.weight = 0.5f; item.value = 10;
+    fnv_inv_add(&s->inventory, &item);
 
-    add_weapon(s, 0x000E3778u, "9MM PISTOL",      "9MM ROUNDS",     18, 17, 13, 34.0f, 0.22f,  8);
-    add_weapon(s, 0x0000434Du, "VARMINT RIFLE",   "5.56MM ROUNDS",  24, 22,  5, 48.0f, 0.48f, 12);
-    add_weapon(s, 0x00004322u, "CARAVAN SHOTGUN", "20 GAUGE SHELL", 38, 28,  2, 18.0f, 0.36f,  6);
+    add_weapon_ex(s, 0x000E3778u, "9MM PISTOL",      "9MM ROUNDS",     18, 17, 13, 34.0f, 0.22f,  8, FNV_WCLASS_GUN);
+    add_weapon_ex(s, 0x0000434Du, "VARMINT RIFLE",   "5.56MM ROUNDS",  24, 22,  5, 48.0f, 0.48f, 12, FNV_WCLASS_GUN);
+    add_weapon_ex(s, 0x00004322u, "CARAVAN SHOTGUN", "20 GAUGE SHELL", 38, 28,  2, 18.0f, 0.36f,  6, FNV_WCLASS_GUN);
+    add_weapon_ex(s, 0x00004326u, "COMBAT KNIFE",    "MELEE",          24, 15,  1,  3.2f, 0.34f, 18, FNV_WCLASS_MELEE);
+    add_weapon_ex(s, 0x00004330u, "FRAG GRENADE",    "FRAG GRENADE",   72, 24,  1, 22.0f, 0.85f, 10, FNV_WCLASS_EXPLOSIVE);
     s->active_weapon_idx = 0;
     s->weapon = s->weapons[0];
-    s->player_ammo = s->weapon.clip_size;
+    s->player_ammo = fnv_calc_weapon_eff_clip(&s->weapon);
 
     s->cam_pitch = 0.16f;
     s->cam_dist = 4.6f;
@@ -1041,9 +1118,16 @@ void engine_swap_weapon(EngineState *s) {
     s->weapons[s->active_weapon_idx] = s->weapon;
     s->active_weapon_idx = (s->active_weapon_idx + 1) % s->weapon_count;
     s->weapon = s->weapons[s->active_weapon_idx];
-    int avail = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
-    s->player_ammo = (avail >= s->weapon.clip_size) ? s->weapon.clip_size : avail;
-    if (s->player_ammo == 0) s->player_ammo = s->weapon.clip_size;
+    if (s->weapon.weapon_class == FNV_WCLASS_MELEE || s->weapon.weapon_class == FNV_WCLASS_UNARMED) {
+        s->player_ammo = 1;
+    } else if (s->weapon.weapon_class == FNV_WCLASS_EXPLOSIVE) {
+        s->player_ammo = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
+    } else {
+        int eff_clip = fnv_calc_weapon_eff_clip(&s->weapon);
+        int avail = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
+        s->player_ammo = (avail >= eff_clip) ? eff_clip : avail;
+        if (s->player_ammo == 0) s->player_ammo = eff_clip;
+    }
     s->reload_timer = 0.0f;
     audio_play_sfx(SFX_UI_TICK);
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED: %s", s->weapon.name);
@@ -1186,6 +1270,18 @@ int engine_use_doctors_bag(EngineState *s) {
 
 int engine_repair_active_weapon(EngineState *s) {
     if (s->weapon.condition >= 99.5f) return 0;
+    int kit = fnv_inv_find_kind(&s->inventory, FNV_ITEM_MISC, "WEAPON REPAIR KIT");
+    if (kit >= 0) {
+        fnv_inv_consume(&s->inventory, kit, 1);
+        float gain = 45.0f + (float)s->player_stats.repair_skill * 0.35f;
+        s->weapon.condition += gain;
+        if (s->weapon.condition > 100.0f) s->weapon.condition = 100.0f;
+        s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
+        audio_play_sfx(SFX_RELOAD);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIR KIT USED -> %.0f%% CND!", s->weapon.condition);
+        s->vats.banner_timer = 1.2f;
+        return 1;
+    }
     int cost = 15;
     if (s->player_stats.caps < cost) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIR NEEDS %d CAPS", cost);
@@ -1204,6 +1300,7 @@ int engine_repair_active_weapon(EngineState *s) {
 }
 
 int engine_try_interact(EngineState *s) {
+    /* 1. Enter/Exit Doors */
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->kind != 6) continue;
@@ -1214,23 +1311,51 @@ int engine_try_interact(EngineState *s) {
             return 1;
         }
     }
+    /* 2. Interactive Stations: Vigor Tester (CharGen), RobCo Terminal (Hack), Campfire/Workbench/Reloading Bench! */
+    for (int i = 0; i < s->prop_count; i++) {
+        WorldProp *p = &s->props[i];
+        if (p->station_kind == 0) continue;
+        if (engine_dist3(s->player_pos, p->pos) <= 2.8f) {
+            if (p->station_kind == 1) { chargen_open(s); return 1; }
+            if (p->station_kind == 2) {
+                if (p->looted) {
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "TERMINAL ALREADY HACKED");
+                    s->vats.banner_timer = 1.0f;
+                    return 1;
+                }
+                return hack_open(s, i);
+            }
+            if (p->station_kind >= 3 && p->station_kind <= 5) {
+                craft_open(s, (int)p->station_kind);
+                return 1;
+            }
+        }
+    }
+    /* 3. Talk to NPC OR Pickpocket while crouched! */
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
         if (!e->active || e->is_hostile || e->dying) continue;
         if (engine_dist3(s->player_pos, e->pos) <= 3.2f) {
-            dialogue_open_for_actor(s, i);
+            if (s->player_crouching) pickpocket_open(s, i);
+            else dialogue_open_for_actor(s, i);
             return 1;
         }
     }
+    /* 4. Locked Safes (Lockpick minigame!), Owned Containers ([STEAL] Karma loss) & Crates */
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->kind != 5 || p->looted) continue;
         if (engine_dist3(s->player_pos, p->pos) <= 2.6f) {
+            if (p->lock_level > 0) {
+                return lockpick_open(s, i);
+            }
             p->looted = 1;
+            if (p->is_owned) crime_apply_karma(s, -15, "STOLEN ITEM");
             quest_on_looted_crate(s);
             return 1;
         }
     }
+    /* 5. Loot fallen enemies */
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
         if (!e->dying || e->looted) continue;
@@ -1242,8 +1367,17 @@ int engine_try_interact(EngineState *s) {
             snprintf(ammo.name, sizeof(ammo.name), "9MM ROUNDS");
             ammo.kind = FNV_ITEM_AMMO; ammo.quantity = 12; ammo.weight = 0.02f; ammo.value = 2;
             fnv_inv_add(&s->inventory, &ammo);
+            if (strstr(e->name, "GECKO")) {
+                snprintf(ammo.name, sizeof(ammo.name), "GECKO MEAT");
+                ammo.kind = FNV_ITEM_MISC; ammo.quantity = 1; ammo.weight = 0.8f; ammo.value = 10;
+                fnv_inv_add(&s->inventory, &ammo);
+            } else {
+                snprintf(ammo.name, sizeof(ammo.name), "EMPTY CASING");
+                ammo.kind = FNV_ITEM_MISC; ammo.quantity = 2; ammo.weight = 0.02f; ammo.value = 2;
+                fnv_inv_add(&s->inventory, &ammo);
+            }
             audio_play_sfx(SFX_UI_TICK);
-            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOOTED +12 9MM +22 CAPS");
+            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOOTED +12 9MM +22 CAPS +PARTS");
             s->vats.banner_timer = 1.2f;
             return 1;
         }
@@ -1559,7 +1693,12 @@ void engine_free_assets(EngineState *s) {
 
 static void start_reload(EngineState *s) {
     if (s->reload_timer > 0.0f) return;
-    if (s->player_ammo >= s->weapon.clip_size) {
+    if (s->weapon.weapon_class == FNV_WCLASS_MELEE || s->weapon.weapon_class == FNV_WCLASS_UNARMED ||
+        s->weapon.weapon_class == FNV_WCLASS_EXPLOSIVE) {
+        return;
+    }
+    int eff_clip = fnv_calc_weapon_eff_clip(&s->weapon);
+    if (s->player_ammo >= eff_clip) {
         engine_cycle_ammo_subtype(s);
         return;
     }
@@ -1575,12 +1714,65 @@ static void start_reload(EngineState *s) {
 
 static void fire_hipfire_shot(EngineState *s) {
     if (s->reload_timer > 0.0f) return;
+
+    /* Thrown Explosives (Frag Grenade / Dynamite): parabolic arc + AoE blast! */
+    if (s->weapon.weapon_class == FNV_WCLASS_EXPLOSIVE) {
+        if (engine_launch_grenade(s)) {
+            s->player_ammo = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
+        }
+        return;
+    }
+
+    /* Melee / Unarmed close-quarters strike! */
+    if (s->weapon.weapon_class == FNV_WCLASS_MELEE || s->weapon.weapon_class == FNV_WCLASS_UNARMED) {
+        s->fire_cooldown = fnv_calc_weapon_eff_interval(&s->weapon, &s->player_stats);
+        s->player_recoil = 1.0f;
+        audio_play_sfx(SFX_UI_TICK);
+        float fwd_x = sinf(s->cam_yaw), fwd_z = -cosf(s->cam_yaw);
+        int hit_i = -1;
+        float best_d = 3.4f;
+        for (int i = 0; i < s->enemy_count; i++) {
+            ActorEntity *e = &s->enemies[i];
+            if (!e->active || e->dying || e->stats.hp <= 0) continue;
+            float dx = e->pos.x - s->player_pos.x, dz = e->pos.z - s->player_pos.z;
+            float d = sqrtf(dx * dx + dz * dz);
+            if (d < best_d && (d < 1.0f || (dx * fwd_x + dz * fwd_z) / d > 0.35f)) {
+                best_d = d; hit_i = i;
+            }
+        }
+        if (hit_i >= 0) {
+            ActorEntity *e = &s->enemies[hit_i];
+            int is_sneak = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;
+            int raw = fnv_calc_weapon_eff_damage(&s->weapon, &s->player_stats);
+            if (is_sneak) raw *= 2;
+            int dmg = fnv_calc_damage_after_dt_dr(raw, &e->stats, FNV_PART_TORSO, is_sneak);
+            e->stats.hp -= dmg;
+            e->hit_flash_timer = 0.20f;
+            e->stagger_timer = 0.45f;
+            e->is_hostile = 1;
+            s->hit_marker_timer = 0.18f;
+            audio_play_sfx(SFX_HIT);
+            if (e->stats.hp <= 0) {
+                e->stats.hp = 0; e->dying = 1; e->death_timer = 0.0f;
+                s->score_kills++;
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s SLAIN +75XP", e->name);
+                s->vats.banner_timer = 1.2f;
+                quest_on_named_kill(s, e->name);
+            } else if (is_sneak) {
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "SNEAK MELEE CRIT! -%d HP", dmg);
+                s->vats.banner_timer = 1.1f;
+            }
+        }
+        return;
+    }
+
     if (s->player_ammo <= 0) { start_reload(s); return; }
     s->player_ammo--;
-    s->fire_cooldown = s->weapon.fire_interval_sec;
+    s->fire_cooldown = fnv_calc_weapon_eff_interval(&s->weapon, &s->player_stats);
     s->player_recoil = 1.0f;
+    float wear = fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
     if (s->weapon.condition > 2.0f) {
-        s->weapon.condition -= 0.45f;
+        s->weapon.condition -= wear;
         s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
     }
     audio_play_sfx(SFX_GUNSHOT);
@@ -1589,7 +1781,7 @@ static void fire_hipfire_shot(EngineState *s) {
     Vec3 dir = { sinf(s->cam_yaw), -sinf(s->cam_pitch) * 0.5f, -cosf(s->cam_yaw) };
 
     int hit_idx = -1;
-    float best_t = s->weapon.range_units;
+    float best_t = fnv_calc_weapon_eff_range(&s->weapon);
     float assist_cos = 0.992f - ((float)s->cfg.aim_assist * 0.00045f);
     if (fnv_has_crippled_arm(&s->player_stats)) assist_cos += 0.008f;
 
@@ -1616,10 +1808,10 @@ static void fire_hipfire_shot(EngineState *s) {
         if (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
         RsCombatInput ci;
         memset(&ci, 0, sizeof(ci));
-        ci.weapon_base_dmg = (float)s->weapon.base_damage;
+        ci.weapon_base_dmg = (float)s->weapon.base_damage * ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f);
         ci.weapon_cnd = s->weapon.condition;
         ci.attacker_skill = sk;
-        ci.attacker_luck = s->player_stats.special[6];
+        ci.attacker_luck = (uint8_t)(s->player_stats.special[6] + (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0));
         ci.ammo_subtype = s->ammo_subtype;
         ci.body_part = (uint8_t)FNV_PART_TORSO;
         ci.is_sneak_crit = (uint8_t)is_sneak_crit;
@@ -1739,9 +1931,14 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         return;
     }
 
-    if (s->levelup.active) { rpg_levelup_update(s, in); goto update_camera; }
-    if (s->barter.active)  { rpg_barter_update(s, in);  goto update_camera; }
-    if (s->dialogue.active) { dialogue_update(s, in, dt); goto update_camera; }
+    if (s->chargen.active)    { chargen_update(s, in);      goto update_camera; }
+    if (s->lockpick.active)   { lockpick_update(s, in, dt); goto update_camera; }
+    if (s->hack.active)       { hack_update(s, in);         goto update_camera; }
+    if (s->craft.active)      { craft_update(s, in);        goto update_camera; }
+    if (s->pickpocket.active) { pickpocket_update(s, in);   goto update_camera; }
+    if (s->levelup.active)    { rpg_levelup_update(s, in);  goto update_camera; }
+    if (s->barter.active)     { rpg_barter_update(s, in);   goto update_camera; }
+    if (s->dialogue.active)   { dialogue_update(s, in, dt); goto update_camera; }
 
     if (in->pause_pressed) {
         s->paused = !s->paused;
@@ -1836,7 +2033,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->reload_pressed) engine_use_doctors_bag(s);
         } else if (s->pipboy_tab == 1) {
             if (in->stimpak_pressed || in->part_prev) engine_use_stimpak(s);
-            if (in->swap_weapon_pressed || in->part_next) engine_swap_weapon(s);
+            if (in->part_next) engine_swap_weapon(s);
+            if (in->swap_weapon_pressed) engine_attach_next_weapon_mod(s);
             if (in->vats_pressed) engine_cycle_armor(s);
             if (in->crouch_toggled) engine_cycle_helm(s);
             if (in->reload_pressed) engine_repair_active_weapon(s);
@@ -1896,6 +2094,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     }
 
     engine_vats_update(s, dt);
+    engine_update_grenades(s, dt);
 
     int interacted = 0;
     if (in->swap_weapon_pressed) engine_swap_weapon(s);
@@ -1952,7 +2151,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->reload_timer > 0.0f) {
         s->reload_timer -= dt;
         if (s->reload_timer <= 0.0f) {
-            int need = s->weapon.clip_size - s->player_ammo;
+            int eff_clip = fnv_calc_weapon_eff_clip(&s->weapon);
+            int need = eff_clip - s->player_ammo;
             int loaded = fnv_inv_take_ammo(&s->inventory, s->weapon.ammo_name, need);
             s->player_ammo += loaded;
         }
@@ -1995,20 +2195,37 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         }
     }
     if (!s->interact_prompt[0]) {
+        for (int i = 0; i < s->prop_count; i++) {
+            const WorldProp *p = &s->props[i];
+            if (p->station_kind == 0 || engine_dist3(s->player_pos, p->pos) > 2.8f) continue;
+            if (p->station_kind == 1) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "USE: VIGOR TESTER (CHARGEN)");
+            else if (p->station_kind == 2) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "HACKED: %.18s" : "HACK: %.20s", p->label);
+            else snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CRAFT: %.20s", p->label);
+            break;
+        }
+    }
+    if (!s->interact_prompt[0]) {
         for (int i = 0; i < s->enemy_count; i++) {
             ActorEntity *e = &s->enemies[i];
             if (e->active && !e->is_hostile && !e->dying && engine_dist3(s->player_pos, e->pos) <= 3.2f) {
-                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "TALK: %s", e->name);
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt),
+                         s->player_crouching ? "PICKPOCKET: %s" : "TALK: %s", e->name);
                 break;
             }
         }
     }
     if (!s->interact_prompt[0]) {
         for (int i = 0; i < s->prop_count; i++) {
-            if (s->props[i].kind == 5 && !s->props[i].looted &&
-                engine_dist3(s->player_pos, s->props[i].pos) <= 2.6f) {
-                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "SEARCH %.20s",
-                         s->props[i].label[0] ? s->props[i].label : "CRATE");
+            const WorldProp *p = &s->props[i];
+            if (p->kind == 5 && !p->looted && engine_dist3(s->player_pos, p->pos) <= 2.6f) {
+                if (p->lock_level > 0) {
+                    snprintf(s->interact_prompt, sizeof(s->interact_prompt), "PICK LOCK: %.18s", p->label);
+                } else if (p->is_owned) {
+                    snprintf(s->interact_prompt, sizeof(s->interact_prompt), "[STEAL] %.20s", p->label);
+                } else {
+                    snprintf(s->interact_prompt, sizeof(s->interact_prompt), "SEARCH %.20s",
+                             p->label[0] ? p->label : "CRATE");
+                }
                 break;
             }
         }
@@ -2056,7 +2273,11 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         }
 
         e->patrol_angle += dt * (e->is_hostile ? 1.1f : 0.35f);
-        if (e->is_hostile) {
+        int disguise_fac = crime_active_disguise_faction(s);
+        int disguised_calm = (e->is_hostile && disguise_fac >= 0 && (int)e->faction_id == disguise_fac &&
+                              engine_dist3(e->pos, s->player_pos) > 4.2f && e->hit_flash_timer <= 0.0f &&
+                              e->stats.hp == e->stats.hp_max);
+        if (e->is_hostile && !disguised_calm) {
             float d_player = engine_dist3(e->pos, s->player_pos);
             int is_melee = (strstr(e->name, "GECKO") || strstr(e->name, "SCORP") ||
                             strstr(e->name, "DEATHCLAW") || strstr(e->name, "GHOUL") ||

@@ -127,7 +127,7 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
     let hip_y = p.min_y + p.span_y * 0.48;
     let sh_x = p.half_x * 0.23;
     let inv_sh_blend = if p.half_x > 1e-4 { 1.0 / (p.half_x * 0.14) } else { 1.0 };
-    let foot_floor = p.min_y - p.span_y * 0.04;
+    let foot_floor = p.min_y - 0.001;
 
     // Precomputed cos/sin of +1.29 rad (+74 deg) & -1.26 rad (-72 deg) for clean arms-down de-T-pose!
     const C_DTL: f32 = 0.27712;

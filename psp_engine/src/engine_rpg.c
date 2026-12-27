@@ -34,18 +34,22 @@ void rpg_open_barter(EngineState *s, const char *vendor_name) {
         add_stock(b, "THAT GUN (5.56)",      FNV_ITEM_WEAPON, 1,  4.5f, 180, 1);
         add_stock(b, "METAL ARMOR (DT 12)",  FNV_ITEM_ARMOR,  1, 30.0f, 340, 4);
         add_stock(b, "NCR TROOPER HELM",     FNV_ITEM_HELM,   1,  3.0f, 120, 3);
+        add_stock(b, "WEAPON MOD: SCOPE",    FNV_ITEM_MOD,    1,  0.5f, 160, (int)FNV_WMOD_SCOPE);
     } else if (vendor_name && strstr(vendor_name, "VENDORTRON")) {
         add_stock(b, "COWBOY REPEATER",      FNV_ITEM_WEAPON, 1,  5.0f, 220, 2);
         add_stock(b, "ANTI-MATERIEL RIFLE",  FNV_ITEM_WEAPON, 1, 20.0f, 680, 5);
+        add_stock(b, "POWER FIST (UNARMED)", FNV_ITEM_WEAPON, 1,  6.0f, 320, 8);
         add_stock(b, "COMBAT ARMOR MK II",   FNV_ITEM_ARMOR,  1, 25.0f, 580, 5);
         add_stock(b, "NCR RANGER ARMOR",     FNV_ITEM_ARMOR,  1, 30.0f, 950, 6);
         add_stock(b, "RANGER RIOT HELM",     FNV_ITEM_HELM,   1,  4.0f, 420, 4);
         add_stock(b, "T-45D POWER ARMOR",    FNV_ITEM_ARMOR,  1, 45.0f,1400, 7);
+        add_stock(b, "WEAPON MOD: SILENCER", FNV_ITEM_MOD,    1,  0.5f, 220, (int)FNV_WMOD_BARREL);
     } else if (vendor_name && strstr(vendor_name, "MICK")) {
         add_stock(b, "SERVICE RIFLE (5.56)", FNV_ITEM_WEAPON, 1,  8.5f, 280, 3);
         add_stock(b, "LASER RIFLE (MFC)",    FNV_ITEM_WEAPON, 1,  8.0f, 360, 4);
         add_stock(b, "NCR TROOPER ARMOR",    FNV_ITEM_ARMOR,  1, 20.0f, 260, 3);
         add_stock(b, "RANGER RIOT HELM",     FNV_ITEM_HELM,   1,  4.0f, 420, 4);
+        add_stock(b, "WEAPON MOD: EXT. MAG", FNV_ITEM_MOD,    1,  0.5f, 150, (int)FNV_WMOD_EXTMAG);
     } else if (vendor_name && strstr(vendor_name, "LACEY")) {
         add_stock(b, "SERVICE RIFLE (5.56)", FNV_ITEM_WEAPON, 1,  8.5f, 260, 3);
         add_stock(b, "NCR TROOPER ARMOR",    FNV_ITEM_ARMOR,  1, 20.0f, 240, 3);
@@ -53,17 +57,20 @@ void rpg_open_barter(EngineState *s, const char *vendor_name) {
     } else {
         /* Chet's General Store in Goodsprings */
         add_stock(b, ".357 MAGNUM REVOLVER", FNV_ITEM_WEAPON, 1,  2.5f, 130, 6);
+        add_stock(b, "MACHETE (MELEE)",      FNV_ITEM_WEAPON, 1,  2.0f,  85, 7);
         add_stock(b, "LEATHER ARMOR (DT 6)", FNV_ITEM_ARMOR,  1, 15.0f, 160, 1);
+        add_stock(b, "POWDER GUARD ARMOR",   FNV_ITEM_ARMOR,  1, 14.0f, 120, 2);
         add_stock(b, "MOJAVE COWBOY HAT",    FNV_ITEM_HELM,   1,  1.0f,  60, 1);
+        add_stock(b, "WEAPON MOD: EXT. MAG", FNV_ITEM_MOD,    1,  0.5f, 110, (int)FNV_WMOD_EXTMAG);
+        add_stock(b, "WEAPON MOD: SCOPE",    FNV_ITEM_MOD,    1,  0.5f, 140, (int)FNV_WMOD_SCOPE);
     }
 
     add_stock(b, "STIMPAK",             FNV_ITEM_AID,    4,  0.0f,  50, 0);
+    add_stock(b, "BOBBY PIN",           FNV_ITEM_MISC,   5,  0.0f,   5, 0);
+    add_stock(b, "FRAG GRENADE",        FNV_ITEM_AMMO,   3,  0.5f,  40, 0);
     add_stock(b, "PURIFIED WATER",      FNV_ITEM_AID,    4,  1.0f,  20, 0);
-    add_stock(b, "GECKO STEAK",         FNV_ITEM_AID,    3,  1.0f,  24, 0);
-    add_stock(b, "DOCTOR'S BAG",        FNV_ITEM_AID,    2,  1.0f,  65, 0);
     add_stock(b, "9MM ROUNDS",          FNV_ITEM_AMMO,  30,  0.02f,  2, 0);
     add_stock(b, "5.56MM ROUNDS",       FNV_ITEM_AMMO,  24,  0.03f,  3, 0);
-    add_stock(b, "20 GAUGE SHELL",      FNV_ITEM_AMMO,  16,  0.05f,  3, 0);
     add_stock(b, "MICROFUSION CELL",    FNV_ITEM_AMMO,  20,  0.04f,  4, 0);
     audio_play_sfx(SFX_UI_TICK);
 }
@@ -97,7 +104,12 @@ int rpg_barter_buy_selected(EngineState *s) {
             engine_unlock_weapon(s, 0x0008F21Cu, "ANTI-MATERIEL",   "5.56MM ROUNDS", 88, 32, 8, 65.0f, 0.92f, 28);
         } else if (strstr(it->name, ".357")) {
             engine_unlock_weapon(s, 0x0008F218u, ".357 MAGNUM",     "9MM ROUNDS", 28, 19, 6, 40.0f, 0.34f, 16);
+        } else if (strstr(it->name, "MACHETE")) {
+            engine_unlock_weapon_ex(s, 0x0008F221u, "MACHETE",      "MELEE", 34, 18, 1, 3.4f, 0.38f, 15, FNV_WCLASS_MELEE);
+        } else if (strstr(it->name, "POWER FIST")) {
+            engine_unlock_weapon_ex(s, 0x00004347u, "POWER FIST",   "UNARMED", 48, 22, 1, 3.2f, 0.45f, 20, FNV_WCLASS_UNARMED);
         }
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "BOUGHT %s (-%d CAPS)", it->name, price);
     } else if (it->kind == FNV_ITEM_ARMOR) {
         uint8_t aid = (uint8_t)(it->effect_power < FNV_ARMOR_COUNT ? it->effect_power : 1);
         s->player_stats.owned_armor_mask |= (1u << aid);

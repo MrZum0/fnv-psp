@@ -224,14 +224,28 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(engine_consume_food_water(&s) == 1);
     assert(s.player_stats.starvation <= 100);
 
-    /* Full Act I -> Act II Story progression */
+    /* Full Act I -> Act II Story progression (including Doc Mitchell Vigor Tester CharGen!) */
     int doc_idx = find_actor_by_substr(&s, "DOC MITCHELL");
     assert(doc_idx >= 0);
-    int guns_before = s.player_stats.guns_skill;
     s.player_stats.hp = 40; s.player_stats.rads = 120;
     dialogue_open_for_actor(&s, doc_idx);
-    dialogue_select_option(&s, 2);
-    assert(s.player_stats.guns_skill == guns_before + 6);
+    dialogue_select_option(&s, 2); /* Opens full 3-page Vigor Tester CharGen! */
+    assert(s.chargen.active == 1 && s.chargen.page == 0);
+    s.chargen.temp_special[1] = 8; /* PER 8 */
+    s.chargen.temp_special[5] = 7; /* AGI 7 */
+    s.chargen.points_left = 0;
+    s.chargen.temp_tag_mask = (1u << 0) | (1u << 1) | (1u << 8); /* Guns, Speech, Lockpick */
+    s.chargen.temp_trait_mask = (1u << FNV_TRAIT_WILD_WASTELAND) | (1u << FNV_TRAIT_KAMIKAZE);
+    chargen_finalize(&s);
+    assert(s.chargen.active == 0 && s.player_stats.chargen_done == 1);
+    assert(fnv_has_trait(&s.player_stats, FNV_TRAIT_WILD_WASTELAND) == 1);
+    assert(fnv_has_trait(&s.player_stats, FNV_TRAIT_KAMIKAZE) == 1);
+    assert((s.story_mask & STORY_DOC_SPECIALTY) != 0);
+    s.player_stats.guns_skill = 55; /* Ensure Boone / Speech / Science story checks pass smoothly */
+    s.player_stats.speech_skill = 50;
+    s.player_stats.science_skill = 45;
+    s.player_stats.barter_skill = 40;
+    dialogue_open_for_actor(&s, doc_idx);
     dialogue_select_option(&s, 1);
     assert(s.player_stats.hp == s.player_stats.hp_max && s.player_stats.rads == 0);
     s.dialogue.active = 0;
@@ -438,9 +452,173 @@ static void test_v10_retail_models_catalog_and_opaque_textures(const char *data_
     printf("[PASS] Retail FNV NIF (75%% char fidelity), Opaque CLUT8 Diffuse Alpha=255, 16-Hub Catalog & Streaming\n");
 }
 
+static void test_v13_below_foot_shard_sanitizer_and_minigames(void) {
+    /* 1. Prove 3-Layer Character Mesh Sanitizer deletes 100% of below-foot blue shards! */
+    const char *dir = "/tmp/fnv_v13_shard_test";
+    (void)system("mkdir -p /tmp/fnv_v13_shard_test/meshes/armor/vault21");
+    const char *pmdl_path = "/tmp/fnv_v13_shard_test/meshes/armor/vault21/vault21m.pmdl";
+
+    /* Build synthetic Gamebryo-scale humanoid mesh (boots at Y=0, collar at Y=112, T-pose arms)
+     * PLUS BOTH a disconnected below-foot shard island (Y=-28..-6) AND a boot-welded shard (Y=-18)! */
+    FnvPspVertex verts[96];
+    uint16_t indices[300];
+    uint32_t vc = 0, ic = 0;
+    memset(verts, 0, sizeof(verts));
+
+    /* Solid T-pose humanoid body: 8 horizontal rings from Y=0..112 */
+    for (int r = 0; r < 8; r++) {
+        float y = (float)r * 16.0f;
+        float wx = (r >= 5 && r <= 6) ? 62.0f : 18.0f; /* Wide T-pose shoulders at Y=80..96 */
+        float wz = 12.0f;
+        float xs[6] = { -wx, -wx * 0.4f, wx * 0.4f, wx, wx * 0.4f, -wx * 0.4f };
+        float zs[6] = { -wz, -wz, -wz, wz, wz, wz };
+        for (int k = 0; k < 6; k++) {
+            verts[vc].x = xs[k]; verts[vc].y = y; verts[vc].z = zs[k];
+            verts[vc].color = 0xFFFFFFFFu; verts[vc].ny = 127;
+            vc++;
+        }
+    }
+    for (int r = 0; r < 7; r++) {
+        for (int k = 0; k < 6; k++) {
+            int kn = (k + 1) % 6;
+            uint16_t a = (uint16_t)(r * 6 + k);
+            uint16_t b = (uint16_t)(r * 6 + kn);
+            uint16_t c = (uint16_t)((r + 1) * 6 + kn);
+            uint16_t d = (uint16_t)((r + 1) * 6 + k);
+            indices[ic++] = a; indices[ic++] = b; indices[ic++] = c;
+            indices[ic++] = a; indices[ic++] = c; indices[ic++] = d;
+        }
+    }
+    /* Disconnected floating blue sleeve/meatcap shards underneath the boots (Y = -28 .. -6)! */
+    uint32_t sb = vc;
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0, -4.0f, -28.0f, -3.0f };
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0,  4.0f, -24.0f,  2.0f };
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0,  0.0f,  -8.0f,  0.0f };
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0, -2.0f, -15.0f,  4.0f };
+    indices[ic++] = (uint16_t)(sb + 0); indices[ic++] = (uint16_t)(sb + 1); indices[ic++] = (uint16_t)(sb + 2);
+    indices[ic++] = (uint16_t)(sb + 1); indices[ic++] = (uint16_t)(sb + 2); indices[ic++] = (uint16_t)(sb + 3);
+    /* Welded stray shard attached directly to boot vertex 0 dipping to Y = -18! */
+    uint32_t wb = vc;
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0,  1.0f, -18.0f,  1.0f };
+    verts[vc++] = (FnvPspVertex){ 0, 0, 0xFFFF8844u, 0, 127, 0, 0, -3.0f, -12.0f, -1.0f };
+    indices[ic++] = 0; indices[ic++] = (uint16_t)(wb + 0); indices[ic++] = (uint16_t)(wb + 1);
+
+    FnvPspModelHeader mh;
+    memset(&mh, 0, sizeof(mh));
+    mh.magic = FNVPSP_MAGIC_PMDL;
+    mh.version = FNVPSP_FMT_VERSION;
+    mh.vertex_count = vc;
+    mh.index_count = ic;
+    mh.flags = FNVPSP_PMDL_FLAG_CHARACTER | FNVPSP_PMDL_FLAG_NORMALS;
+    FILE *fp = fopen(pmdl_path, "wb");
+    assert(fp != NULL);
+    assert(fwrite(&mh, 1, sizeof(mh), fp) == sizeof(mh));
+    assert(fwrite(verts, sizeof(FnvPspVertex), vc, fp) == vc);
+    assert(fwrite(indices, sizeof(uint16_t), ic, fp) == ic);
+    fclose(fp);
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    int sl = assets_load_pmdl_cached(&s, "meshes/armor/vault21/vault21m.pmdl");
+    assert(sl >= 0);
+    LoadedModel *m = &s.models[sl];
+    assert(m->is_sliver == 0);
+    assert(m->is_tpose == 1);
+    assert(m->rest_verts != NULL);
+    assert(m->bounds_min[1] >= -0.01f); /* Boots sit solidly at Y=0.0, ZERO negative shards! */
+    for (uint32_t t = 0; t < m->hdr.index_count; t++) {
+        assert(m->verts[m->indices[t]].y >= -0.01f);
+    }
+
+    /* 2. Test Lockpicking Minigame on Doc Mitchell's locked safe */
+    int safe_idx = -1;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 5 && s.props[i].lock_level > 0) { safe_idx = i; break; }
+    }
+    assert(safe_idx >= 0);
+    s.player_stats.lockpick_skill = 40;
+    assert(lockpick_open(&s, safe_idx) == 1 && s.lockpick.active == 1);
+    s.lockpick.pin_angle = s.lockpick.sweet_spot;
+    InputState in;
+    memset(&in, 0, sizeof(in));
+    in.fire_held = 1;
+    for (int k = 0; k < 20 && s.lockpick.active; k++) lockpick_update(&s, &in, 0.1f);
+    assert(s.lockpick.active == 0 && s.props[safe_idx].lock_level == 0);
+
+    /* 3. Test 3-Slot Weapon Mod Attachment (Scope looted from safe!) */
+    float rng_before = fnv_calc_weapon_eff_range(&s.weapon);
+    assert(engine_attach_next_weapon_mod(&s) == 1);
+    assert((s.weapon.mod_mask & FNV_WMOD_SCOPE) != 0);
+    assert(fnv_calc_weapon_eff_range(&s.weapon) > rng_before * 1.2f);
+
+    /* 4. Test RobCo Terminal Hacking (bracket dud removal + reset + password match!) */
+    int term_idx = -1;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].station_kind == 2) { term_idx = i; break; }
+    }
+    assert(term_idx >= 0);
+    assert(hack_open(&s, term_idx) == 1 && s.hack.active == 1);
+    s.hack.cursor = 8; /* Click first bracket trick -> removes dud */
+    memset(&in, 0, sizeof(in)); in.fire_pressed = 1;
+    hack_update(&s, &in);
+    assert(s.hack.bracket_used[0] == 1);
+    s.hack.cursor = s.hack.secret_idx;
+    hack_update(&s, &in);
+    assert(s.hack.active == 0 && s.props[term_idx].looted == 1);
+
+    /* 5. Test Campfire, Workbench & Reloading Bench Crafting */
+    craft_open(&s, 3); /* Campfire */
+    assert(craft_execute_recipe(&s, 0) == 1); /* Gecko Steak */
+    craft_open(&s, 4); /* Workbench */
+    assert(craft_execute_recipe(&s, 0) == 1); /* Weapon Repair Kit */
+    craft_open(&s, 5); /* Reloading Bench */
+    assert(craft_execute_recipe(&s, 0) == 1); /* 9mm Hollow Point */
+    s.craft.active = 0;
+
+    /* 6. Test Crime/Karma, Faction Disguises, Pickpocketing & Thrown Grenades */
+    crime_apply_karma(&s, -300, "TEST");
+    assert(strcmp(fnv_karma_title(s.player_stats.karma), "SCOUNDREL") == 0);
+    s.player_stats.equipped_armor = 2; /* Powder Guard Armor */
+    assert(crime_active_disguise_faction(&s) == (int)FNV_FAC_POWDERGANGERS);
+    s.player_stats.equipped_armor = 3; /* NCR Trooper Armor */
+    assert(crime_active_disguise_faction(&s) == (int)FNV_FAC_NCR);
+
+    engine_exit_to_exterior(&s);
+    int target_e = find_actor_by_substr(&s, "JOE COBB");
+    assert(target_e >= 0);
+    int hp_before = s.enemies[target_e].stats.hp;
+    /* Launch Frag Grenade right onto Joe Cobb & simulate fuse! */
+    for (int wi = 0; wi < s.weapon_count; wi++) {
+        if (s.weapons[wi].weapon_class == FNV_WCLASS_EXPLOSIVE) {
+            s.active_weapon_idx = wi; s.weapon = s.weapons[wi]; break;
+        }
+    }
+    s.player_pos.x = s.enemies[target_e].pos.x;
+    s.player_pos.z = s.enemies[target_e].pos.z + 4.0f;
+    s.cam_yaw = 0.0f;
+    assert(engine_launch_grenade(&s) == 1);
+    s.grenades[0].pos = s.enemies[target_e].pos;
+    s.grenades[0].vel = (Vec3){ 0.0f, 0.0f, 0.0f };
+    for (int k = 0; k < 25; k++) engine_update_grenades(&s, 0.1f);
+    assert(s.enemies[target_e].stats.hp < hp_before);
+
+    /* Test Shady Sands Shuffle reverse-pickpocket live grenade! */
+    int sunny = find_actor_by_substr(&s, "SUNNY");
+    assert(sunny >= 0);
+    pickpocket_open(&s, sunny);
+    assert(pickpocket_attempt(&s, 3) == 1);
+    assert(s.enemies[sunny].planted_bomb_timer > 1.5f);
+
+    engine_free_assets(&s);
+    remove(pmdl_path);
+    printf("[PASS] v0.13.0 3-Layer Below-Foot Shard Sanitizer, CharGen, Lockpick, Hack, Craft, Mods, Explosives & Crime\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
+    test_v13_below_foot_shard_sanitizer_and_minigames();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

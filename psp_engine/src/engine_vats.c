@@ -150,10 +150,17 @@ void engine_vats_update(EngineState *s, float dt) {
     if (s->player_stats.ap >= q.ap_cost) s->player_stats.ap -= q.ap_cost;
     else s->player_stats.ap = 0;
 
-    if (s->player_ammo > 0) s->player_ammo--;
-    if (s->weapon.condition > 2.0f) {
-        s->weapon.condition -= 0.45f;
-        s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
+    if (s->weapon.weapon_class == FNV_WCLASS_EXPLOSIVE) {
+        if (fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name) > 0) {
+            fnv_inv_take_ammo(&s->inventory, s->weapon.ammo_name, 1);
+            s->player_ammo = fnv_inv_count_ammo(&s->inventory, s->weapon.ammo_name);
+        }
+    } else if (s->weapon.weapon_class != FNV_WCLASS_MELEE && s->weapon.weapon_class != FNV_WCLASS_UNARMED) {
+        if (s->player_ammo > 0) s->player_ammo--;
+        if (s->weapon.condition > 2.0f) {
+            s->weapon.condition -= fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
+            s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
+        }
     }
 
     if (q.enemy_idx >= 0 && q.enemy_idx < s->enemy_count) {
@@ -166,17 +173,42 @@ void engine_vats_update(EngineState *s, float dt) {
                 s->vats.banner_timer = 0.9f;
                 return;
             }
+            /* Authentic FNV Melee / Unarmed V.A.T.S. Special Move! */
+            if (s->weapon.weapon_class == FNV_WCLASS_MELEE || s->weapon.weapon_class == FNV_WCLASS_UNARMED) {
+                int raw = (int)((float)fnv_calc_weapon_eff_damage(&s->weapon, &s->player_stats) * 1.65f);
+                int dmg = fnv_calc_damage_after_dt_dr(raw, &e->stats, q.part, 1);
+                e->stats.hp -= dmg;
+                e->hit_flash_timer = 0.25f;
+                e->stagger_timer = 0.70f;
+                s->hit_marker_timer = 0.24f;
+                s->player_recoil = 1.0f;
+                audio_play_sfx(SFX_HIT);
+                if (e->stats.hp <= 0) {
+                    e->stats.hp = 0; e->dying = 1; e->death_timer = 0.0f;
+                    s->score_kills++;
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                             "%s -> %s KO (+75XP)", vats_melee_special_name(&s->weapon, (int)q.part), e->name);
+                    s->vats.banner_timer = 1.4f;
+                    quest_on_named_kill(s, e->name);
+                } else {
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                             "%s -%d HP!", vats_melee_special_name(&s->weapon, (int)q.part), dmg);
+                    s->vats.banner_timer = 1.1f;
+                }
+                return;
+            }
             audio_play_sfx(SFX_GUNSHOT);
             int roll = (int)(vats_rand_u32() % 100u);
             if (roll < q.hit_chance) {
                 uint8_t sk = s->player_stats.guns_skill;
-                if (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
+                if (s->weapon.weapon_class == FNV_WCLASS_ENERGY || strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
+                else if (s->weapon.weapon_class == FNV_WCLASS_EXPLOSIVE) sk = s->player_stats.explosives_skill;
                 RsCombatInput ci;
                 memset(&ci, 0, sizeof(ci));
-                ci.weapon_base_dmg = (float)s->weapon.base_damage;
+                ci.weapon_base_dmg = (float)s->weapon.base_damage * ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f);
                 ci.weapon_cnd = s->weapon.condition;
                 ci.attacker_skill = sk;
-                ci.attacker_luck = s->player_stats.special[6];
+                ci.attacker_luck = (uint8_t)(s->player_stats.special[6] + (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0));
                 ci.ammo_subtype = s->ammo_subtype;
                 ci.body_part = (uint8_t)q.part;
                 ci.is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;

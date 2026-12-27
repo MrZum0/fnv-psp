@@ -168,9 +168,9 @@ static NifMat4 nif_mat_mul(const NifMat4 *parent, const NifMat4 *child) {
 
 static int nif_name_is_excluded(const char *nm) {
     if (!nm || !nm[0]) return 0;
-    /* Skip dismemberment meatcaps, gore overlays, hidden PipBoy stubs, shadows, collision & markers! */
+    /* Skip dismemberment meatcaps, gore overlays, hidden PipBoy/sleeve stubs, shadows, collision & markers! */
     static const char *const kBad[] = {
-        "meatcap", "gore", "dismember", "pipboyon", "pipboyoff", "pipboy",
+        "meatcap", "meat", "gore", "dismember", "caps", "pipboyon", "pipboyoff", "pipboy",
         "shadow", "collision", "editormarker", "marker", "1stperson",
         "bsx", "invmarker", "weaponnode", "projectile", "muzzle"
     };
@@ -1030,23 +1030,118 @@ int nif_convert_to_pmdl(const char *nif_path,
         }
     }
 
+    int is_char_nif = (has_skinning ||
+                       strstr(nif_path, "characters") != NULL || strstr(nif_path, "Characters") != NULL ||
+                       strstr(nif_path, "armor") != NULL || strstr(nif_path, "Armor") != NULL ||
+                       strstr(nif_path, "creatures") != NULL || strstr(nif_path, "Creatures") != NULL);
+    int is_human_body_nif = is_char_nif &&
+                            strstr(nif_path, "head") == NULL && strstr(nif_path, "Head") == NULL &&
+                            strstr(nif_path, "creatures") == NULL && strstr(nif_path, "Creatures") == NULL;
+
     MeshAccum accum;
     memset(&accum, 0, sizeof(accum));
     int src_v = 0, src_t = 0;
     uint32_t shapes_found = 0;
 
-    for (uint32_t i = 0; i < num_blocks; i++) {
-        uint32_t bsz = block_sizes[i];
-        size_t boff = block_offs[i];
-        if (bsz == 0 || boff > r.len || bsz > r.len - boff) break;
-        const char *tname = type_names[block_types[i]];
-        if (tname && (strcmp(tname, "NiTriShapeData") == 0 || strcmp(tname, "NiTriStripsData") == 0)) {
-            if (data_excluded[i]) continue;
-            int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
-            const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
-            if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
-                                     &accum, &src_v, &src_t) == 0) {
+    if (is_human_body_nif) {
+        /* Parse each submesh independently so stray bone-origin/sub-foot sleeves or meatcaps
+         * are rejected BEFORE merging & decimation (prevents floating shards beneath boots!). */
+        typedef struct SubEntry {
+            MeshAccum acc;
+            int sv, st;
+            float min_y, max_y;
+        } SubEntry;
+        SubEntry subs[64];
+        int sub_n = 0;
+        memset(subs, 0, sizeof(subs));
+
+        for (uint32_t i = 0; i < num_blocks && sub_n < 64; i++) {
+            uint32_t bsz = block_sizes[i];
+            size_t boff = block_offs[i];
+            if (bsz == 0 || boff > r.len || bsz > r.len - boff) break;
+            const char *tname = type_names[block_types[i]];
+            if (tname && (strcmp(tname, "NiTriShapeData") == 0 || strcmp(tname, "NiTriStripsData") == 0)) {
+                if (data_excluded[i]) continue;
+                int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
+                const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
+                if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
+                                         &subs[sub_n].acc, &subs[sub_n].sv, &subs[sub_n].st) == 0 &&
+                    subs[sub_n].acc.vert_count > 0) {
+                    float mny = subs[sub_n].acc.verts[0].y, mxy = mny;
+                    for (uint32_t k = 1; k < subs[sub_n].acc.vert_count; k++) {
+                        float y = subs[sub_n].acc.verts[k].y;
+                        if (y < mny) mny = y;
+                        if (y > mxy) mxy = y;
+                    }
+                    subs[sub_n].min_y = mny;
+                    subs[sub_n].max_y = mxy;
+                    sub_n++;
+                } else {
+                    free(subs[sub_n].acc.verts);
+                    free(subs[sub_n].acc.indices);
+                    memset(&subs[sub_n], 0, sizeof(SubEntry));
+                }
+            }
+        }
+
+        /* Identify primary humanoid torso/body submesh (largest vertical span * sqrt(tris)) */
+        int pri = -1;
+        float best_score = -1.0f;
+        for (int s = 0; s < sub_n; s++) {
+            float sp = subs[s].max_y - subs[s].min_y;
+            float sc = sp * sqrtf((float)(subs[s].st > 0 ? subs[s].st : 1));
+            if (sc > best_score) { best_score = sc; pri = s; }
+        }
+        float pri_min_y = (pri >= 0) ? subs[pri].min_y : 0.0f;
+        float pri_max_y = (pri >= 0) ? subs[pri].max_y : 100.0f;
+        /* Gamebryo standing humanoid floor is Z=0 (Y=0 in PSP); clamp primary floor if it starts near 0 */
+        float floor_guard = (pri_max_y > 45.0f && pri_min_y < -1.5f) ? -0.75f : (pri_min_y - 2.0f);
+
+        for (int s = 0; s < sub_n; s++) {
+            int keep = 1;
+            if (s != pri && pri >= 0) {
+                /* Reject bone-origin / sub-foot secondary fragments dipping below boot soles! */
+                if (subs[s].min_y < floor_guard) keep = 0;
+                if (pri_max_y > 45.0f && subs[s].max_y < 14.0f) keep = 0;
+            }
+            if (keep) {
+                uint32_t base_v = accum.vert_count;
+                for (uint32_t k = 0; k < subs[s].acc.vert_count; k++) {
+                    accum_add_vert(&accum, &subs[s].acc.verts[k]);
+                }
+                for (uint32_t t = 0; t + 2 < subs[s].acc.idx_count; t += 3) {
+                    uint32_t a = subs[s].acc.indices[t + 0];
+                    uint32_t b = subs[s].acc.indices[t + 1];
+                    uint32_t c = subs[s].acc.indices[t + 2];
+                    if (pri_max_y > 45.0f &&
+                        (subs[s].acc.verts[a].y < -0.75f ||
+                         subs[s].acc.verts[b].y < -0.75f ||
+                         subs[s].acc.verts[c].y < -0.75f)) {
+                        continue;
+                    }
+                    accum_add_tri(&accum, base_v + a, base_v + b, base_v + c);
+                }
+                src_v += subs[s].sv;
+                src_t += subs[s].st;
                 shapes_found++;
+            }
+            free(subs[s].acc.verts);
+            free(subs[s].acc.indices);
+        }
+    } else {
+        for (uint32_t i = 0; i < num_blocks; i++) {
+            uint32_t bsz = block_sizes[i];
+            size_t boff = block_offs[i];
+            if (bsz == 0 || boff > r.len || bsz > r.len - boff) break;
+            const char *tname = type_names[block_types[i]];
+            if (tname && (strcmp(tname, "NiTriShapeData") == 0 || strcmp(tname, "NiTriStripsData") == 0)) {
+                if (data_excluded[i]) continue;
+                int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
+                const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
+                if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
+                                         &accum, &src_v, &src_t) == 0) {
+                    shapes_found++;
+                }
             }
         }
     }

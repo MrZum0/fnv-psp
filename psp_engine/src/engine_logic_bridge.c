@@ -100,7 +100,90 @@ int32_t fnv_calc_max_ap(const FnvActorStats *actor) {
     if (agi > 10) agi = 10;
     int32_t ap = 65 + (3 * agi);
     if (fnv_has_perk(actor, FNV_PERK_ACTION_BOY)) ap += 15;
+    if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE)) ap += 10;
     return ap;
+}
+
+int fnv_has_trait(const FnvActorStats *actor, FnvTraitId trait) {
+    if (!actor || (int)trait < 0 || (int)trait >= FNV_TRAIT_COUNT) return 0;
+    return (actor->trait_mask & (1u << (uint32_t)trait)) ? 1 : 0;
+}
+
+const char *fnv_trait_name(FnvTraitId trait) {
+    switch (trait) {
+        case FNV_TRAIT_WILD_WASTELAND:   return "WILD WASTELAND";
+        case FNV_TRAIT_BUILT_TO_DESTROY: return "BUILT TO DESTROY";
+        case FNV_TRAIT_TRIGGER_DISC:     return "TRIGGER DISCIPLINE";
+        case FNV_TRAIT_FAST_SHOT:        return "FAST SHOT";
+        case FNV_TRAIT_GOOD_NATURED:     return "GOOD NATURED";
+        case FNV_TRAIT_FOUR_EYES:        return "FOUR EYES";
+        case FNV_TRAIT_KAMIKAZE:         return "KAMIKAZE";
+        case FNV_TRAIT_SKILLED:          return "SKILLED";
+        default:                         return "TRAIT";
+    }
+}
+
+const char *fnv_trait_desc(FnvTraitId trait) {
+    switch (trait) {
+        case FNV_TRAIT_WILD_WASTELAND:   return "UNLOCKS QUIRKY MOJAVE ENCOUNTERS & EVENTS";
+        case FNV_TRAIT_BUILT_TO_DESTROY: return "+3% CRIT CHANCE, +15% FASTER WEAPON WEAR";
+        case FNV_TRAIT_TRIGGER_DISC:     return "+20% V.A.T.S. ACCURACY, -20% FIRE RATE";
+        case FNV_TRAIT_FAST_SHOT:        return "+20% FIRE RATE, -20% V.A.T.S. ACCURACY";
+        case FNV_TRAIT_GOOD_NATURED:     return "+5 SPEECH/MED/REP/SCI/BAR, -5 COMBAT";
+        case FNV_TRAIT_FOUR_EYES:        return "+2 PER WITH HEADGEAR, -1 PER WITHOUT";
+        case FNV_TRAIT_KAMIKAZE:         return "+10 MAX ACTION POINTS, -2 DAMAGE THRESHOLD";
+        case FNV_TRAIT_SKILLED:          return "+5 TO ALL 13 SKILLS, -10% XP GAIN";
+        default:                         return "";
+    }
+}
+
+const char *fnv_karma_title(int32_t karma) {
+    if (karma >= 750)  return "MESSIAH";
+    if (karma >= 450)  return "SENTINEL";
+    if (karma >= 200)  return "WASTELAND SAVIOR";
+    if (karma > -200)  return "NEUTRAL";
+    if (karma > -450)  return "SCOUNDREL";
+    if (karma > -750)  return "DEFILER";
+    return "DEVIL";
+}
+
+int fnv_armor_disguise_faction(uint8_t armor_id) {
+    if (armor_id == 2) return (int)FNV_FAC_POWDERGANGERS;
+    if (armor_id == 3 || armor_id == 6) return (int)FNV_FAC_NCR;
+    return -1;
+}
+
+const char *fnv_weapon_mod_name(uint8_t mod_bit) {
+    if (mod_bit == FNV_WMOD_SCOPE)  return "OPTICS / SCOPE (+25% RNG +6% CRIT)";
+    if (mod_bit == FNV_WMOD_EXTMAG) return "EXTENDED MAG (+50% CLIP CAPACITY)";
+    if (mod_bit == FNV_WMOD_BARREL) return "SILENCER / RIFLED (+20% DMG +SILENT)";
+    return "WEAPON MOD";
+}
+
+int32_t fnv_calc_weapon_eff_clip(const FnvWeaponDef *weapon) {
+    if (!weapon) return 1;
+    int32_t c = weapon->clip_size;
+    if (weapon->mod_mask & FNV_WMOD_EXTMAG) {
+        c = (c * 3 + 1) / 2;
+    }
+    return c < 1 ? 1 : c;
+}
+
+float fnv_calc_weapon_eff_range(const FnvWeaponDef *weapon) {
+    if (!weapon) return 20.0f;
+    float r = weapon->range_units;
+    if (weapon->mod_mask & FNV_WMOD_SCOPE) r *= 1.25f;
+    return r;
+}
+
+float fnv_calc_weapon_eff_interval(const FnvWeaponDef *weapon, const FnvActorStats *attacker) {
+    if (!weapon) return 0.30f;
+    float iv = weapon->fire_interval_sec;
+    if (attacker) {
+        if (fnv_has_trait(attacker, FNV_TRAIT_FAST_SHOT))    iv *= 0.80f;
+        if (fnv_has_trait(attacker, FNV_TRAIT_TRIGGER_DISC)) iv *= 1.20f;
+    }
+    return iv < 0.10f ? 0.10f : iv;
 }
 
 int32_t fnv_calc_max_hp(const FnvActorStats *actor) {
@@ -187,7 +270,8 @@ int32_t fnv_calc_effective_dt(const FnvActorStats *actor) {
         dt += fnv_get_helm(actor->equipped_helm)->dt;
     }
     if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS)) dt += 3;
-    return dt;
+    if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE)) dt -= 2;
+    return dt < 0 ? 0 : dt;
 }
 
 float fnv_calc_carry_weight(const FnvActorStats *actor) {
@@ -206,6 +290,10 @@ int32_t fnv_award_xp(FnvActorStats *actor, int32_t amount) {
     if (amount <= 0) return 0;
     if (fnv_has_perk(actor, FNV_PERK_SWIFT_LEARNER)) {
         amount = (amount * 110 + 50) / 100;
+    }
+    if (fnv_has_trait(actor, FNV_TRAIT_SKILLED)) {
+        amount = (amount * 90 + 50) / 100;
+        if (amount < 1) amount = 1;
     }
     actor->xp += amount;
     int leveled = 0;
@@ -247,11 +335,13 @@ int32_t fnv_calc_weapon_eff_damage(const FnvWeaponDef *weapon, const FnvActorSta
     if (cnd > 100.0f) cnd = 100.0f;
     float cnd_mul = (cnd >= 75.0f) ? 1.0f : (0.5f + 0.5f * (cnd / 75.0f));
     uint8_t sk = attacker->guns_skill;
-    if (strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
-    else if (strstr(weapon->name, "MACHETE") || strstr(weapon->name, "BLADE")) sk = attacker->melee_skill;
-    else if (strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    if (weapon->weapon_class == FNV_WCLASS_ENERGY || strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_MELEE || strstr(weapon->name, "MACHETE") || strstr(weapon->name, "KNIFE")) sk = attacker->melee_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || strstr(weapon->name, "GRENADE") || strstr(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
     float skill_mul = 0.65f + 0.35f * ((float)sk / 100.0f);
     float dmg = (float)weapon->base_damage * cnd_mul * skill_mul;
+    if (weapon->mod_mask & FNV_WMOD_BARREL) dmg *= 1.20f;
     if (fnv_has_perk(attacker, FNV_PERK_BLOODY_MESS)) dmg *= 1.05f;
     if (fnv_has_perk(attacker, FNV_PERK_CONFIRMED))   dmg *= 1.10f;
     int32_t res = (int32_t)(dmg + 0.5f);
@@ -288,12 +378,29 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
                                  float distance,
                                  FnvBodyPart part) {
     uint8_t sk = attacker->guns_skill;
-    if (strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    if (weapon->weapon_class == FNV_WCLASS_ENERGY || strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_MELEE || strstr(weapon->name, "KNIFE") || strstr(weapon->name, "MACHETE")) sk = attacker->melee_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || strstr(weapon->name, "GRENADE") || strstr(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
+
+    int eff_per = (int)attacker->special[1];
+    if (fnv_has_trait(attacker, FNV_TRAIT_FOUR_EYES)) {
+        eff_per += (attacker->equipped_helm > 0) ? 2 : -1;
+        if (eff_per < 1) eff_per = 1;
+        if (eff_per > 10) eff_per = 10;
+    }
+    if (weapon->weapon_class == FNV_WCLASS_MELEE || weapon->weapon_class == FNV_WCLASS_UNARMED) {
+        return (distance <= 4.5f) ? 95 : 15;
+    }
+    float eff_rng = fnv_calc_weapon_eff_range(weapon);
     int32_t chance = fnv_rs_calc_vats_hit(
-        sk, attacker->special[1], 1.2f,
-        weapon->range_units > 1.0f ? weapon->range_units : 30.0f,
+        sk, (uint8_t)eff_per, 1.2f,
+        eff_rng > 1.0f ? eff_rng : 30.0f,
         distance, (uint8_t)part,
         fnv_has_perk(attacker, FNV_PERK_COMMANDO) ? 1 : 0);
+    if (fnv_has_trait(attacker, FNV_TRAIT_TRIGGER_DISC)) chance += 12;
+    if (fnv_has_trait(attacker, FNV_TRAIT_FAST_SHOT))    chance -= 12;
+    if (weapon->mod_mask & FNV_WMOD_SCOPE)               chance += 8;
     if (fnv_has_crippled_arm(attacker)) chance -= 14;
     if (attacker->limb_cnd[FNV_PART_HEAD] == 0) chance -= 10;
     if (chance < 5) chance = 5;

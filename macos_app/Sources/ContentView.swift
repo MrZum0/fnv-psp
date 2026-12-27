@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.12.0")
+                    Text("FNV PSP Builder v0.13.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -453,37 +453,37 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 5. Roadmap & Original-Game Gap Analysis
+    // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.12.0)",
-                        subtitle: "Full NiNode Scene-Graph Baking, Zero T-Posing/Foot-Shards, High-Detail Mojave Architecture & Subtle Distant Fog, 12-Quest Multi-Objective Branching System, ESM LAND 33×33 Heightmaps, .bik Cutscene Transcode & Streamed Radio. Full wiki: github.com/MrZum0/fnv-psp/wiki") {
-                roadmapRow("NiNode World-Transform Baking, Zero T-Posing & Distinct NPC Outfits", "Working (v0.12)", .green,
-                           "Real NIF NiNode scene-graph transforms & MeatCap/Gore/PipBoyOn filtering in fnv-pipeline, outlier shard clipping, bulletproof Rust de-T-pose skinning (+74°/-72°), forearm-mounted Pip-Boy 3000, fitted hair caps & 6 distinct NPC outfit archetypes.")
-                roadmapRow("High-Detail Mojave Environment, Subtle Distant Fog & Seamless Horizon", "Working (v0.12)", .green,
-                           "256px world/char CLUT8 + 70-80% mesh fidelity, gabled western buildings w/ shutters/railings/chimneys, ribbed Saguaro cacti, upgraded Securitron Victor, 32-segment dual-mountain sky dome (zero seams), dual-ring outer desert skirt, subtle fog (52m–134m / up to 250m) & sculpted multi-part horizon landmarks.")
-                roadmapRow("Authentic 12-Quest Multi-Objective & Branching FNV Quest System", "Working (v0.12)", .green,
-                           "Split-pane Pip-Boy DATA quest log with [X]/[ ]/[-]/(OPT) objectives, ESM FormIDs & QUST journal hydration, true FNV branches (Ghost Town Gunfight vs Run Goodsprings Run, Primm Slimm vs NCR Law, HELIOS Grid vs ARCHIMEDES II, Come Fly With Me, Ring-a-Ding-Ding!, Lucky 38, Hoover Dam/The Fort) + exact hub compass tracking.")
-                roadmapRow("ESM LAND 33×33 Heightmaps, .bik Video Transcode & Streamed Radio", "Working (v0.12)", .green,
-                           "Extracts FalloutNV.esm LAND VHGT 33×33->9×9 heightmaps (mojave_land.plnd), transcodes retail .bik cutscenes to 480×272 PSP MP4, and streams WAV/synth Radio New Vegas & Mojave Music Radio on the background PSP audio thread.")
-                roadmapRow("no_std Rust PSP MIPS2 Core + Vast 1.4km 28-Hub Mojave Streaming", "Working (v0.11)", .green,
-                           "Audited no_std Rust MIPS2 core behind EABI32↔O32 trampoline, 28 connected Mojave hubs, 480m Skyline LODs, 4 Graphics Presets, L+R+SELECT Perf Monitor, live Ammo Subtypes (STD/HP/AP/OC/MC), 4-Slot Saves v4 & Opening Cutscene.")
+            SectionCard("Current Implementation Status (v0.13.0)",
+                        subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("3-Layer Below-Foot Player Shard Fix & Character Rig Polish", "Working (v0.13)", .green,
+                           "DSU connected-component pruning + Gamebryo ground-plane clip + 64-bin Y-density floor detector + index compaction (runtime + nif_tool.c) eliminates 100% of below-boot shards; fixes Doc Mitchell floating hair ring, collar neck, forearm Pip-Boy & gun grip.")
+                roadmapRow("Doc Mitchell Full Character Creation (S.P.E.C.I.A.L., Tags & 8 Traits)", "Working (v0.13)", .green,
+                           "Interactive 3-page Vit-o-Matic Vigor Tester: 40-pt S.P.E.C.I.A.L. allocator, 3 Tag Skills (+15 each across all 13 skills) & 2 of 8 mechanical FNV Traits (Wild Wasteland, Built to Destroy, Trigger Discipline, Fast Shot, Good Natured, Four Eyes, Kamikaze, Skilled).")
+                roadmapRow("Lockpicking, RobCo Terminal Hacking & 3 Crafting Stations", "Working (v0.13)", .green,
+                           "Analog bobby-pin angle + R-Trigger torque lockpicking; green RobCo hex CRT hacking with LIKENESS=X/Y & clickable bracket tricks; Campfire (Survival), Workbench (Mods/Repair Kits/Explosives) & Reloading Bench (Ammo) crafting.")
+                roadmapRow("3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime & Disguises", "Working (v0.13)", .green,
+                           "Attachable Scope/Ext.Mag/Silencer mods; parabolic 3D Frag Grenades/Dynamite; Melee/Unarmed V.A.T.S. Special Moves; Karma titles, [STEAL] containers, Pickpocketing (Shady Sands Shuffle live grenade plant!) & Powder Ganger/NCR Faction Disguises; Save v5.")
+                roadmapRow("Rust MIPS2 Core, 28-Hub 1.4km Mojave, 12-Quest System & ESM LAND", "Working (v0.11–12)", .green,
+                           "Audited no_std Rust MIPS2 core, 28 connected hubs, 480m Skyline LODs, subtle fog (52m–250m), 32-seg sky dome, 12 multi-objective branching quests, mojave_land.plnd, .bik MP4 transcode & streamed Radio New Vegas.")
             }
 
-            SectionCard("Future Roadmap — Original Game Elements Not Yet Implemented (v0.13 → v1.0+)",
-                        subtitle: "Complete audit of every remaining retail Fallout: New Vegas + 5 DLC system targeted for upcoming iterations (also published in the GitHub Wiki & docs/ROADMAP.md).") {
-                roadmapRow("v0.12.5 — Secondary PSP Media Engine (ME) Hardware Decode & VFPU Skinning", "Planned (v0.12.5)", .orange,
-                           "Offload sceMpeg hardware H.264/MP4 playback & MP3/AT3 voice/radio decoding to PSP's secondary 333 MHz Media Engine (rust-psp me.rs & ReSA-PSP-DX architecture) + VFPU NiSkinInstance skeletal bone matrices.")
-                roadmapRow("v0.13 — Full Character Creation, Crafting, Minigames & Crime", "Planned (v0.13)", .orange,
-                           "Doc Mitchell S.P.E.C.I.A.L./Rorschach/Tag/Traits; Lockpicking & RobCo Terminal Hacking minigames; Campfire/Reloading/Workbench crafting; 3-slot Weapon Mods, Ammo Subtypes, Explosives/Melee V.A.T.S.; Crime/Karma/Pickpocket/Faction Disguises & full Hardcore Sleep/Weighted Ammo.")
-                roadmapRow("v0.14 — 8 Companions, Casinos, Caravan & 25+ Side Quests", "Planned (v0.14)", .orange,
-                           "Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily & Rex + 8-slice PSP Companion Wheel & personal quests; Blackjack/Roulette/Slots + Caravan card game; Come Fly With Me, Volare!, Still in the Dark, Beyond the Beef, G.I. Blues, Vaults 3/11/19/22/34.")
-                roadmapRow("v0.15 — Full Act II–III Story, 4 Faction Endings & Living World", "Planned (v0.15)", .orange,
-                           "Complete NCR, Caesar's Legion, Mr. House & Yes Man Act II alliances; Dynamic 24h Day/Night cycle, Wait/Sleep, Weather, Swimming & Radiant AI NPC schedules; Second Battle of Hoover Dam (4 endings) + dynamic Ending Slideshow.")
-                roadmapRow("v0.16 — All 5 Major DLC Full Campaigns & Mechanics", "Planned (v0.16)", .orange,
-                           "Dead Money (Collar/Cloud/Ghost People/Holograms/Vault), Honest Hearts (Zion Canyon + rain), Old World Blues (Big MT + Sink AIs), Lonesome Road (Divide + Warheads/Ulysses) & GRA (all 27 unique weapons, 40+ mods & challenges).")
-                roadmapRow("v1.0+ — Full fnv_decomp & Clean-Room GECK Script VM", "Planned (v1.0+)", .orange,
-                           "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST bytecode VM running all ~187 Mojave locations, ~75+ side quests & 88 original perks straight from user ESMs at 30 FPS.")
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.13.5 → v1.0.0)",
+                        subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
+                roadmapRow("v0.13.5 — 1:1 Retail Assets, VFPU NiSkinInstance & Media Engine (ME)", "Next (v0.13.5)", .orange,
+                           "Secondary 333 MHz ME hardware sceMpeg H.264 .bik FMV & MP3/AT3 voice/radio/score decode (rust-psp me.rs); VFPU NiSkinInstance bone-weight skinning + .kf state machine; multi-material retail .pmdl buildings/interiors & live LAND 4-layer splat terrain.")
+                roadmapRow("v0.14.0 — 1:1 Companions, Casinos, Caravan & 25+ Side Quests", "Planned (v0.14)", .orange,
+                           "All 8 Companions (Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) + 8-slice PSP Companion Wheel & personal quests; Blackjack/Roulette/Slots + 3-lane Caravan card game; 25+ flagship Mojave side quests & Vaults 3/11/19/22/34.")
+                roadmapRow("v0.15.0 — 1:1 Living Mojave, Act II–III Campaign & 4 Endings", "Planned (v0.15)", .orange,
+                           "24h Day/Night + Wait/Sleep + Flashlight + Weather + Swimming + Radiant AI NPC schedules; complete NCR, Legion, House & Yes Man alliances; Second Battle of Hoover Dam (4 endings) + Ending Slideshow; full Hardcore SLP/weighted ammo/Stimpak HoT.")
+                roadmapRow("v0.16.0 — 1:1 Complete 5-DLC Campaigns & Unique Mechanics", "Planned (v0.16)", .orange,
+                           "Dead Money (Collar/Cloud/Ghost People/Holograms/37 Gold Bars), Honest Hearts (Zion Canyon + rain), Old World Blues (Big MT + 9 Sink AIs), Lonesome Road (Divide + Warheads/Ulysses) & GRA (all 27 unique weapons, 40+ mods & challenges).")
+                roadmapRow("v0.17.0 — 1:1 Full World (~187 Locations), XTEL Interiors & FaceGen", "Planned (v0.17)", .orange,
+                           "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
+                roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
+                           "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")
             }
         }
     }

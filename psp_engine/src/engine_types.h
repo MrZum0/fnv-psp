@@ -12,15 +12,16 @@
 #define MAX_ENEMIES       32
 #define MAX_PROPS         128
 #define MAX_TRACERS       16
+#define MAX_GRENADES      4
 #define MAX_VATS_QUEUE    6
 #define MAX_LOADED_QUESTS 12
-#define MAX_WEAPONS       12
+#define MAX_WEAPONS       16
 #define MAX_LOADED_MODELS 48
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS    36
 #define MAX_DLG_CHOICES   4
-#define MAX_VENDOR_STOCK  12
+#define MAX_VENDOR_STOCK  14
 #define MAX_ZONES         10
 #define MAX_CAT_MODELS    16
 #define MAX_CAT_TEX       12
@@ -170,8 +171,11 @@ typedef struct WorldProp {
     Vec3     scale;
     float    yaw;
     uint32_t color;
-    int      kind;          /* 0=building/wall, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate, 6=door, 7=furniture/sign, 8=decor(non-solid) */
-    uint8_t  style;         /* Multi-part architectural/furniture style ID (0=default, 1=bed, 2=vigor, 3=desk, 4=couch, 5=shelf, 6=bar, 7=table, 8=jukebox, 9=car, 10=slots, 11=mr_house, 12=lamp, 13=rug, 14=window, 15=stage, 16=pillar) */
+    int      kind;          /* 0=building/wall, 1=tower, 2=boulder, 3=cactus, 4=billboard, 5=crate/safe, 6=door, 7=furniture/sign/station, 8=decor(non-solid) */
+    uint8_t  style;         /* Multi-part style ID (1..16 + 17=RobCo Terminal, 18=Campfire, 19=Workbench, 20=Reloading Bench) */
+    uint8_t  lock_level;    /* 0=unlocked, 1=VeryEasy(0), 2=Easy(25), 3=Avg(50), 4=Hard(75), 5=VeryHard(100) */
+    uint8_t  is_owned;      /* 1 = [STEAL] owned container (Karma penalty + crime warning) */
+    uint8_t  station_kind;  /* 0=none, 1=VigorTester, 2=RobCoTerminal, 3=Campfire, 4=Workbench, 5=ReloadingBench */
     int      model_idx;     /* -1 = sculpted procedural/textured, >=0 = loaded .pmdl */
     int      looted;
     uint32_t dest_cell_id;  /* for kind == 6 doors */
@@ -199,9 +203,23 @@ typedef struct ActorEntity {
     float         home_z;
     float         patrol_angle;
     int           looted;
+    uint8_t       pickpocketed;
+    int8_t        faction_id;    /* -1=neutral/creature, else FnvFactionId for disguise system */
+    float         planted_bomb_timer; /* >0 = Shady Sands Shuffle reverse-pickpocketed live explosive! */
     int           model_idx;     /* -1 = procedural rig, >=0 = loaded character .pmdl */
     ActorPose     pose;
 } ActorEntity;
+
+typedef struct ThrownGrenade {
+    int   active;
+    int   exploding;
+    Vec3  pos;
+    Vec3  vel;
+    float fuse_timer;
+    float blast_timer;
+    int   base_dmg;
+    int   is_plasma;
+} ThrownGrenade;
 
 typedef struct BulletTracer {
     int   active;
@@ -335,6 +353,63 @@ typedef struct LevelUpState {
     int page;   /* 0 = Skills, 1 = Perks */
     int cursor;
 } LevelUpState;
+
+/* v0.13.0 Core RPG Minigames: CharGen, Lockpicking, Hacking, Crafting, Pickpocketing */
+typedef struct CharGenState {
+    int     active;
+    int     page;       /* 0=S.P.E.C.I.A.L., 1=Tag Skills (3), 2=Traits (max 2) */
+    int     cursor;
+    int     points_left;
+    uint8_t temp_special[7];
+    uint32_t temp_tag_mask;
+    uint32_t temp_trait_mask;
+} CharGenState;
+
+typedef struct LockpickState {
+    int   active;
+    int   prop_idx;
+    int   lock_level;    /* 1..5 */
+    int   skill_req;     /* 0, 25, 50, 75, 100 */
+    float pin_angle;     /* -90..+90 degrees */
+    float sweet_spot;    /* hidden target angle -78..+78 */
+    float sweet_width;   /* tolerance degrees (scales with Lockpick skill!) */
+    float turn_progress; /* 0.0..1.0 cylinder rotation */
+    float pin_hp;        /* 0.0..1.0 bobby pin integrity */
+    float shake_timer;
+    char  status_msg[48];
+} LockpickState;
+
+typedef struct HackState {
+    int  active;
+    int  prop_idx;
+    int  difficulty;     /* 1..5 */
+    int  skill_req;
+    int  tries_left;
+    int  cursor;         /* 0..10 (0..7 = candidate words, 8..10 = bracket tricks) */
+    int  secret_idx;
+    int  word_len;
+    char words[8][10];
+    uint8_t removed[8];
+    char brackets[3][10];
+    uint8_t bracket_used[3];
+    char log_lines[4][40];
+    int  log_count;
+} HackState;
+
+typedef struct CraftState {
+    int active;
+    int station_kind;    /* 3=Campfire, 4=Workbench, 5=ReloadingBench */
+    int cursor;
+    char status_msg[52];
+} CraftState;
+
+typedef struct PickpocketState {
+    int  active;
+    int  actor_idx;
+    int  cursor;         /* 0=Steal Caps, 1=Steal Stimpak, 2=Steal Ammo, 3=Plant Live Grenade! */
+    int  chance_pct;
+    char status_msg[52];
+} PickpocketState;
 
 typedef struct WorldManifestSummary {
     int      loaded_from_disk;
@@ -488,10 +563,16 @@ typedef struct EngineState {
     ActorEntity          enemies[MAX_ENEMIES];
     int                  enemy_count;
     BulletTracer         tracers[MAX_TRACERS];
+    ThrownGrenade        grenades[MAX_GRENADES];
     VatsState            vats;
     DialogueState        dialogue;
     BarterState          barter;
     LevelUpState         levelup;
+    CharGenState         chargen;
+    LockpickState        lockpick;
+    HackState            hack;
+    CraftState           craft;
+    PickpocketState      pickpocket;
     FnvQuestState        quests[MAX_LOADED_QUESTS];
     int                  quest_count;
     int                  active_quest_idx;
@@ -537,6 +618,32 @@ int  engine_cycle_helm(EngineState *s);
 int  engine_consume_food_water(EngineState *s);
 void engine_unlock_weapon(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
                           int dmg, int ap, int clip, float range, float interval, int crit);
+void engine_unlock_weapon_ex(EngineState *s, uint32_t form_id, const char *name, const char *ammo_name,
+                             int dmg, int ap, int clip, float range, float interval, int crit, FnvWeaponClass wclass);
+int  engine_attach_next_weapon_mod(EngineState *s);
+int  engine_launch_grenade(EngineState *s);
+void engine_update_grenades(EngineState *s, float dt);
+
+/* v0.13.0 Minigames, CharGen, Crafting, Weapon Mods & Crime/Pickpocket/Disguise (engine_minigames.c) */
+void chargen_open(EngineState *s);
+void chargen_update(EngineState *s, const InputState *in);
+void chargen_finalize(EngineState *s);
+int  lockpick_open(EngineState *s, int prop_idx);
+void lockpick_update(EngineState *s, const InputState *in, float dt);
+int  hack_open(EngineState *s, int prop_idx);
+void hack_update(EngineState *s, const InputState *in);
+void craft_open(EngineState *s, int station_kind);
+void craft_update(EngineState *s, const InputState *in);
+int  craft_execute_recipe(EngineState *s, int recipe_idx);
+int  craft_recipe_count(int station_kind);
+void craft_recipe_info(int station_kind, int idx, char *out_name, size_t nsz,
+                       char *out_req, size_t rsz, int *out_skill_id, int *out_skill_req);
+void pickpocket_open(EngineState *s, int actor_idx);
+void pickpocket_update(EngineState *s, const InputState *in);
+int  pickpocket_attempt(EngineState *s, int option_idx);
+int  crime_apply_karma(EngineState *s, int delta, const char *reason);
+int  crime_active_disguise_faction(const EngineState *s);
+const char *vats_melee_special_name(const FnvWeaponDef *w, int move_idx);
 int  engine_use_stimpak(EngineState *s);
 int  engine_use_radaway(EngineState *s);
 int  engine_use_doctors_bag(EngineState *s);

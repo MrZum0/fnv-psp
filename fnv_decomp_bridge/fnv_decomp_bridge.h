@@ -18,12 +18,37 @@ extern "C" {
  *  - V.A.T.S. AP & Hit-Chance, DT/DR with New Vegas 20% minimum damage floor
  */
 
-#define FNV_MAX_INVENTORY 24
+#define FNV_MAX_INVENTORY 28
 #define FNV_FACTION_COUNT 7
 #define FNV_PERK_COUNT    8
+#define FNV_TRAIT_COUNT   8
 #define FNV_SKILL_COUNT   13
 #define FNV_ARMOR_COUNT   8
 #define FNV_HELM_COUNT    5
+
+/* 3-Slot Weapon Modification Bitmask (v0.13.0) */
+#define FNV_WMOD_SCOPE    (1u << 0) /* Optics/Scope: +25% range, +6% crit */
+#define FNV_WMOD_EXTMAG   (1u << 1) /* Extended Mag / Heavy Frame: +50% clip */
+#define FNV_WMOD_BARREL   (1u << 2) /* Silencer / Rifled Barrel / Splitter: +20% DMG + silent sneak */
+
+typedef enum FnvWeaponClass {
+    FNV_WCLASS_GUN       = 0,
+    FNV_WCLASS_ENERGY    = 1,
+    FNV_WCLASS_MELEE     = 2,
+    FNV_WCLASS_UNARMED   = 3,
+    FNV_WCLASS_EXPLOSIVE = 4
+} FnvWeaponClass;
+
+typedef enum FnvTraitId {
+    FNV_TRAIT_WILD_WASTELAND    = 0, /* Unlocks quirky Mojave events & encounters */
+    FNV_TRAIT_BUILT_TO_DESTROY  = 1, /* +3% Crit Chance, +15% faster weapon wear */
+    FNV_TRAIT_TRIGGER_DISC      = 2, /* +20% V.A.T.S. accuracy, -20% fire rate */
+    FNV_TRAIT_FAST_SHOT         = 3, /* +20% fire rate, -20% V.A.T.S. accuracy */
+    FNV_TRAIT_GOOD_NATURED      = 4, /* +5 non-combat skills, -5 combat skills */
+    FNV_TRAIT_FOUR_EYES         = 5, /* +2 PER with headgear, -1 PER without */
+    FNV_TRAIT_KAMIKAZE          = 6, /* +10 Max AP, -2 DT */
+    FNV_TRAIT_SKILLED           = 7  /* +5 to all 13 skills, -10% XP gain */
+} FnvTraitId;
 
 typedef enum FnvBodyPart {
     FNV_PART_TORSO = 0,
@@ -119,10 +144,12 @@ typedef struct FnvActorStats {
     uint8_t       hardcore;           /* 0=OFF, 1=HARDCORE MODE */
     uint8_t       equipped_armor;     /* 0..FNV_ARMOR_COUNT-1 */
     uint8_t       equipped_helm;      /* 0..FNV_HELM_COUNT-1 */
-    uint8_t       reserved;
+    uint8_t       chargen_done;       /* 1 after Doc Mitchell Vigor Tester / CharGen */
     uint32_t      owned_armor_mask;
     uint32_t      owned_helm_mask;
     uint32_t      perk_mask;          /* bitmask of FnvPerkId */
+    uint32_t      trait_mask;         /* bitmask of FnvTraitId (max 2 active) */
+    uint32_t      tag_skill_mask;     /* bitmask of 3 tagged skills (+15 each) */
     FnvFactionRep factions[FNV_FACTION_COUNT];
 } FnvActorStats;
 
@@ -132,7 +159,8 @@ typedef enum FnvItemKind {
     FNV_ITEM_AMMO   = 2,
     FNV_ITEM_MISC   = 3,
     FNV_ITEM_ARMOR  = 4,
-    FNV_ITEM_HELM   = 5
+    FNV_ITEM_HELM   = 5,
+    FNV_ITEM_MOD    = 6
 } FnvItemKind;
 
 typedef struct FnvInventoryItem {
@@ -163,7 +191,10 @@ typedef struct FnvWeaponDef {
     float    fire_interval_sec;
     float    spread_deg;
     int32_t  crit_bonus_pct;
-    float    condition; /* 0.0..100.0 (FNV CND) */
+    float    condition;    /* 0.0..100.0 (FNV CND) */
+    uint8_t  mod_mask;     /* Bitmask of FNV_WMOD_* attached mods */
+    uint8_t  weapon_class; /* FnvWeaponClass */
+    uint16_t w_pad;
 } FnvWeaponDef;
 
 #define FNV_MAX_QUEST_OBJS 6
@@ -221,11 +252,20 @@ const FnvArmorDef *fnv_get_armor(uint8_t armor_id);
 const FnvHelmDef  *fnv_get_helm(uint8_t helm_id);
 const char        *fnv_difficulty_name(uint8_t diff);
 
-/* Perks & Faction Reputations */
+/* Perks, Traits, Karma, Weapon Mods & Faction Disguises */
 const char *fnv_perk_name(FnvPerkId perk);
 const char *fnv_perk_desc(FnvPerkId perk);
 int         fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk);
 int         fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk);
+const char *fnv_trait_name(FnvTraitId trait);
+const char *fnv_trait_desc(FnvTraitId trait);
+int         fnv_has_trait(const FnvActorStats *actor, FnvTraitId trait);
+const char *fnv_karma_title(int32_t karma);
+int         fnv_armor_disguise_faction(uint8_t armor_id); /* -1 if non-faction armor */
+const char *fnv_weapon_mod_name(uint8_t mod_bit);
+int32_t     fnv_calc_weapon_eff_clip(const FnvWeaponDef *weapon);
+float       fnv_calc_weapon_eff_range(const FnvWeaponDef *weapon);
+float       fnv_calc_weapon_eff_interval(const FnvWeaponDef *weapon, const FnvActorStats *attacker);
 const char *fnv_faction_name(FnvFactionId fac);
 const char *fnv_faction_rep_title(const FnvFactionRep *rep);
 void        fnv_faction_add_rep(FnvActorStats *actor, FnvFactionId fac, int fame_delta, int infamy_delta);

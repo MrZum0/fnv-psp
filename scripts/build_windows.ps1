@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "0.12.0"
+$Version = "0.13.0"
 $PkgName = "FNV-PSP-Builder-$Version-Windows-x64"
 $Stage = Join-Path $Root "dist\$PkgName"
 $ZipOut = Join-Path $Root "dist\$PkgName.zip"

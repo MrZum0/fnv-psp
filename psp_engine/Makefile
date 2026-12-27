@@ -1,10 +1,10 @@
-# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.12.0)
+# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.13.0)
 # Builds EBOOT.PBP via pspdev + audited no_std Rust MIPS2 core behind EABI32<->O32 trampoline
 # Targets Sony PSP-2000/3000 (333 MHz, 64 MB RAM, 2 MB EDRAM)
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.12)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.13)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \
@@ -14,6 +14,7 @@ OBJS = src/main.o \
        src/engine_audio.o \
        src/engine_save.o \
        src/engine_rpg.o \
+       src/engine_minigames.o \
        src/engine_assets.o \
        src/engine_dialogue.o \
        src/engine_physics.o \

@@ -139,8 +139,8 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
                 "Victor dug you up! Step out the south door into Goodsprings and ask him & Sunny Smiles!", 0, 0, 0, 4, 0);
         add_opt(d, "Doc, can you patch my HP, limbs, and rads?",
                 "All patched up! Health, limbs, and radiation cleared.", 0, 0, 0, 2, 0);
-        add_opt(d, "Run Vigor Tester check (Boost Courier Guns & Speech +6)",
-                "Vigor Tester reads sharp as a tack! +6 Guns & +6 Speech locked in!", 0, 0, 0, 4, 10);
+        add_opt(d, "Use Vit-o-Matic Vigor Tester (Full S.P.E.C.I.A.L./Traits)",
+                "Step right up to the Vigor Tester, Courier. Let's check your vitals!", 0, 0, 1, 7, 10);
         add_opt(d, "Thanks Doc. I'm ready for the Mojave.", "Take care out there, Courier.", 0, 0, 1, 0, 0);
         return;
     }
@@ -463,6 +463,11 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         quest_on_story_beat(s, STORY_TALKED_DOC);
         snprintf(d->subtitle, sizeof(d->subtitle), "%.120s", opt.response);
         d->reveal_chars = 0.0f;
+        return;
+    }
+    if (opt.action == 7) {
+        d->active = 0;
+        chargen_open(s);
         return;
     }
     if (opt.action == 5) {
