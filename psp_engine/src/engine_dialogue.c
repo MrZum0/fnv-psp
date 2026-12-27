@@ -177,23 +177,142 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 1d. AMBASSADOR CROCKER (NCR Embassy on the Strip) */
+    /* 1d. AMBASSADOR CROCKER (NCR Embassy on the Strip + Beyond the Beef!) */
     if (strstr(a->name, "CROCKER")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Courier Six! Word of your deeds across Goodsprings, Primm, and Boulder City reached the NCR Embassy.");
+                 "Courier Six! Word of your deeds reached the Strip. We also heard Ted Gunderson vanished at the Ultra-Luxe!");
+        add_opt(d, "Resolve 'Beyond the Beef' & rescue Ted Gunderson (+350C)",
+                "Incredible work exposing Mortimer! The Strip and the NCR are in your debt!", 1, 35, 0, 9, 2);
         add_opt(d, "How does the NCR view Mr. House and the Strip?",
                 "We want Hoover Dam and New Vegas under the Two-Headed Bear. Stay on the Republic's good side.", 1, 30, 0, 3, 0);
         add_opt(d, "I'll keep the NCR in mind.", "The Republic thanks you, Courier.", 0, 0, 1, 0, 0);
         return;
     }
 
-    /* 1e. CHOMPS LEWIS (Sloan / Quarry Road Shortcut) */
+    /* 1e. CHOMPS LEWIS (Sloan / Quarry Road + Vault 19 Powder Gangers!) */
     if (strstr(a->name, "CHOMPS")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Hold up, traveler! Quarry Junction straight north is crawling with Deathclaws! Take I-15 south to Primm instead!");
+                 "Hold up, traveler! Quarry Junction has Deathclaws, and escaped Powder Gangers holed up in Vault 19 nearby!");
+        add_opt(d, "Resolve Vault 19 Powder Ganger standoff (Speech/Repair)",
+                "You got the Vault 19 gang to surrender peacefully?! Take these caps, Courier!", 1, 30, 0, 9, 11);
         add_opt(d, "Thanks for the warning, Chomps. Any spare supplies?",
                 "Take a Stimpak. If you still push north to Vegas, keep V.A.T.S. ready!", 0, 0, 0, 3, 0);
         add_opt(d, "I can handle myself.", "Don't say I didn't warn ya!", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 1f. ALL 7 ADDITIONAL ICONIC COMPANIONS (ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) */
+    if (strstr(a->name, "ED-E")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "<BEEP-BOOP!> Enclave Eyebot ED-E diagnostic online. Optical sensors and zap laser awaiting Courier command!");
+        add_opt(d, "Repair & Recruit ED-E as Companion (Enhanced Sensors!)",
+                "<HAPPY CHIRP!> ED-E is now following you! Open Companion Wheel anytime!", 0, 0, 1, 8, COMP_EDE);
+        add_opt(d, "Unlock Enclave armor & zap laser upgrade (ED-E My Love)",
+                "<TRIUMPHANT FANFARE!> Enclave firmware unlocked! ED-E upgraded!", 5, 30, 1, 9, 15);
+        add_opt(d, "Stand by, ED-E.", "<LOW HUM...>", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "VERONICA")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hey! Name's Veronica. Tired of sitting around the 188 Trading Post - got room for a Power Fist and a Scribe?");
+        add_opt(d, "Come with me, Veronica! (Companion: Scribe Workbench)",
+                "Awesome! Just keep me supplied with dresses and punchable targets!", 0, 0, 1, 8, COMP_VERONICA);
+        add_opt(d, "Tell me about the Brotherhood bunker in Hidden Valley.",
+                "Elder McNamara's got us locked down in Hidden Valley. Go talk to him!", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "CASS")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Rose of Sharon Cassidy, Mojave Outpost. Lost my caravan to raiders and I'm itching to get back on the road.");
+        add_opt(d, "Grab your Caravan Shotgun and join me, Cass! (Whiskey Rose)",
+                "Shhh... we're hunting shitheads. Lead the way, Courier!", 0, 0, 1, 8, COMP_CASS);
+        add_opt(d, "Play a friendly round of Mojave Caravan!",
+                "Now you're talking! Deal 'em out!", 0, 0, 1, 10, 0);
+        add_opt(d, "See you around the Outpost.", "Keep your powder dry.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "ARCADE")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Arcade Gannon, Followers of the Apocalypse. Freeside's short on medicine - maybe I can do more good out with you.");
+        add_opt(d, "Join me, Arcade! (Companion: +20%% Healing & Plasma)",
+                "Splendid. I'll keep my Plasma Defender charged and patch up your wounds.", 0, 0, 1, 8, COMP_ARCADE);
+        add_opt(d, "Keep up the good work at Old Mormon Fort.", "Take care out there.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "RAUL")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Sure thing, boss. Old Raul Tejada's still handy with a wrench and a .44 Magnum if you need backup.");
+        add_opt(d, "Let's get off Black Mountain! Join me, Raul! (-50%% Decay)",
+                "Whatever you say, boss. My knees are already creaking, but I've got your back!", 0, 0, 1, 8, COMP_RAUL);
+        add_opt(d, "Hang tight, Raul.", "I'll just sit here with my arthritis, boss.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "LILY")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Hello, dearie! Grandma Lily is watching the bighorner herd. Do you need Grandma to protect you out there?");
+        add_opt(d, "Come along, Grandma Lily! (Companion: Stealth Girl)",
+                "Oh, wonderful! Leo says we're going to smash lots of bad people, dearie!", 0, 0, 1, 8, COMP_LILY);
+        add_opt(d, "Take care of the bighorners, Lily.", "Don't forget to eat, dearie!", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "REX")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "<WOOF!> Rex the Cyberdog tilts his glass brain-dome and barks eagerly, ready to track Mojave loot!");
+        add_opt(d, "Good boy! Come with me, Rex! (Companion: Search & Mark)",
+                "<HAPPY BARK!> Rex joins your party in the non-humanoid companion slot!", 0, 0, 1, 8, COMP_REX);
+        add_opt(d, "Stay, boy.", "<SOFT WHINE>", 0, 0, 1, 0, 0);
+        return;
+    }
+
+    /* 1g. FLAGSHIP SIDE QUEST & VAULT GIVERS (Pearl, McNamara, Hsu, Papa Khan, Marcus, Polatli) */
+    if (strstr(a->name, "PEARL")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "You survived our artillery, outsider! Help the Boomers raise our B-29 bomber and we'll fly for you!");
+        add_opt(d, "Raise the Lake Mead B-29 Bomber! (Complete Volare!)",
+                "The Boomers are forever in your debt! Take Thump-Thump and our airborne support!", 0, 0, 0, 9, 0);
+        add_opt(d, "Vent Vault 34 reactor & claim All-American Rifle!",
+                "Reactor vented! You recovered Vault 34's legendary All-American Carbine!", 5, 30, 0, 9, 13);
+        add_opt(d, "See you on the flight line, Pearl.", "Stay clear of the howitzers!", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "MCNAMARA")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Elder McNamara of the Brotherhood of Steel. Help secure our Hidden Valley bunker and earn Power Armor training.");
+        add_opt(d, "Complete BoS Mojave recon (Still in the Dark -> Power Armor!)",
+                "Outstanding service! T-45d Power Armor & Tri-Beam Laser Rifle are yours, Paladin!", 5, 25, 0, 9, 1);
+        add_opt(d, "Ad Victoriam, Elder.", "Keep our bunker's location secret.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "COLONEL HSU")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Colonel Hsu, Camp McCarran. Fiends Driver Nephi, Violet, Cook-Cook & Motor-Runner are terrorizing Vegas.");
+        add_opt(d, "Track Three-Card Bounty & Vault 3 targets on Pip-Boy",
+                "Eliminate Nephi, Cook-Cook & Motor-Runner right around McCarran, and Violet near El Dorado!", 0, 0, 1, 3, 0);
+        add_opt(d, "I'll hunt those Fiends down.", "Good hunting, Courier.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "PAPA KHAN")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "I am Papa Khan of Red Rock Canyon. Caesar promises glory for the Great Khans - why shouldn't we join him?");
+        add_opt(d, "Expose Caesar's betrayal & free the Khans (Oh My Papa)",
+                "Damn Caesar... You speak truth. The Great Khans will forge our own destiny!", 1, 35, 0, 9, 7);
+        add_opt(d, "Respect, Papa Khan.", "Walk strong, outsider.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "MARCUS")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Welcome to Jacobstown, human. Stay peaceful - and if you're brave, Vault 22's spore menace needs purging.");
+        add_opt(d, "Purge Vault 22 spores & recover Dr. Keely's data!",
+                "That green nightmare is finally contained! Take these caps with Jacobstown's thanks!", 5, 25, 0, 9, 12);
+        add_opt(d, "Good to meet you, Marcus.", "Watch out for Nightstalkers.", 0, 0, 1, 0, 0);
+        return;
+    }
+    if (strstr(a->name, "POLATLI")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Major Polatli, Camp Forlorn Hope. Our scouts also found strange Vault 11 sacrificial logs near El Dorado.");
+        add_opt(d, "Decode Vault 11 Sacrificial Chamber mainframe logs!",
+                "Chilling stuff... At least the Mojave knows Vault-Tec's truth. Take these NCR caps!", 5, 25, 0, 9, 10);
+        add_opt(d, "Hold the line, Major.", "For the Republic.", 0, 0, 1, 0, 0);
         return;
     }
 
@@ -261,33 +380,41 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 7. CRAIG BOONE (Novac 1st Recon — One for My Baby!) */
+    /* 7. CRAIG BOONE (Novac 1st Recon — One for My Baby + Recruitable Companion!) */
     if (strstr(a->name, "BOONE")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Keep your head down around Novac. I'm 1st Recon - watching US-95 from Dinky's mouth.");
+                 "Keep your head down around Novac. I'm 1st Recon - watching US-95 from Dinky's mouth. Need a sniper?");
+        add_opt(d, "Come with me, Boone! (Companion: Spotter +10%% VATS)",
+                "I've got your six, Courier. Point me at Legion scum.", 0, 0, 1, 8, COMP_BOONE);
         add_opt(d, "Prove your marksmanship to earn Boone's 1st Recon Beret.",
                 "Steady trigger finger. Take my spare 1st Recon Beret (+1 PER, +5%% Crit)!", 2, 45, 0, 4, 12);
         add_opt(d, "Stay sharp, Boone.", "Always.", 0, 0, 1, 0, 0);
         return;
     }
 
-    /* 8. JOHNSON NASH (Primm Mojave Express — Main Story Lead to Novac!) */
+    /* 8. JOHNSON NASH (Primm Mojave Express — Main Story Lead + Caravan!) */
     if (strstr(a->name, "NASH")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Courier Six! You're alive! The checkered-suit fella who jumped you headed east toward Novac!");
+                 "Courier Six! You're alive! The checkered-suit fella headed east to Novac. Also got ED-E & a Caravan deck!");
         add_opt(d, "Novac it is. What was I carrying?",
                 "A Platinum Chip bound for the New Vegas Strip. Follow the road east to Novac!", 0, 0, 0, 4, 3);
+        add_opt(d, "Care for a game of 3-Lane Caravan?",
+                "Sure thing, Courier! Ante up and let's deal Caravan!", 0, 0, 1, 10, 0);
         add_opt(d, "What happened to Primm?",
                 "Escaped Convicts took the Bison Steve. Check Vikki & Vance - maybe Primm Slimm can be Sheriff.", 0, 0, 1, 0, 0);
         return;
     }
 
-    /* 9. PRIMM SLIMM (Vikki & Vance — Science Check for My Kind of Town!) */
+    /* 9. PRIMM SLIMM (Vikki & Vance — Sheriff + Playable Blackjack & Roulette!) */
     if (strstr(a->name, "SLIMM")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Howdy, partner! Welcome to the Vikki and Vance Casino! Yee-haw!");
+                 "Howdy, partner! Welcome to the Vikki and Vance Casino! Yee-haw! Ready to try your luck?");
         add_opt(d, "Reprogram Primm Slimm as Primm's new Sheriff.",
                 "SHERIFF PROTOCOL LOADED! Yee-haw! Primm is back under the law, partner!", 5, 25, 0, 4, 7);
+        add_opt(d, "Play Vikki & Vance Blackjack!",
+                "Step right up to the felt table, partner!", 0, 0, 1, 10, 1);
+        add_opt(d, "Play Vikki & Vance Roulette!",
+                "Spin that Mojave wheel, yee-haw!", 0, 0, 1, 10, 2);
         add_opt(d, "Keep up the good work, Slimm.", "Have a rootin' tootin' day!", 0, 0, 1, 0, 0);
         return;
     }
@@ -302,10 +429,14 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 10. SWANK (New Vegas Strip — Tops Entrance) */
+    /* 10. SWANK (New Vegas Strip — Tops Entrance + Casino Games!) */
     if (strstr(a->name, "SWANK")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Welcome to The Tops, pal. Looking for Benny? He's right through those neon doors.");
+                 "Welcome to The Tops, pal. Benny's right inside, or try our Blackjack and Roulette tables!");
+        add_opt(d, "Play The Tops Blackjack! (High-Stakes Strip)",
+                "Ring-a-ding-ding! Take a seat at the Tops Blackjack table!", 0, 0, 1, 10, 1);
+        add_opt(d, "Play The Tops Roulette!",
+                "Place your caps on red or black, baby!", 0, 0, 1, 10, 2);
         add_opt(d, "Benny double-crossed me in Goodsprings and Boulder City.",
                 "Well ain't that a kick... Go right inside The Tops and handle your business!", 1, 30, 0, 3, 0);
         add_opt(d, "I'm going inside now.", "Ring-a-ding-ding.", 0, 0, 1, 0, 0);
@@ -322,12 +453,14 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         return;
     }
 
-    /* 12. RINGO (Goodsprings — Ghost Town Gunfight OR Betray for Run Goodsprings Run!) */
+    /* 12. RINGO (Goodsprings — Ghost Town Gunfight + Caravan Card Game!) */
     if (strstr(a->name, "RINGO")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Joe Cobb and his Powder Gangers are hunting me down. Rally Chet, Easy Pete & Trudy, or help me fight!");
+                 "Joe Cobb's Powder Gangers are hunting me! Help me defend Goodsprings - or fancy a hand of Caravan?");
         add_opt(d, "I'll rally Goodsprings and stop Joe Cobb's crew.",
                 "Thank you, Courier! Talk to Chet, Easy Pete, and Trudy in the Saloon for backup!", 0, 0, 1, 4, 24);
+        add_opt(d, "Teach me & play a hand of 3-Lane Caravan!",
+                "Grab your cards, Courier! Build 2 of 3 lanes between 21 and 26!", 0, 0, 1, 10, 0);
         add_opt(d, "[BETRAY] Side with Joe Cobb's Powder Gangers (Run GS Run)",
                 "You sold out Goodsprings to the Powder Gangers?! Damn you, Courier!", 0, 0, 1, 4, 19);
         return;
@@ -407,7 +540,12 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
                  "Smoke rising over Nipton to the east. Watch the I-15 roads, Courier - Legion scouts are active.");
     } else if (strstr(a->name, "THE KING")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Hey there, welcome to Freeside! Stop by Mick & Ralph's before heading through the Strip North Gate.");
+                 "Welcome to Freeside! Help me settle this NCR relief tension (G.I. Blues) - and say hi to my dog Rex!");
+        add_opt(d, "Broker Freeside & NCR peace! (Complete G.I. Blues)",
+                "Thank ya, thank ya very much! Freeside's calmer already, and Rex likes you too!", 1, 30, 0, 9, 3);
+        add_opt(d, "Tell me about Mick & Ralph's and the Strip Gate.",
+                "Stock up across the street before passing the Securitron gate!", 0, 0, 1, 0, 0);
+        return;
     } else if (strstr(a->name, "JASON BRIGHT")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Greetings, smoothskin. The Great Journey awaits at REPCONN! Help us launch the rockets!");
@@ -471,6 +609,22 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         chargen_open(s);
         return;
     }
+    if (opt.action == 8) {
+        d->active = 0;
+        companion_recruit(s, (int)opt.story_beat);
+        return;
+    }
+    if (opt.action == 10) {
+        d->active = 0;
+        int cid = (s->current_zone == ZONE_STRIP || s->current_interior == INT_THE_TOPS) ? 2 :
+                  (s->current_zone == ZONE_PRIMM || s->current_interior == INT_VIKKI_VANCE) ? 0 : 1;
+        const char *venue = (cid == 2) ? "THE TOPS CASINO" : (cid == 0 ? "VIKKI & VANCE" : "MOJAVE CARAVAN");
+        CasinoGameKind k = (opt.story_beat == 1) ? CASINO_BLACKJACK :
+                           (opt.story_beat == 2) ? CASINO_ROULETTE :
+                           (opt.story_beat == 3) ? CASINO_SLOTS : CASINO_CARAVAN;
+        casino_open(s, k, cid, venue);
+        return;
+    }
     if (opt.action == 5) {
         /* Turn speaker (and nearby guards like Benny's Bodyguard / Khan Guards) hostile! */
         if (d->actor_idx >= 0 && d->actor_idx < s->enemy_count) {
@@ -510,6 +664,9 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
             uint32_t bit = (1u << opt.story_beat);
             quest_on_story_beat(s, bit);
             if (bit == STORY_BOULDER_TRUCE) quest_on_story_beat(s, STORY_LEAD_STRIP);
+        } else if (opt.action == 9) {
+            uint32_t bit2 = (1u << opt.story_beat);
+            quest_on_story2_beat(s, bit2);
         } else if (opt.action == 3 && !d->has_spoken_intro) {
             d->has_spoken_intro = 1;
             fnv_award_xp(&s->player_stats, 40);

@@ -493,14 +493,62 @@ static int actor_is_creature(const char *name) {
     return (strstr(name, "GECKO") || strstr(name, "SCORP") || strstr(name, "DEATHCLAW")) ? 1 : 0;
 }
 
-static void draw_weapon_in_hand(Vec3 pos, float yaw, float py, const ActorPose *pose, const char *weapon_name) {
+static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float py,
+                                const ActorPose *pose, const char *weapon_name) {
     if (pose->death_tilt > 0.25f) return;
     float gyaw = -yaw;
     float rx = cosf(yaw), rz = sinf(yaw);
     float fx = sinf(yaw), fz = -cosf(yaw);
-    float bx = pos.x + rx * 0.20f + fx * (0.27f - pose->gun_kick * 0.10f);
-    float by = py + 0.94f + pose->gun_kick * 0.06f;
-    float bz = pos.z + rz * 0.20f + fz * (0.27f - pose->gun_kick * 0.10f);
+    float bx = pos.x + rx * 0.21f + fx * (0.28f - pose->gun_kick * 0.10f);
+    float by = py + 0.96f + pose->gun_kick * 0.06f;
+    float bz = pos.z + rz * 0.21f + fz * (0.28f - pose->gun_kick * 0.10f);
+
+    /* Render real retail Fallout: New Vegas weapon .pmdl mesh when loaded! */
+    int wcat = 0;
+    if (weapon_name) {
+        if (strstr(weapon_name, "KNIFE") || strstr(weapon_name, "MACHETE") || strstr(weapon_name, "BLADE")) wcat = 5;
+        else if (strstr(weapon_name, "FIST")) wcat = 6;
+        else if (strstr(weapon_name, "LASER") || strstr(weapon_name, "PLASMA")) wcat = 3;
+        else if (strstr(weapon_name, "SHOTGUN")) wcat = 2;
+        else if (strstr(weapon_name, "SNIPER") || strstr(weapon_name, "ANTI-MATERIEL")) wcat = 4;
+        else if (strstr(weapon_name, "SMG")) wcat = 7;
+        else if (strstr(weapon_name, "RIFLE") || strstr(weapon_name, "REPEATER") || strstr(weapon_name, "CARBINE")) wcat = 1;
+    }
+    int wslot = (s && wcat >= 0 && wcat < 8) ? s->cached_weap_slots[wcat] : -1;
+    if (wslot >= 0 && wslot < s->model_count && s->models[wslot].loaded && !s->models[wslot].is_sliver) {
+        const LoadedModel *wm = &s->models[wslot];
+        float wx = wm->bounds_max[0] - wm->bounds_min[0];
+        float wy = wm->bounds_max[1] - wm->bounds_min[1];
+        float wz = wm->bounds_max[2] - wm->bounds_min[2];
+        float max_e = fmaxf(wx, fmaxf(wy, wz));
+        float target_len = (wcat == 4) ? 0.85f : ((wcat == 1 || wcat == 2 || wcat == 3) ? 0.64f : 0.34f);
+        float wnorm = (max_e > 1e-3f) ? (target_len / max_e) : 1.0f;
+        sceGumMatrixMode(GU_MODEL);
+        sceGumLoadIdentity();
+        ScePspFVector3 wt = { bx, by, bz };
+        ScePspFVector3 wsc = { wnorm, wnorm, wnorm };
+        ScePspFVector3 wpiv = { -wm->hdr.bounds_center[0], -0.5f * (wm->bounds_min[1] + wm->bounds_max[1]), -wm->hdr.bounds_center[2] };
+        sceGumTranslate(&wt);
+        sceGumRotateY(gyaw);
+        sceGumRotateX(-pose->gun_kick * 0.75f);
+        sceGumScale(&wsc);
+        sceGumTranslate(&wpiv);
+        sceGuEnable(GU_LIGHTING);
+        sceGuColor(0xFFFFFFFFu);
+        bind_tex_slot(wm->tex_slot >= 0 ? wm->tex_slot : s->metal_tex_slot);
+        sceGumDrawArray(GU_TRIANGLES,
+                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                        (int)wm->hdr.index_count, wm->indices, wm->verts);
+        sceGuDisable(GU_TEXTURE_2D);
+        sceGuDisable(GU_LIGHTING);
+        if (pose->gun_kick > 0.55f && wcat != 5 && wcat != 6) {
+            uint32_t flash_c = (wcat == 3) ? 0xFF3838FFu : 0xFF55E0FFu;
+            draw_box_local((Vec3){ bx + fx * (target_len * 0.72f), by + 0.02f, bz + fz * (target_len * 0.72f) },
+                           (Vec3){ 0.16f, 0.16f, 0.16f }, 0.0f, gyaw, flash_c);
+        }
+        return;
+    }
 
     /* Melee / Unarmed / Explosive visual models! */
     if (weapon_name && (strstr(weapon_name, "KNIFE") || strstr(weapon_name, "MACHETE"))) {
@@ -605,18 +653,18 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
     float fx = sinf(yaw), fz = -cosf(yaw);
     float rx = cosf(yaw), rz = sinf(yaw);
 
-    /* Slim tucked neck connecting seamlessly inside collar (no visible blocky box!) */
-    draw_box_local((Vec3){ pos.x, hy - 0.055f, pos.z }, (Vec3){ 0.068f, 0.068f, 0.068f }, 0.0f, gyaw, mul_color(skin_abgr, 0.88f));
+    /* Slim hidden neck dowel connecting seamlessly inside collar (zero visible blocky neck!) */
+    draw_box_local((Vec3){ pos.x, hy - 0.068f, pos.z }, (Vec3){ 0.052f, 0.064f, 0.052f }, 0.0f, gyaw, mul_color(skin_abgr, 0.85f));
 
     int used_retail_head = 0;
     if (s->head_model_idx >= 0 && s->head_model_idx < s->model_count &&
         s->models[s->head_model_idx].loaded && !s->models[s->head_model_idx].is_sliver) {
         const LoadedModel *hm = &s->models[s->head_model_idx];
         float h_span = hm->bounds_max[1] - hm->bounds_min[1];
-        float h_norm = (h_span > 0.01f) ? (0.265f / h_span) : 1.0f;
+        float h_norm = (h_span > 0.01f) ? (0.258f / h_span) : 1.0f;
         sceGumMatrixMode(GU_MODEL);
         sceGumLoadIdentity();
-        ScePspFVector3 t = { pos.x, hy - 0.025f, pos.z };
+        ScePspFVector3 t = { pos.x, hy - 0.032f, pos.z };
         ScePspFVector3 sc = { h_norm, h_norm, h_norm };
         ScePspFVector3 piv = { -hm->hdr.bounds_center[0], -hm->bounds_min[1], -hm->hdr.bounds_center[2] };
         sceGumTranslate(&t);
@@ -843,9 +891,34 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     int is_robo = actor_is_robot(actor_name);
     int is_crea = actor_is_creature(actor_name);
     int is_courier = (actor_name && strcmp(actor_name, "COURIER") == 0);
-    float target_body_h = (is_robo || is_crea) ? 1.72f : 1.44f;
-    float norm = target_body_h / span_y;
+    float target_body_h = (is_robo || is_crea) ? 1.72f : 1.48f;
     float py = pos.y + pose->pelvis_y;
+
+    /* Exact Gamebryo Humanoid Proportional Sizing (v0.14.0):
+     *  - If a NIF is upperbody-only (min_y > 22 on max_y > 80), keep ground reference at y=0
+     *    (norm = 1.48 / max_y) and draw fitted legs underneath instead of stretching the torso 1.6x!
+     *  - Clamp horizontal X/Z scale so shoulders/torso NEVER exceed authentic human width (~0.46m)! */
+    int upper_only = (!is_robo && !is_crea && max_y > 75.0f && min_y > 22.0f);
+    float norm_y = upper_only ? (target_body_h / max_y) : (target_body_h / span_y);
+    float norm_xz = norm_y;
+    if (!is_robo && !is_crea) {
+        float tw = (m->torso_width > 1e-3f) ? m->torso_width : (0.28f * span_y);
+        float max_tw = 0.46f;
+        if (tw * norm_xz > max_tw) {
+            norm_xz = max_tw / tw;
+        }
+    }
+    float pivot_y = upper_only ? 0.0f : min_y;
+
+    if (upper_only) {
+        float leg_h = min_y * norm_y + 0.06f;
+        float rx_v = cosf(yaw), rz_v = sinf(yaw);
+        uint32_t leg_c = is_courier ? 0xFF6A482Au : 0xFF3E3B36u;
+        draw_box_local((Vec3){ pos.x - rx_v * 0.11f, py, pos.z - rz_v * 0.11f },
+                       (Vec3){ 0.14f, leg_h, 0.16f }, pose->l_leg_pitch + pose->death_tilt, -yaw, leg_c);
+        draw_box_local((Vec3){ pos.x + rx_v * 0.11f, py, pos.z + rz_v * 0.11f },
+                       (Vec3){ 0.14f, leg_h, 0.16f }, pose->r_leg_pitch + pose->death_tilt, -yaw, leg_c);
+    }
 
     float d2 = (pos.x - s->player_pos.x) * (pos.x - s->player_pos.x) +
                (pos.z - s->player_pos.z) * (pos.z - s->player_pos.z);
@@ -870,8 +943,8 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 t = { pos.x, py, pos.z };
-    ScePspFVector3 sc = { norm, norm, norm };
-    ScePspFVector3 pivot = { -cx, -min_y, -cz };
+    ScePspFVector3 sc = { norm_xz, norm_y, norm_xz };
+    ScePspFVector3 pivot = { -cx, -pivot_y, -cz };
     sceGumTranslate(&t);
     sceGumRotateY(-yaw);
     if (fabsf(pose->death_tilt + pose->torso_pitch) > 0.002f) {
@@ -910,27 +983,27 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
 
     /* Attach Courier 6's RobCo Pip-Boy 3000 cuff directly onto the exact VFPU-transformed left wrist bone! */
     if (is_courier && pose->death_tilt < 0.3f) {
-        float lx = (l_wrist_local.x - cx) * norm;
-        float ly = (l_wrist_local.y - min_y) * norm;
-        float lz = (l_wrist_local.z - cz) * norm;
+        float lx = (l_wrist_local.x - cx) * norm_xz;
+        float ly = (l_wrist_local.y - pivot_y) * norm_y;
+        float lz = (l_wrist_local.z - cz) * norm_xz;
         float c = cosf(-yaw), sn = sinf(-yaw);
-        Vec3 wp = { pos.x + lx * c + lz * sn, py + ly - 0.039f, pos.z - lx * sn + lz * c };
+        Vec3 wp = { pos.x + lx * c + lz * sn, py + ly - 0.036f, pos.z - lx * sn + lz * c };
         float crx = cosf(yaw), crz = sinf(yaw);
-        draw_box_local(wp, (Vec3){ 0.072f, 0.078f, 0.086f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF424A48u);
-        draw_box_local((Vec3){ wp.x - crx * 0.038f, wp.y + 0.018f, wp.z - crz * 0.038f },
-                       (Vec3){ 0.018f, 0.042f, 0.048f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF42B6FFu);
+        draw_box_local(wp, (Vec3){ 0.068f, 0.072f, 0.080f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF424A48u);
+        draw_box_local((Vec3){ wp.x - crx * 0.036f, wp.y + 0.016f, wp.z - crz * 0.036f },
+                       (Vec3){ 0.016f, 0.038f, 0.044f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF42B6FFu);
     }
 
     if (!is_robo && !is_crea) {
         uint32_t skin = 0xFF9AC2E4u;
         if (tint_abgr == 0xFF5555FFu) skin = 0xFF6060FFu;
         else if (tint_abgr == 0xFF707070u) skin = 0xFF707070u;
-        draw_character_head(s, pos, yaw, py + target_body_h - 0.052f, pose, actor_name, skin);
+        draw_character_head(s, pos, yaw, py + target_body_h - 0.048f, pose, actor_name, skin);
     }
     if (has_gun) {
         const char *wname = is_courier ? s->weapon.name :
                             ((actor_name && strstr(actor_name, "BOONE")) ? "SNIPER RIFLE" : "9MM PISTOL");
-        draw_weapon_in_hand(pos, yaw, py, pose, wname);
+        draw_weapon_in_hand(s, pos, yaw, py, pose, wname);
     }
 }
 
@@ -964,7 +1037,7 @@ static void draw_posed_character(const EngineState *s, Vec3 pos, float yaw, cons
     draw_character_head(s, pos, yaw, py + 1.40f, pose, actor_name, skin_c);
     if (has_gun) {
         const char *wname = (actor_name && strcmp(actor_name, "COURIER") == 0) ? s->weapon.name : "9MM PISTOL";
-        draw_weapon_in_hand(pos, yaw, py, pose, wname);
+        draw_weapon_in_hand(s, pos, yaw, py, pose, wname);
     }
 }
 
@@ -1067,7 +1140,7 @@ static void draw_courier_armor_rig(const EngineState *s) {
     } else {
         draw_character_head(s, pos, yaw, py + 1.40f, pose, "COURIER", 0xFF9AC2E4u);
     }
-    draw_weapon_in_hand(pos, yaw, py, pose, s->weapon.name);
+    draw_weapon_in_hand(s, pos, yaw, py, pose, s->weapon.name);
 }
 
 /* ============================================================================
@@ -1890,6 +1963,13 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
         float norm_xz = (p->scale.x + p->scale.z) / (m_ex + m_ez);
         float norm_y  = (p->scale.y * 1.15f) / m_ey;
         sx = norm_xz; sy = norm_y; sz = norm_xz;
+    } else if (p->kind == 3) {
+        float norm = (p->scale.y > 0.5f ? p->scale.y : 2.6f) / m_ey;
+        sx = sy = sz = norm;
+    } else if (p->kind == 7 || p->kind == 5) {
+        float norm = fminf(p->scale.x / m_ex, fminf((p->scale.y > 0.4f ? p->scale.y : 1.0f) / m_ey, p->scale.z / m_ez));
+        if (norm < 0.005f) norm = 0.015f;
+        sx = sy = sz = norm;
     } else {
         float target_r = (p->scale.x + p->scale.z) * 0.38f;
         if (target_r < 0.7f) target_r = 0.7f;
@@ -2138,7 +2218,11 @@ void engine_gfx_render_frame(const EngineState *s) {
     for (int i = 0; i < s->prop_count; i++) {
         if (!prop_vis[i]) continue;
         const WorldProp *p = &s->props[i];
-        if (p->style > 0) {
+        /* ALWAYS prefer loaded high-detail retail Fallout: New Vegas .pmdl meshes when bound! */
+        if (p->model_idx >= 0 && p->model_idx < s->model_count &&
+            s->models[p->model_idx].loaded && !s->models[p->model_idx].is_sliver) {
+            draw_pmdl_prop(s, p, &s->models[p->model_idx]);
+        } else if (p->style > 0) {
             draw_furniture_prop(s, p);
         } else if (p->kind == 6) {
             draw_flush_door(s, p);
@@ -2146,8 +2230,6 @@ void engine_gfx_render_frame(const EngineState *s) {
             draw_water_tower(s, p);
         } else if (p->kind == 3) {
             draw_saguaro_cactus(s, p);
-        } else if (p->model_idx >= 0 && p->model_idx < s->model_count) {
-            draw_pmdl_prop(s, p, &s->models[p->model_idx]);
         } else if (p->kind == 0 && !s->in_interior &&
                    !(p->label[0] && (strstr(p->label, "DINKY") || strstr(p->label, "WALL") || strstr(p->label, "MIRROR")))) {
             draw_western_building(s, p);
@@ -2161,15 +2243,39 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Render Courier 6 (100% solid opaque! VFPU 2-bone LBS Vault 21 .pmdl + wrist-locked Pip-Boy 3000!) */
+    /* Render Courier 6 (100% solid opaque! Retail VFPU 2-bone LBS .pmdl + exact human sizing + Pip-Boy 3000!) */
     const FnvArmorDef *p_arm = fnv_get_armor(s->player_stats.equipped_armor);
-    if (s->player_stats.equipped_armor == 0 &&
-        s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
+    if (s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
         s->models[s->player_model_idx].loaded && !s->models[s->player_model_idx].is_sliver) {
         draw_pmdl_character(s, s->player_pos, s->player_yaw, &s->player_pose,
                             &s->models[s->player_model_idx], p_arm->tint_abgr, 1, "COURIER");
     } else {
         draw_courier_armor_rig(s);
+    }
+
+    /* Render Active Recruited Companions following Courier 6 across Mojave & Interiors (v0.14.0)! */
+    for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+        const CompanionMember *cm = &s->companions[ci];
+        if (!cm->recruited) continue;
+        if (!sphere_in_frustum(s, cm->pos, 2.0f, prop_cull_d)) continue;
+        const char *cname = companion_name(ci);
+        if (cm->model_idx >= 0 && cm->model_idx < s->model_count &&
+            s->models[cm->model_idx].loaded && !s->models[cm->model_idx].is_sliver) {
+            draw_pmdl_character(s, cm->pos, cm->yaw, &cm->pose, &s->models[cm->model_idx],
+                                0xFFFFFFFFu, (ci != COMP_EDE && ci != COMP_REX) ? 1 : 0, cname);
+        } else if (ci == COMP_EDE) {
+            float hover_y = cm->pos.y + 1.22f + sinf(s->time_sec * 3.5f) * 0.08f;
+            draw_box_local((Vec3){ cm->pos.x, hover_y, cm->pos.z }, (Vec3){ 0.44f, 0.40f, 0.44f }, 0.0f, -cm->yaw, 0xFF8C969Eu);
+            draw_box_local((Vec3){ cm->pos.x, hover_y + 0.14f, cm->pos.z }, (Vec3){ 0.48f, 0.10f, 0.48f }, 0.0f, -cm->yaw, 0xFF42A8FFu);
+            draw_box_local((Vec3){ cm->pos.x, hover_y + 0.40f, cm->pos.z }, (Vec3){ 0.04f, 0.34f, 0.04f }, 0.0f, -cm->yaw, 0xFFB0B8C0u);
+        } else if (ci == COMP_REX) {
+            draw_box_local((Vec3){ cm->pos.x, cm->pos.y + 0.35f, cm->pos.z }, (Vec3){ 0.34f, 0.34f, 0.68f }, 0.0f, -cm->yaw, 0xFF566068u);
+            draw_box_local((Vec3){ cm->pos.x, cm->pos.y + 0.66f, cm->pos.z }, (Vec3){ 0.24f, 0.22f, 0.26f }, 0.0f, -cm->yaw, 0xFF68FF88u);
+        } else {
+            uint32_t c_tc = (ci == COMP_BOONE) ? 0xFF446478u : ((ci == COMP_VERONICA) ? 0xFF4A5072u :
+                            ((ci == COMP_ARCADE) ? 0xFFD0D0C8u : ((ci == COMP_LILY) ? 0xFF726488u : 0xFF685240u)));
+            draw_posed_character(s, cm->pos, cm->yaw, &cm->pose, c_tc, 0xFF36322Eu, 0xFF9AC2E4u, 1, cname);
+        }
     }
 
     /* Batch-cull ALL Mojave NPCs & Enemies via compiled Rust */
@@ -2191,7 +2297,9 @@ void engine_gfx_render_frame(const EngineState *s) {
         else if (e->hit_flash_timer > 0.0f) tint = 0xFF5555FFu;
         else if (is_vats_sel) tint = 0xFF66FF88u;
 
-        if (actor_is_robot(e->name) && (e->model_idx < 0 || !strstr(s->models[e->model_idx].rel_path, "securitron"))) {
+        if (actor_is_robot(e->name) &&
+            (e->model_idx < 0 || (!strstr(s->models[e->model_idx].rel_path, "securitron") &&
+                                  !strstr(s->models[e->model_idx].rel_path, "eyebot")))) {
             draw_securitron_rig(e->pos, e->yaw, &e->pose, e->name, tint);
         } else if (e->model_idx >= 0 && e->model_idx < s->model_count &&
                    s->models[e->model_idx].loaded && !s->models[e->model_idx].is_sliver) {

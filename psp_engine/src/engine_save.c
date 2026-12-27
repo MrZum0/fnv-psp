@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 5u
+#define FNV_SAVE_VERSION 6u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -40,10 +40,16 @@ typedef struct FnvSaveSnapshot {
     int32_t       player_ammo;
     int32_t       score_kills;
     int32_t       radio_station;
-    uint32_t      story_mask;
-    uint32_t      discovered_mask;
-    int32_t       has_platinum_chip;
-    int32_t       zone_kills[MAX_ZONES];
+    uint32_t        story_mask;
+    uint32_t        story_mask2;
+    uint32_t        discovered_mask;
+    int32_t         has_platinum_chip;
+    int32_t         star_caps;
+    int32_t         caravan_wins;
+    int32_t         casino_winnings[MAX_CASINOS];
+    uint8_t         casino_banned[MAX_CASINOS];
+    CompanionMember companions[MAX_COMPANIONS];
+    int32_t         zone_kills[MAX_ZONES];
     char          active_world[40];
     FnvActorStats player_stats;
     FnvInventory  inventory;
@@ -161,8 +167,14 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.score_kills = s->score_kills;
     snap.radio_station = s->radio_station;
     snap.story_mask = s->story_mask;
+    snap.story_mask2 = s->story_mask2;
     snap.discovered_mask = s->discovered_mask;
     snap.has_platinum_chip = s->has_platinum_chip;
+    snap.star_caps = s->star_caps;
+    snap.caravan_wins = s->caravan_wins;
+    memcpy(snap.casino_winnings, s->casino_winnings, sizeof(snap.casino_winnings));
+    memcpy(snap.casino_banned, s->casino_banned, sizeof(snap.casino_banned));
+    memcpy(snap.companions, s->companions, sizeof(snap.companions));
     memcpy(snap.zone_kills, s->zone_kills, sizeof(snap.zone_kills));
     snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
@@ -193,8 +205,14 @@ int save_read_slot(EngineState *s, const char *save_path) {
     }
 
     s->story_mask = snap.story_mask;
+    s->story_mask2 = snap.story_mask2;
     s->discovered_mask = snap.discovered_mask;
     s->has_platinum_chip = snap.has_platinum_chip;
+    s->star_caps = snap.star_caps;
+    s->caravan_wins = snap.caravan_wins;
+    memcpy(s->casino_winnings, snap.casino_winnings, sizeof(snap.casino_winnings));
+    memcpy(s->casino_banned, snap.casino_banned, sizeof(snap.casino_banned));
+    memcpy(s->companions, snap.companions, sizeof(snap.companions));
     s->playtime_sec = (float)snap.hdr.playtime_sec;
     memcpy(s->zone_kills, snap.zone_kills, sizeof(snap.zone_kills));
 
@@ -240,6 +258,8 @@ int save_read_slot(EngineState *s, const char *save_path) {
     }
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
+    companion_teleport_near_player(s);
+    assets_bind_character_models(s);
     s->mode = MODE_PLAY;
     s->paused = 0;
     s->pause_submode = 0;

@@ -85,7 +85,7 @@ static void init_q(FnvQuestState *q, uint32_t form_id, const char *title,
 }
 
 void quest_init_defaults(EngineState *s) {
-    s->quest_count = 12;
+    s->quest_count = 26;
     s->active_quest_idx = 0;
 
     /* [0] Ain't That a Kick in the Head (Hub 0: Goodsprings) */
@@ -167,6 +167,93 @@ void quest_init_defaults(EngineState *s) {
            "Major powers gather at Hoover Dam and The Fort for New Vegas.", 20, 10, 2, 0);
     q_add_obj(&s->quests[11], "Travel to Hoover Dam or Caesar's Fort", 1, 0);
     q_add_obj(&s->quests[11], "Report to Ranger Grant or Centurion", 1, 0);
+
+    /* === v0.14.0 Flagship Mojave Side Quests, Vaults & Companion Quests ([12..25]) === */
+
+    /* [12] Volare! (Hub 26: Nellis AFB — Boomers) */
+    init_q(&s->quests[12], 0x000E5B69u, "Volare!",
+           "Survive the artillery barrage and earn the Boomers' trust at Nellis AFB.", 26, 10, 2, 0);
+    q_add_obj(&s->quests[12], "Speak with Mother Pearl at Nellis AFB", 1, 0);
+    q_add_obj(&s->quests[12], "Raise the B-29 bomber from Lake Mead", 1, 0);
+
+    /* [13] Still in the Dark (Hub 24: Hidden Valley — Brotherhood of Steel) */
+    init_q(&s->quests[13], 0x000E2C6Fu, "Still in the Dark",
+           "Brotherhood of Steel Elder McNamara needs Mojave recon & Power Armor training.", 24, 10, 2, 0);
+    q_add_obj(&s->quests[13], "Speak with Elder McNamara in Hidden Valley", 1, 0);
+    q_add_obj(&s->quests[13], "Assist the BoS bunker (Power Armor unlock)", 1, 0);
+
+    /* [14] Beyond the Beef (Hub 14: New Vegas Strip — Ultra-Luxe) */
+    init_q(&s->quests[14], 0x0010D4F4u, "Beyond the Beef",
+           "Heck Gunderson's son Ted vanished inside the Ultra-Luxe White Glove Society.", 14, 10, 2, 0);
+    q_add_obj(&s->quests[14], "Investigate the White Glove Society on Strip", 1, 0);
+    q_add_obj(&s->quests[14], "Rescue Ted Gunderson / expose Mortimer", 1, 0);
+
+    /* [15] G.I. Blues (Hub 13: Freeside — The King) */
+    init_q(&s->quests[15], 0x00110A7Au, "G.I. Blues",
+           "The King wants to resolve rising tensions between Freeside locals and NCR.", 13, 10, 2, 0);
+    q_add_obj(&s->quests[15], "Talk to The King at the School of Impersonation", 1, 0);
+    q_add_obj(&s->quests[15], "Broker NCR relief & peace in Freeside", 1, 0);
+
+    /* [16] Three-Card Bounty (Hub 25: Camp McCarran — Colonel Hsu) */
+    init_q(&s->quests[16], 0x000E5758u, "Three-Card Bounty",
+           "Major Dhatri & Col. Hsu posted bounties on three Fiend warlords.", 25, 10, 3, 0);
+    q_add_obj(&s->quests[16], "Eliminate Driver Nephi near McCarran", 1, 0);
+    q_add_obj(&s->quests[16], "Eliminate Violet near El Dorado", 1, 0);
+    q_add_obj(&s->quests[16], "Eliminate Cook-Cook near McCarran", 1, 0);
+
+    /* [17] Oh My Papa (Hub 27: Red Rock Canyon & Jacobstown) */
+    init_q(&s->quests[17], 0x0010E288u, "Oh My Papa",
+           "Papa Khan is debating whether the Great Khans should ally with Caesar's Legion.", 27, 10, 2, 0);
+    q_add_obj(&s->quests[17], "Meet Papa Khan at Red Rock Canyon", 1, 0);
+    q_add_obj(&s->quests[17], "Convince Papa Khan to break Legion ties", 1, 0);
+
+    /* [18] The Legend of the Star (Hub 12: Gun Runners / Sunset HQ) */
+    init_q(&s->quests[18], 0x0012113Bu, "The Legend of the Star",
+           "Search crates & Sunset bottles for Star Bottle Caps to claim Festus's prize!", 12, 10, 2, 0);
+    q_add_obj(&s->quests[18], "Collect Sunset Star Bottle Caps (0/5)", 1, 0);
+    q_add_obj(&s->quests[18], "Claim the Pew Pew laser pistol treasure", 0, 0);
+
+    /* [19] Vault 3: Motor-Runner (Hub 25: Fiend Territory) */
+    init_q(&s->quests[19], 0x000EE6B3u, "Vault 3: Motor-Runner",
+           "Fiend leader Motor-Runner turned Vault 3 into a raider fortress west of Vegas.", 25, 10, 2, 0);
+    q_add_obj(&s->quests[19], "Accept Vault 3 contract from Colonel Hsu", 1, 0);
+    q_add_obj(&s->quests[19], "Defeat Motor-Runner in Vault 3 territory", 1, 0);
+
+    /* [20] Vault 11: Sacrificial Chamber (Hub 10: El Dorado) */
+    init_q(&s->quests[20], 0x0012056Eu, "Vault 11: Sacrifice",
+           "Uncover the chilling Vault-Tec experiment buried beneath Vault 11.", 10, 10, 2, 0);
+    q_add_obj(&s->quests[20], "Reach El Dorado / Vault 11 entrance", 1, 0);
+    q_add_obj(&s->quests[20], "Discover Vault 11's secret mainframe logs", 1, 0);
+
+    /* [21] Vault 19: Powder Gangers (Hub 15: Sloan / Quarry Rd) */
+    init_q(&s->quests[21], 0x001132ACu, "Vault 19: Red vs Blue",
+           "Escaped Powder Gangers split into two paranoid factions inside Vault 19.", 15, 10, 2, 0);
+    q_add_obj(&s->quests[21], "Investigate Vault 19 near Sloan", 1, 0);
+    q_add_obj(&s->quests[21], "Resolve the sulfur cave standoff", 1, 0);
+
+    /* [22] Vault 22: There Stands the Grass (Hub 27: Jacobstown) */
+    init_q(&s->quests[22], 0x000EE688u, "Vault 22: Green Menace",
+           "Mutant flora overran Vault 22 near Jacobstown. Recover Dr. Keely's data.", 27, 10, 2, 0);
+    q_add_obj(&s->quests[22], "Speak with Marcus near Jacobstown / Vault 22", 1, 0);
+    q_add_obj(&s->quests[22], "Purge Vault 22 spore infestation", 1, 0);
+
+    /* [23] Vault 34: All-American Armory (Hub 26: Nellis Sector) */
+    init_q(&s->quests[23], 0x0012056Fu, "Vault 34: Armory",
+           "Irradiated Vault 34 holds the legendary All-American Marksman Carbine.", 26, 10, 2, 0);
+    q_add_obj(&s->quests[23], "Vent Vault 34 reactor (Science / Pearl)", 1, 0);
+    q_add_obj(&s->quests[23], "Recover the All-American Rifle", 1, 0);
+
+    /* [24] ED-E My Love (Hub 4: Primm) */
+    init_q(&s->quests[24], 0x00125B41u, "ED-E My Love",
+           "Repair Johnson Nash's broken Enclave Eyebot ED-E in Primm and unlock its logs.", 4, 10, 2, 0);
+    q_add_obj(&s->quests[24], "Repair & recruit ED-E in Primm", 1, 0);
+    q_add_obj(&s->quests[24], "Upgrade ED-E via Companion Wheel Loyalty", 1, 0);
+
+    /* [25] I Forgot to Remember to Forget (Hub 7: Novac) */
+    init_q(&s->quests[25], 0x0010A4AFu, "Remember to Forget",
+           "Help Craig Boone confront Bitter Springs & Legion forces to earn his loyalty.", 7, 10, 2, 0);
+    q_add_obj(&s->quests[25], "Recruit Craig Boone in Novac", 1, 0);
+    q_add_obj(&s->quests[25], "Complete Boone's loyalty quest via Wheel", 1, 0);
 
     quest_sync_active(s);
 }
@@ -559,6 +646,94 @@ void quest_on_story_beat(EngineState *s, uint32_t story_bit) {
     if (newly_set) save_autosave(s);
 }
 
+static void complete_side_q(EngineState *s, int qi, const char *summary, int xp, int caps, int *leveled) {
+    if (qi < 0 || qi >= s->quest_count || s->quests[qi].completed) return;
+    s->quests[qi].stage = 100;
+    s->quests[qi].completed = 1;
+    for (int k = 0; k < s->quests[qi].obj_count; k++) s->quests[qi].objectives[k].status = 2;
+    snprintf(s->quests[qi].objective, sizeof(s->quests[qi].objective), "%.47s", summary);
+    *leveled |= fnv_award_xp(&s->player_stats, xp);
+    s->player_stats.caps += caps;
+    show_quest_toast(s, "QUEST COMPLETED", s->quests[qi].title);
+}
+
+void quest_on_story2_beat(EngineState *s, uint32_t story2_bit) {
+    if (!s || story2_bit == 0) return;
+    int newly_set = ((s->story_mask2 & story2_bit) == 0);
+    s->story_mask2 |= story2_bit;
+    int leveled = 0;
+
+    if (story2_bit == STORY2_VOLARE_DONE && newly_set) {
+        complete_side_q(s, 12, "B-29 Raised! Boomers allied!", 450, 300, &leveled);
+        rpg_add_faction_rep(s, FNV_FAC_BOOMERS, 60, 0);
+        engine_unlock_weapon(s, 0x000E7657u, "THUMP-THUMP", "FRAG GRENADE", 68, 26, 1, 44.0f, 0.90f, 14);
+    }
+    if (story2_bit == STORY2_STILL_DARK_DONE && newly_set) {
+        complete_side_q(s, 13, "BoS Power Armor unlocked!", 450, 250, &leveled);
+        s->player_stats.owned_armor_mask |= (1u << 7); /* T-45d / BoS Power Armor! */
+        s->player_stats.equipped_armor = 7;
+        engine_unlock_weapon(s, 0x00004338u, "TRI-BEAM LASER", "MICROFUSION CELL", 52, 22, 24, 52.0f, 0.34f, 18);
+    }
+    if (story2_bit == STORY2_BEYOND_BEEF_DONE && newly_set) {
+        complete_side_q(s, 14, "Ted Gunderson rescued from Ultra-Luxe!", 380, 350, &leveled);
+        rpg_add_faction_rep(s, FNV_FAC_STRIP, 35, 0);
+    }
+    if (story2_bit == STORY2_GI_BLUES_DONE && newly_set) {
+        complete_side_q(s, 15, "Freeside & NCR peace brokered!", 350, 250, &leveled);
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 25, 0);
+        rpg_add_faction_rep(s, FNV_FAC_STRIP, 25, 0);
+    }
+    if ((story2_bit & (STORY2_BOUNTY_NEPHI | STORY2_BOUNTY_VIOLET | STORY2_BOUNTY_COOK)) != 0) {
+        if (s->story_mask2 & STORY2_BOUNTY_NEPHI)  s->quests[16].objectives[0].status = 2;
+        if (s->story_mask2 & STORY2_BOUNTY_VIOLET) s->quests[16].objectives[1].status = 2;
+        if (s->story_mask2 & STORY2_BOUNTY_COOK)   s->quests[16].objectives[2].status = 2;
+        uint32_t all3 = STORY2_BOUNTY_NEPHI | STORY2_BOUNTY_VIOLET | STORY2_BOUNTY_COOK;
+        if ((s->story_mask2 & all3) == all3 && !s->quests[16].completed) {
+            complete_side_q(s, 16, "All 3 Fiend leaders eliminated!", 500, 450, &leveled);
+            rpg_add_faction_rep(s, FNV_FAC_NCR, 40, 0);
+        } else if (newly_set) {
+            leveled |= fnv_award_xp(&s->player_stats, 120);
+            s->player_stats.caps += 100;
+            show_quest_toast(s, "BOUNTY CLAIMED", "Three-Card Bounty (+100 Caps)");
+        }
+    }
+    if (story2_bit == STORY2_OH_MY_PAPA_DONE && newly_set) {
+        complete_side_q(s, 17, "Great Khans broke ties with Legion!", 400, 250, &leveled);
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_KHANS, 50, 0);
+    }
+    if (story2_bit == STORY2_LEGEND_STAR_DONE && newly_set) {
+        complete_side_q(s, 18, "Pew Pew Laser Pistol claimed!", 420, 400, &leveled);
+        engine_unlock_weapon(s, 0x00103B1Du, "PEW PEW (LASER)", "MICROFUSION CELL", 64, 18, 2, 46.0f, 0.35f, 35);
+    }
+    if (story2_bit == STORY2_VAULT3_DONE && newly_set) {
+        complete_side_q(s, 19, "Motor-Runner defeated in Vault 3!", 380, 300, &leveled);
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 30, 0);
+    }
+    if (story2_bit == STORY2_VAULT11_DONE && newly_set) {
+        complete_side_q(s, 20, "Vault 11 mainframe mystery solved!", 350, 220, &leveled);
+    }
+    if (story2_bit == STORY2_VAULT19_DONE && newly_set) {
+        complete_side_q(s, 21, "Vault 19 Powder Gangers pacified!", 340, 240, &leveled);
+    }
+    if (story2_bit == STORY2_VAULT22_DONE && newly_set) {
+        complete_side_q(s, 22, "Vault 22 spore data recovered!", 380, 280, &leveled);
+    }
+    if (story2_bit == STORY2_VAULT34_DONE && newly_set) {
+        complete_side_q(s, 23, "All-American Carbine recovered!", 450, 320, &leveled);
+        engine_unlock_weapon(s, 0x00106FEB, "ALL-AMERICAN", "5.56MM ROUNDS", 34, 16, 24, 58.0f, 0.18f, 18);
+    }
+    if (story2_bit == STORY2_COMP_EDE_Q && newly_set) {
+        complete_side_q(s, 24, "ED-E Enclave armor & laser upgraded!", 350, 150, &leveled);
+    }
+    if (story2_bit == STORY2_COMP_BOONE_Q && newly_set) {
+        complete_side_q(s, 25, "Boone found peace at Bitter Springs!", 380, 200, &leveled);
+    }
+
+    quest_sync_active(s);
+    check_levelup_banner(s, leveled);
+    if (newly_set) save_autosave(s);
+}
+
 void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     int leveled = fnv_award_xp(&s->player_stats, 75);
     ZoneId z = s->current_zone;
@@ -579,6 +754,13 @@ void quest_on_named_kill(EngineState *s, const char *enemy_name) {
         quest_on_story_beat(s, STORY_GOT_CHIP);
         return;
     }
+
+    /* v0.14.0 Side Quest & Vault Boss Triggers */
+    if (enemy_name && strstr(enemy_name, "DRIVER NEPHI")) { quest_on_story2_beat(s, STORY2_BOUNTY_NEPHI); return; }
+    if (enemy_name && strstr(enemy_name, "VIOLET"))       { quest_on_story2_beat(s, STORY2_BOUNTY_VIOLET); return; }
+    if (enemy_name && strstr(enemy_name, "COOK-COOK"))    { quest_on_story2_beat(s, STORY2_BOUNTY_COOK); return; }
+    if (enemy_name && strstr(enemy_name, "MOTOR-RUNNER")) { quest_on_story2_beat(s, STORY2_VAULT3_DONE); return; }
+    if (enemy_name && strstr(enemy_name, "SPORE"))        { quest_on_story2_beat(s, STORY2_VAULT22_DONE); return; }
 
     if (z == ZONE_GOODSPRINGS) {
         rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 20, 0);
@@ -672,7 +854,16 @@ void quest_on_looted_crate(EngineState *s) {
     fnv_inv_add(&s->inventory, &ammo);
 
     s->player_stats.caps += 25;
+    s->star_caps++;
+    if (s->quest_count > 18 && !s->quests[18].completed) {
+        snprintf(s->quests[18].objectives[0].text, sizeof(s->quests[18].objectives[0].text),
+                 "Collect Sunset Star Bottle Caps (%d/5)", s->star_caps > 5 ? 5 : s->star_caps);
+        if (s->star_caps >= 5) {
+            quest_on_story2_beat(s, STORY2_LEGEND_STAR_DONE);
+            return;
+        }
+    }
     audio_play_sfx(SFX_UI_TICK);
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOOTED +1 STIM +15 9MM +25 CAPS");
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOOTED +1 STIM +15 9MM +25C +STAR CAP(%d)", s->star_caps);
     s->vats.banner_timer = 1.5f;
 }

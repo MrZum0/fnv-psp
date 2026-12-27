@@ -5,10 +5,11 @@
 #include <pspctrl.h>
 #include <psppower.h>
 #include <pspdisplay.h>
+#include <psputility.h>
 #include <psputility_avmodules.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 13);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 14);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048); /* Leave 2 MB headroom for PSP Media Engine AV PRX modules (62 MB user heap!) */
 
@@ -40,10 +41,17 @@ int main(void) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    /* Load Sony PSP 333 MHz Media Engine AV PRX modules BEFORE audio/video init! */
-    sceUtilityLoadAvModule(PSP_AV_MODULE_AVCODEC);
-    sceUtilityLoadAvModule(PSP_AV_MODULE_MP3);
-    sceUtilityLoadAvModule(PSP_AV_MODULE_MPEGBASE);
+    /* Load Sony PSP 333 MHz Media Engine AV PRX modules using official PSPSDK 3.xx+/6.xx API
+     * (with 2.xx sceUtilityLoadAvModule fallback for maximum PSP-2000/3000 & PPSSPP compatibility!) */
+    if (sceUtilityLoadModule(PSP_MODULE_AV_AVCODEC) < 0) {
+        sceUtilityLoadAvModule(PSP_AV_MODULE_AVCODEC);
+    }
+    if (sceUtilityLoadModule(PSP_MODULE_AV_MP3) < 0) {
+        sceUtilityLoadAvModule(PSP_AV_MODULE_MP3);
+    }
+    if (sceUtilityLoadModule(PSP_MODULE_AV_MPEGBASE) < 0) {
+        sceUtilityLoadAvModule(PSP_AV_MODULE_MPEGBASE);
+    }
 
     static EngineState g_state;
     engine_init_defaults(&g_state);
@@ -81,9 +89,9 @@ int main(void) {
     media_shutdown();
     engine_audio_shutdown();
     engine_gfx_shutdown();
-    sceUtilityUnloadAvModule(PSP_AV_MODULE_MPEGBASE);
-    sceUtilityUnloadAvModule(PSP_AV_MODULE_MP3);
-    sceUtilityUnloadAvModule(PSP_AV_MODULE_AVCODEC);
+    sceUtilityUnloadModule(PSP_MODULE_AV_MPEGBASE);
+    sceUtilityUnloadModule(PSP_MODULE_AV_MP3);
+    sceUtilityUnloadModule(PSP_MODULE_AV_AVCODEC);
     sceKernelExitGame();
     return 0;
 }

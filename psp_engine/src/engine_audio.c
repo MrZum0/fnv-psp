@@ -47,7 +47,7 @@
 #define MAX_SFX_VOICES     6
 #define MAX_SFX_SLOTS      9
 #define MAX_SFX_RAM_SAMPS  28000u /* ~1.25s @ 22.05 kHz mono (~56 KB max/slot) */
-#define MAX_PLAYLIST_ITEMS 32
+#define MAX_PLAYLIST_ITEMS 48
 #define MAX_VOICE_ROLES    9
 #define MAX_VOICE_PER_ROLE 8
 
@@ -85,6 +85,9 @@ static char      g_moj_list[MAX_PLAYLIST_ITEMS][128];
 static int       g_moj_count = 0;
 static char      g_amb_list[MAX_PLAYLIST_ITEMS][128];
 static int       g_amb_count = 0;
+static char      g_bmr_list[MAX_PLAYLIST_ITEMS][128];
+static int       g_bmr_count = 0;
+static volatile int g_skip_track_req = 0;
 static LoadedSfx g_sfx_bank[MAX_SFX_SLOTS];
 static char      g_voice_list[MAX_VOICE_ROLES][MAX_VOICE_PER_ROLE][128];
 static int       g_voice_count[MAX_VOICE_ROLES];
@@ -122,7 +125,6 @@ static int16_t __attribute__((aligned(64))) g_sfx_mix_buf[AUDIO_BUF_SAMPLES * 2]
 /* 64-byte aligned Media Engine hardware buffers for Music/Radio & Voice streams */
 static uint8_t __attribute__((aligned(64))) g_mp3_music_buf[16384];
 static int16_t __attribute__((aligned(64))) g_pcm_music_buf[8192];
-static int16_t __attribute__((aligned(64))) g_src_stereo_tmp[4608];
 
 static uint8_t __attribute__((aligned(64))) g_mp3_voice_buf[16384];
 static int16_t __attribute__((aligned(64))) g_pcm_voice_buf[8192];
@@ -246,7 +248,7 @@ static int load_wav_sfx_ram(const char *full_path, LoadedSfx *dst) {
 }
 
 #ifdef TARGET_PSP
-/* Skip ID3v2 header (if present) and find first valid MPEG-1 Layer III frame sync */
+/* Skip ID3v2 header (even large embedded album art!) and scan up to 16 KB for MPEG-1 Layer III frame sync */
 static SceOff mp3_find_mpeg1_sync(SceUID fd, SceOff fsize, int *out_is_mpeg2) {
     if (out_is_mpeg2) *out_is_mpeg2 = 0;
     uint8_t hdr[2048];
@@ -262,23 +264,27 @@ static SceOff mp3_find_mpeg1_sync(SceUID fd, SceOff fsize, int *out_is_mpeg2) {
                        (uint32_t)(hdr[9] & 0x7Fu);
         off = 10 + (SceOff)tsz;
         if (off >= fsize) return 0;
+    }
+    /* Scan up to 16 KB (8 x 2 KB chunks) past ID3v2 tag for a true MPEG-1 Layer III sync frame */
+    for (int chunk = 0; chunk < 8 && off < fsize; chunk++) {
         sceIoLseek(fd, off, PSP_SEEK_SET);
         n = sceIoRead(fd, hdr, sizeof(hdr));
-        if (n < 4) return off;
-    }
-    for (SceInt32 i = 0; i + 4 <= n; i++) {
-        if (hdr[i] == 0xFFu && (hdr[i + 1] & 0xE0u) == 0xE0u) {
-            uint8_t ver = (hdr[i + 1] >> 3) & 0x03u;
-            uint8_t lay = (hdr[i + 1] >> 1) & 0x03u;
-            uint8_t bri = (hdr[i + 2] >> 4) & 0x0Fu;
-            uint8_t sri = (hdr[i + 2] >> 2) & 0x03u;
-            if (lay == 1u && bri != 0u && bri != 15u && sri != 3u) {
-                if (ver != 3u && out_is_mpeg2) *out_is_mpeg2 = 1;
-                return off + (SceOff)i;
+        if (n < 4) break;
+        for (SceInt32 i = 0; i + 4 <= n; i++) {
+            if (hdr[i] == 0xFFu && (hdr[i + 1] & 0xE0u) == 0xE0u) {
+                uint8_t ver = (hdr[i + 1] >> 3) & 0x03u;
+                uint8_t lay = (hdr[i + 1] >> 1) & 0x03u;
+                uint8_t bri = (hdr[i + 2] >> 4) & 0x0Fu;
+                uint8_t sri = (hdr[i + 2] >> 2) & 0x03u;
+                if (lay == 1u && bri != 0u && bri != 15u && sri != 3u) {
+                    if (ver != 3u && out_is_mpeg2) *out_is_mpeg2 = 1;
+                    return off + (SceOff)i;
+                }
             }
         }
+        off += (SceOff)(n - 3);
     }
-    return off;
+    return 0;
 }
 
 static int mp3_feed_stream(SceInt32 handle, SceUID fd, SceOff stream_start, SceOff stream_end) {
@@ -382,13 +388,21 @@ static void cat_add_path(char arr[][128], int *count, int cap, const char *rel) 
 
 static void classify_audio_rel(const char *rel) {
     if (!rel || !rel[0]) return;
-    if (ci_contains(rel, "radionv") || ci_contains(rel, "mus_rnv") || ci_contains(rel, "songs/rnv")) {
-        cat_add_path(g_rnv_list, &g_rnv_count, MAX_PLAYLIST_ITEMS, rel);
+    int is_mono_dup = (ci_contains(rel, "_mono.") || ci_contains(rel, "_mono_"));
+    if (ci_contains(rel, "radionv") || ci_contains(rel, "mus_rnv") || ci_contains(rel, "songs/rnv") ||
+        ci_contains(rel, "bigiron") || ci_contains(rel, "bluemoon") || ci_contains(rel, "johnnyguitar") ||
+        ci_contains(rel, "jinglejangle") || ci_contains(rel, "heartaches") || ci_contains(rel, "ainthatakick") ||
+        ci_contains(rel, "madabouttheboy") || ci_contains(rel, "lovemeasthough") || ci_contains(rel, "itsasintotell") ||
+        ci_contains(rel, "whydontyoudoright") || ci_contains(rel, "sitanddream") || ci_contains(rel, "somethingsgotta")) {
+        if (!is_mono_dup) cat_add_path(g_rnv_list, &g_rnv_count, MAX_PLAYLIST_ITEMS, rel);
         return;
     }
     if (ci_contains(rel, "songs/mojave") || ci_contains(rel, "mojave_music") || ci_contains(rel, "songs/scr") ||
+        ci_contains(rel, "lonestar") || ci_contains(rel, "shadowofthevalley") || ci_contains(rel, "starsofthemidnight") ||
+        ci_contains(rel, "happytimes") || ci_contains(rel, "lazydayblues") || ci_contains(rel, "letsrideinto") ||
+        ci_contains(rel, "goinunder") || ci_contains(rel, "manhattan") || ci_contains(rel, "americanswing") ||
         (ci_contains(rel, "songs/") && !ci_contains(rel, "radionv"))) {
-        cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, rel);
+        if (!is_mono_dup) cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, rel);
         return;
     }
     if (strncmp(rel, "music/", 6) == 0 || ci_contains(rel, "/music/")) {
@@ -457,7 +471,7 @@ void audio_load_catalog(const char *data_dir) {
     if (!data_dir || !data_dir[0]) return;
     snprintf(g_data_dir, sizeof(g_data_dir), "%.255s", data_dir);
 
-    g_rnv_count = g_moj_count = g_amb_count = 0;
+    g_rnv_count = g_moj_count = g_amb_count = g_bmr_count = 0;
     g_total_voice_clips = 0;
     g_sfx_loaded_count = 0;
     memset(g_voice_count, 0, sizeof(g_voice_count));
@@ -482,9 +496,11 @@ void audio_load_catalog(const char *data_dir) {
             const char *tag = line;
             const char *rel = sp + 1;
             parsed++;
-            if (strcmp(tag, "RNV") == 0) cat_add_path(g_rnv_list, &g_rnv_count, MAX_PLAYLIST_ITEMS, rel);
-            else if (strcmp(tag, "MOJAVE") == 0) cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, rel);
-            else if (strcmp(tag, "AMBIENT") == 0) cat_add_path(g_amb_list, &g_amb_count, MAX_PLAYLIST_ITEMS, rel);
+            if (strcmp(tag, "RNV") == 0) {
+                if (!ci_contains(rel, "_mono.")) cat_add_path(g_rnv_list, &g_rnv_count, MAX_PLAYLIST_ITEMS, rel);
+            } else if (strcmp(tag, "MOJAVE") == 0) {
+                if (!ci_contains(rel, "_mono.")) cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, rel);
+            } else if (strcmp(tag, "AMBIENT") == 0) cat_add_path(g_amb_list, &g_amb_count, MAX_PLAYLIST_ITEMS, rel);
             else if (strncmp(tag, "SFX_WAV_", 8) == 0) {
                 int sid = atoi(tag + 8);
                 if (sid >= 0 && sid < MAX_SFX_SLOTS) {
@@ -529,11 +545,27 @@ void audio_load_catalog(const char *data_dir) {
     }
 #endif
 
-    /* Share playlists cleanly if one radio station folder wasn't populated separately */
+    /* Share playlists cleanly so every station has real retail Fallout: New Vegas songs! */
+    if (g_moj_count == 0 && g_rnv_count > 0) {
+        for (int i = 0; i < g_rnv_count && g_moj_count < MAX_PLAYLIST_ITEMS; i++) {
+            cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, g_rnv_list[(i + 3) % g_rnv_count]);
+        }
+    } else if (g_rnv_count == 0 && g_moj_count > 0) {
+        for (int i = 0; i < g_moj_count && g_rnv_count < MAX_PLAYLIST_ITEMS; i++) {
+            cat_add_path(g_rnv_list, &g_rnv_count, MAX_PLAYLIST_ITEMS, g_moj_list[i]);
+        }
+    }
     if (g_moj_count == 0 && g_amb_count > 0) {
         for (int i = 0; i < g_amb_count && g_moj_count < MAX_PLAYLIST_ITEMS; i++) {
             cat_add_path(g_moj_list, &g_moj_count, MAX_PLAYLIST_ITEMS, g_amb_list[i]);
         }
+    }
+    /* Black Mountain Radio mixes country/western & RNV classics */
+    for (int i = 0; i < g_moj_count && g_bmr_count < MAX_PLAYLIST_ITEMS; i++) {
+        cat_add_path(g_bmr_list, &g_bmr_count, MAX_PLAYLIST_ITEMS, g_moj_list[i]);
+    }
+    for (int i = 0; i < g_rnv_count && g_bmr_count < MAX_PLAYLIST_ITEMS; i++) {
+        cat_add_path(g_bmr_list, &g_bmr_count, MAX_PLAYLIST_ITEMS, g_rnv_list[i]);
     }
 
     /* Preload ALL 9 core gameplay SFX clips into RAM PCM buffers for instant zero-latency playback! */
@@ -561,7 +593,7 @@ void audio_load_catalog(const char *data_dir) {
 }
 
 void audio_set_radio_station(int station, const char *data_dir) {
-    if (station < 0 || station > 2) station = 0;
+    if (station < 0 || station > 3) station = 0;
     if (data_dir && data_dir[0] && g_data_dir[0] == '\0') {
         audio_load_catalog(data_dir);
     }
@@ -572,11 +604,19 @@ void audio_set_radio_station(int station, const char *data_dir) {
         else snprintf(g_now_playing, sizeof(g_now_playing), "RADIO OFF");
     } else if (station == 1) {
         if (g_rnv_count > 0) clean_track_label(g_rnv_list[0], g_now_playing, sizeof(g_now_playing));
-        else snprintf(g_now_playing, sizeof(g_now_playing), "RADIO NEW VEGAS");
-    } else {
+        else snprintf(g_now_playing, sizeof(g_now_playing), "RNV (REBUILD DATA FOR MP3)");
+    } else if (station == 2) {
         if (g_moj_count > 0) clean_track_label(g_moj_list[0], g_now_playing, sizeof(g_now_playing));
-        else snprintf(g_now_playing, sizeof(g_now_playing), "MOJAVE MUSIC RADIO");
+        else snprintf(g_now_playing, sizeof(g_now_playing), "MOJAVE (REBUILD FOR MP3)");
+    } else {
+        if (g_bmr_count > 0) clean_track_label(g_bmr_list[0], g_now_playing, sizeof(g_now_playing));
+        else snprintf(g_now_playing, sizeof(g_now_playing), "BLACK MTN (REBUILD FOR MP3)");
     }
+}
+
+void audio_skip_track(void) {
+    g_skip_track_req = 1;
+    g_music_dirty = 1;
 }
 
 void audio_play_voice_for_actor(const char *actor_name) {
@@ -743,7 +783,10 @@ static inline int32_t fallback_radio_sample_i32(int st) {
 void audio_render_block(int16_t *stereo_out, int frames) {
     init_sin_lut();
     int st = g_radio_station;
-    int run_fb_radio = (st != 0 && !g_me_music_active);
+    /* NEVER hijack authentic retail Fallout: New Vegas Radio with fake synth chords!
+     * Only fall back to subtle chords if literally ZERO retail songs exist on disk (e.g. host tests/demo). */
+    int st_has_files = (st == 1) ? (g_rnv_count > 0) : ((st == 2) ? (g_moj_count > 0) : ((st == 3) ? (g_bmr_count > 0) : 0));
+    int run_fb_radio = (st != 0 && !g_me_music_active && (!g_me_hw_ready || !st_has_files));
     int duck_shift = g_me_voice_active ? 1 : 0;
 
     for (int i = 0; i < frames; i++) {
@@ -764,11 +807,14 @@ void audio_render_block(int16_t *stereo_out, int frames) {
 
 void audio_get_status(char *out_buf, size_t out_sz) {
     if (!out_buf || out_sz == 0) return;
-    if (g_me_legacy_22k_warn && g_rnv_count + g_amb_count + g_total_voice_clips > 0 && !g_me_music_active) {
-        snprintf(out_buf, out_sz, "ME: REBUILD DATA FOR 44KHZ MP3 (SFX:%d/9)", g_sfx_loaded_count);
+    if (g_me_music_active) {
+        snprintf(out_buf, out_sz, "ME HW 44KHZ | RNV:%d MOJ:%d AMB:%d SFX:%d/9 VOX:%d",
+                 g_rnv_count, g_moj_count, g_amb_count, g_sfx_loaded_count, g_total_voice_clips);
+    } else if (g_me_legacy_22k_warn && g_rnv_count + g_moj_count + g_amb_count > 0) {
+        snprintf(out_buf, out_sz, "REBUILD DATA v0.14 FOR 44KHZ RADIO MP3 (SFX:%d/9)", g_sfx_loaded_count);
     } else if (g_me_hw_ready) {
-        snprintf(out_buf, out_sz, "ME HW MP3 | RNV:%d AMB:%d SFX:%d/9 VOX:%d",
-                 g_rnv_count, g_amb_count, g_sfx_loaded_count, g_total_voice_clips);
+        snprintf(out_buf, out_sz, "ME READY | RNV:%d MOJ:%d AMB:%d SFX:%d/9 VOX:%d",
+                 g_rnv_count, g_moj_count, g_amb_count, g_sfx_loaded_count, g_total_voice_clips);
     } else {
         snprintf(out_buf, out_sz, "LUT INT AUDIO | RNV:%d SFX:%d/9 VOX:%d",
                  g_rnv_count, g_sfx_loaded_count, g_total_voice_clips);
@@ -794,13 +840,14 @@ static int sfx_thread_fn(SceSize args, void *argp) {
     return 0;
 }
 
-/* Background Thread 2 (Priority 0x28): PSP 333 MHz Media Engine `sceMp3` Music & Radio Streamer */
+/* Background Thread 2 (Priority 0x28): Official PSPSDK Media Engine `sceMp3` Music & Radio Streamer */
 static int me_music_thread_fn(SceSize args, void *argp) {
     (void)args; (void)argp;
-    int track_idx[3] = { 0, 0, 0 };
+    int track_idx[4] = { 0, 0, 0, 0 };
     int src_reserved = 0;
     int src_sr = 0;
     int src_samples = 0;
+    int src_ch = 0;
 
     while (g_audio_running) {
         if (!g_me_hw_ready || !g_data_dir[0]) {
@@ -809,7 +856,8 @@ static int me_music_thread_fn(SceSize args, void *argp) {
             continue;
         }
         int st = g_radio_station;
-        int list_cnt = (st == 1) ? g_rnv_count : ((st == 2) ? g_moj_count : g_amb_count);
+        if (st < 0 || st > 3) st = 0;
+        int list_cnt = (st == 1) ? g_rnv_count : ((st == 2) ? g_moj_count : ((st == 3) ? g_bmr_count : g_amb_count));
         if (list_cnt <= 0) {
             g_me_music_active = 0;
             if (src_reserved) { sceAudioSRCChRelease(); src_reserved = 0; }
@@ -818,14 +866,17 @@ static int me_music_thread_fn(SceSize args, void *argp) {
         }
 
         g_music_dirty = 0;
+        g_skip_track_req = 0;
         int tidx = track_idx[st]++ % list_cnt;
-        const char *rel = (st == 1) ? g_rnv_list[tidx] : ((st == 2) ? g_moj_list[tidx] : g_amb_list[tidx]);
+        const char *rel = (st == 1) ? g_rnv_list[tidx] :
+                          ((st == 2) ? g_moj_list[tidx] :
+                          ((st == 3) ? g_bmr_list[tidx] : g_amb_list[tidx]));
         char full[384];
         snprintf(full, sizeof(full), "%s/%s", g_data_dir, rel);
 
         SceUID fd = sceIoOpen(full, PSP_O_RDONLY, 0777);
         if (fd < 0) {
-            sceKernelDelayThread(80000);
+            sceKernelDelayThread(20000);
             continue;
         }
         SceOff fsize = sceIoLseek(fd, 0, PSP_SEEK_END);
@@ -834,8 +885,8 @@ static int me_music_thread_fn(SceSize args, void *argp) {
         if (fsize < 256 || is_m2) {
             if (is_m2) g_me_legacy_22k_warn = 1;
             sceIoClose(fd);
-            g_me_music_active = 0;
-            sceKernelDelayThread(200000);
+            /* Immediately try next track in playlist instead of stalling into synth fallback! */
+            sceKernelDelayThread(10000);
             continue;
         }
 
@@ -851,61 +902,60 @@ static int me_music_thread_fn(SceSize args, void *argp) {
         SceInt32 h = sceMp3ReserveMp3Handle(&arg);
         if (h < 0) {
             sceIoClose(fd);
-            sceKernelDelayThread(100000);
+            sceKernelDelayThread(40000);
             continue;
         }
+        sceIoLseek(fd, sync, PSP_SEEK_SET);
         mp3_feed_stream(h, fd, sync, fsize);
         if (sceMp3Init(h) < 0) {
             sceMp3ReleaseMp3Handle(h);
             sceIoClose(fd);
             g_me_legacy_22k_warn = 1;
-            g_me_music_active = 0;
-            sceKernelDelayThread(200000);
+            sceKernelDelayThread(15000);
             continue;
         }
 
         SceInt32 sr = sceMp3GetSamplingRate(h);
-        SceInt32 max_s = sceMp3GetMaxOutputSample(h);
+        SceInt32 num_ch = sceMp3GetMp3ChannelNum(h);
         if (sr != 32000 && sr != 44100 && sr != 48000) sr = 44100;
-        if (max_s <= 0) max_s = 1152;
+        if (num_ch != 1 && num_ch != 2) num_ch = 2;
         sceMp3SetLoopNum(h, 0);
 
         clean_track_label(rel, g_now_playing, sizeof(g_now_playing));
         g_me_music_active = 1;
+        g_me_legacy_22k_warn = 0;
 
-        while (g_audio_running && !g_music_dirty && g_radio_station == st) {
+        while (g_audio_running && !g_music_dirty && !g_skip_track_req && g_radio_station == st) {
             if (sceMp3CheckStreamDataNeeded(h) > 0) {
                 mp3_feed_stream(h, fd, sync, fsize);
             }
             SceShort16 *pcm = NULL;
             SceInt32 bytes = sceMp3Decode(h, &pcm);
+            /* Official PSPSDK refill-retry pattern before concluding EOF */
+            if (bytes <= 0 && sceMp3CheckStreamDataNeeded(h) > 0) {
+                if (mp3_feed_stream(h, fd, sync, fsize) > 0) {
+                    bytes = sceMp3Decode(h, &pcm);
+                }
+            }
             if (bytes <= 0 || !pcm) break;
 
-            int out_ch = (bytes == max_s * 2) ? 1 : 2;
-            int samples = bytes / (2 * out_ch);
+            int samples = bytes / (2 * num_ch);
             if (samples <= 0 || samples > 2304) break;
 
-            const int16_t *out_ptr = pcm;
-            if (out_ch == 1) {
-                for (int i = 0; i < samples; i++) {
-                    g_src_stereo_tmp[i * 2 + 0] = pcm[i];
-                    g_src_stereo_tmp[i * 2 + 1] = pcm[i];
-                }
-                out_ptr = g_src_stereo_tmp;
-            }
-            if (!src_reserved || src_sr != sr || src_samples != samples) {
+            if (!src_reserved || src_sr != sr || src_samples != samples || src_ch != num_ch) {
                 if (src_reserved) sceAudioSRCChRelease();
-                if (sceAudioSRCChReserve(samples, sr, 2) >= 0) {
+                if (sceAudioSRCChReserve(samples, sr, num_ch) >= 0) {
                     src_reserved = 1;
                     src_sr = sr;
                     src_samples = samples;
+                    src_ch = num_ch;
                 } else {
                     break;
                 }
             }
             /* Duck music gently whenever an NPC is speaking retail dialogue! */
-            int vol = g_me_voice_active ? 0x2600 : ((st == 0) ? 0x3E00 : 0x5200);
-            sceAudioSRCOutputBlocking(vol, (void *)out_ptr);
+            int vol = g_me_voice_active ? 0x2400 : ((st == 0) ? 0x3E00 : 0x5A00);
+            sceAudioSRCOutputBlocking(vol, (void *)pcm);
         }
 
         sceMp3ReleaseMp3Handle(h);

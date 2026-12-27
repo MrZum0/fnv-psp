@@ -16,10 +16,12 @@ Run:
 ```
 The script verifies the checkout exists and prints a portability inventory of candidate logic units (`Actor`, `Combat`, `VATS`, `Quest`, `TESForm`, `Inventory`). In the initial scaffold, `psp_engine/src/engine_logic_bridge.c` supplies clean, MIPS-safe implementations of the core combat/V.A.T.S./DT-DR formulas so `EBOOT.PBP` compiles and runs standalone today.
 
-## Status Matrix (`v0.13.5`)
+## Status Matrix (`v0.14.0`)
 | Subsystem | Current Status | Notes |
 |---|---|---|
-| PSP 333 MHz Media Engine Audio & Cutscenes (`engine_audio.c`, `engine_media.c`) | Working (v0.13.5) | Hardware `sceMp3` 44.1 kHz MPEG-1 CBR decode for Radio New Vegas, Mojave Music, Inon Zur Ambient & retail NPC Voice Acting (auto-ducking!) + RAM-cached retail PCM WAV SFX + pure-integer LUT mixer (0 libm calls, locked 30 FPS!) + `sceMpeg` hardware cutscene decoder |
+| Rigging, Sizing, Lossless Retail Models & Original Radio MP3s (`nif_tool.c`, `profile_tool.c`, `engine_anim.c`, `engine_assets.c`, `engine_audio.c`) | Working (v0.14.0) | Measured `arm_drop_rad` eliminates waist-crossed arm wings; calf-preserving sanitizer + torso width clamp fixes proportions; lossless NIF pass-through (`<=2,800` verts) binds retail weapons/flora/furniture/buildings; native 44.1 kHz stereo retail MP3 fast-copy (up to 320 kbps, even without `ffmpeg`, skipping `*_mono` duplicates) + official PSPSDK `sceMp3` + Black Mountain Radio (4 stations + Skip Track) |
+| All 8 Companions, 8-Slice Wheel, Casinos, Caravan & 26 Quests (`engine_companions.c`, `engine_casino.c`, `engine_quest.c`) | Working (v0.14.0) | Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily & Rex (1+1 party slots, active perks, AI & loyalty quests); playable Blackjack, Roulette, Slots & 3-Lane Caravan; 26 total quests incl. 14 flagship side quests & Vaults 3/11/19/22/34; Save v6 |
+| PSP 333 MHz Media Engine Audio & Cutscenes (`engine_audio.c`, `engine_media.c`) | Working (v0.13.5+) | Hardware `sceMp3` 44.1 kHz MPEG-1 decode for 4 Radio stations, Inon Zur Ambient & retail NPC Voice Acting (auto-ducking!) + RAM-cached retail PCM WAV SFX + pure-integer LUT mixer (0 libm calls, locked 30 FPS!) + `sceMpeg` hardware cutscene decoder |
 | VFPU `NiSkinInstance` Skinning, `.kf` State Machine & 4-Layer Mesh Fixes | Working (v0.13.5) | Real `NiSkinData` 8-bone export (`nif_tool.c`) + Allegrex VFPU `lv.q`/`vtfm4.q` 2-bone LBS skinning + Layer 4 impossible-edge pruner + wrist-locked Pip-Boy 3000 + multi-clip `.panm` cross-fade state machine |
 | Multi-Material Retail `.pmdl` Buildings & Live 4-Layer `LAND` Terrain | Working (v0.13.5) | Per-submesh `BSShaderTextureSet` diffuse extraction (`FNVPSP_PMDL_FLAG_MULTIMAT`) + live bilinear `mojave_land.plnd` elevation blending + 4-layer Mojave terrain splatting (Sand, Scrub Dirt, Canyon Rock, Asphalt Highway) |
 |---|---|---|
@@ -36,4 +38,4 @@ The script verifies the checkout exists and prints a portability inventory of ca
 | Subtle Mojave Distance Fog, FOV Culling & Zero-Stutter Streaming | Working (v0.9+) | PSP `GU_FOG` (`18m–52m`) + `55m` far cull + 2D FOV cone culling + scrolling cached `2.5m` terrain (zero guard-band holes) + zero mid-walk disk I/O |
 | 5 Enclosed Furnished Interiors, Authentic HUD & 8 Act I→II Quests | Working (v0.8+) | 4-walled rooms w/ ceilings/furniture (Doc Mitchell → Lucky 38 Mr. House vs. Yes Man), Mojave Amber HUD & Pip-Boy 3000 Vault-Boy limbs |
 | Retail FNV `user_ver==11` NIF, ESM `MODL`, CLUT8 & Win/Linux/macOS Builders | Working (v0.6+) | `O(log N)` disk streaming, 15× faster batched audio, Folder/ISO/CSO/ZSO exporter & 4-page PDF Controls Guide |
-| Refined 1:1 Retail Parity Roadmap (`v0.14.0` → `v1.0.0`) | Documented | Complete 1:1 parity scorecard & engineering roadmap in [`docs/ROADMAP.md`](../docs/ROADMAP.md) |
+| Refined 1:1 Retail Parity Roadmap (`v0.15.0` → `v1.0.0`) | Documented | Complete 1:1 parity scorecard & engineering roadmap in [`docs/ROADMAP.md`](../docs/ROADMAP.md) |

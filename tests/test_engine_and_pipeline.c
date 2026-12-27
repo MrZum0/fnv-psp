@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static int find_actor_by_substr(const EngineState *s, const char *needle) {
     for (int i = 0; i < s->enemy_count; i++) {
@@ -167,7 +168,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
 
     assert(s.in_interior == 1);
     assert(s.current_interior == INT_DOC_MITCHELL);
-    assert(s.quest_count == 12);
+    assert(s.quest_count == 26);
     assert(FNV_SKILL_COUNT == 13);
     assert(FNV_ARMOR_COUNT == 8);
     assert(FNV_HELM_COUNT == 5);
@@ -334,8 +335,10 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     int boone_idx = find_actor_by_substr(&s, "BOONE");
     assert(boone_idx >= 0);
     dialogue_open_for_actor(&s, boone_idx);
-    dialogue_select_option(&s, 0);
+    dialogue_select_option(&s, 1); /* Earn 1st Recon Beret */
     assert((s.story_mask & STORY_BOONE_BERET) != 0 && s.quests[5].completed == 1);
+    dialogue_select_option(&s, 0); /* Recruit Boone as Companion via dialogue! */
+    assert(companion_is_active(&s, COMP_BOONE) == 1);
     s.dialogue.active = 0;
 
     /* Test [11] Hoover Dam / The Fort Act II Alliance & exact quest_target_hub() */
@@ -732,6 +735,7 @@ static void test_v135_media_engine_vfpu_skin_multimat_and_plnd(void) {
     bm.bounds_min[1] =   0.0f; bm.bounds_max[1] = 112.0f;
     bm.bounds_min[2] = -12.0f; bm.bounds_max[2] = 12.0f;
     bm.is_tpose = 1;
+    bm.arm_drop_rad = 1.35f;
     FnvPspVertex src_v[4], dst_v[4];
     memset(src_v, 0, sizeof(src_v));
     /* v0 & v1: groin midline vertices (x = -0.5 and +0.5 at ny = 0.42) — MUST stay welded together while walking! */
@@ -783,11 +787,153 @@ static void test_v135_media_engine_vfpu_skin_multimat_and_plnd(void) {
     printf("[PASS] v0.13.5 ME Audio/Voice/SFX Catalog, sceMpeg, VFPU 2-Bone LBS (Zero Groin Split), Multi-Mat .pmdl & 4-Layer LAND\n");
 }
 
+static void test_v140_rigging_radio_companions_casino_and_26quests(void) {
+    /* 1. Zero-wing arm angle measurement & calf/boot preservation on retail arms-down character .pmdl! */
+    const char *dir = "/tmp/fnv_v140_test";
+    (void)mkdir(dir, 0755);
+    (void)mkdir("/tmp/fnv_v140_test/meshes", 0755);
+    (void)mkdir("/tmp/fnv_v140_test/meshes/armor", 0755);
+
+    const char *armdown_path = "/tmp/fnv_v140_test/meshes/armor/vault_down.pmdl";
+    {
+        /* Continuous humanoid from boots (y=0) to neck (y=112) with arms ALREADY hanging at sides (x=+-22, y=62)! */
+        FnvPspVertex v[18];
+        memset(v, 0, sizeof(v));
+        /* Boots & calves (continuous y=0..45 — must NOT be clipped by Layer 2b!) */
+        v[0].x = -7;  v[0].y = 0;   v[1].x =  7;  v[1].y = 0;   v[2].x = -6; v[2].y = 22;
+        v[3].x =  6;  v[3].y = 22;  v[4].x = -8;  v[4].y = 45;  v[5].x =  8; v[5].y = 45;
+        /* Pelvis, waist & chest (y=55..112, torso width ~30) */
+        v[6].x = -12; v[6].y = 65;  v[7].x = 12;  v[7].y = 65;  v[8].x = -15; v[8].y = 95;
+        v[9].x =  15; v[9].y = 95;  v[10].x = -6; v[10].y = 112; v[11].x = 6; v[11].y = 112;
+        /* Hanging arms at sides (dx=+8..10 from shoulder, dy=-32 down -> angle ~17 deg, NOT T-pose!) */
+        v[12].x = -21; v[12].y = 82; v[13].x = -24; v[13].y = 62; v[14].x = -22; v[14].y = 54;
+        v[15].x =  21; v[15].y = 82; v[16].x =  24; v[16].y = 62; v[17].x =  22; v[17].y = 54;
+        uint16_t ix[18] = {
+            0,1,2, 1,3,2, 2,3,4, 3,5,4, 6,7,8, 8,9,10
+        };
+        /* Connect arm tris directly to torso so DSU keeps them in the main humanoid component */
+        uint16_t ix2[24] = {
+            0,1,2, 1,3,2, 2,3,4, 3,5,4,
+            4,5,6, 5,7,6, 6,7,8, 7,9,8
+        };
+        uint16_t ix_all[36];
+        memcpy(ix_all, ix2, sizeof(ix2));
+        ix_all[24] = 8; ix_all[25] = 10; ix_all[26] = 11;
+        ix_all[27] = 8; ix_all[28] = 12; ix_all[29] = 13;
+        ix_all[30] = 12; ix_all[31] = 13; ix_all[32] = 14;
+        ix_all[33] = 9; ix_all[34] = 15; ix_all[35] = 16;
+        (void)ix;
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL; mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = 18; mh.index_count = 36; mh.flags = FNVPSP_PMDL_FLAG_NORMALS;
+        FILE *fp = fopen(armdown_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&mh, sizeof(mh), 1, fp) == 1);
+        assert(fwrite(v, sizeof(FnvPspVertex), 18, fp) == 18);
+        assert(fwrite(ix_all, sizeof(uint16_t), 36, fp) == 36);
+        fclose(fp);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    int sl = assets_load_pmdl_cached(&s, "meshes/armor/vault_down.pmdl");
+    assert(sl >= 0);
+    /* Boots (y=0) MUST be preserved intact and arms-already-down MUST have arm_drop_rad == 0! */
+    assert(s.models[sl].bounds_min[1] <= 1.0f);
+    assert(s.models[sl].arm_drop_rad == 0.0f);
+    assert(s.models[sl].is_tpose == 0);
+    /* Verify left hand does NOT cross to +X belly when animated! */
+    ActorPose idle_p;
+    memset(&idle_p, 0, sizeof(idle_p));
+    float bms[FNVPSP_SKIN_BONES][16];
+    Vec3 lw, rw;
+    anim_build_humanoid_bones(&s.models[sl], &idle_p, 0, bms, &lw, &rw);
+    FnvPspVertex skinned[18];
+    anim_vfpu_skin_mesh(s.models[sl].verts, s.models[sl].skin_weights, skinned, 18, bms);
+    assert(skinned[13].x < -10.0f); /* Left forearm stays cleanly on the LEFT (-X), ZERO waist wings! */
+    assert(skinned[16].x >  10.0f); /* Right forearm stays cleanly on the RIGHT (+X)! */
+
+    /* 2. All 8 Companions + 1 Humanoid + 1 Non-Humanoid Slot Rules + 8-Slice Wheel + Loyalty! */
+    assert(companion_count_active(&s) == 0);
+    assert(companion_recruit(&s, COMP_BOONE) == 0);
+    assert(companion_recruit(&s, COMP_EDE) == 0);
+    assert(companion_count_active(&s) == 2);
+    assert(companion_is_active(&s, COMP_BOONE) && companion_is_active(&s, COMP_EDE));
+    /* Recruiting Veronica replaces Boone (1-humanoid slot) while keeping ED-E! */
+    assert(companion_recruit(&s, COMP_VERONICA) == 0);
+    assert(!companion_is_active(&s, COMP_BOONE) && companion_is_active(&s, COMP_VERONICA) && companion_is_active(&s, COMP_EDE));
+    /* Recruiting Rex replaces ED-E (1-nonhumanoid slot) while keeping Veronica! */
+    assert(companion_recruit(&s, COMP_REX) == 0);
+    assert(!companion_is_active(&s, COMP_EDE) && companion_is_active(&s, COMP_REX) && companion_is_active(&s, COMP_VERONICA));
+    /* Companion Wheel commands & loyalty upgrade */
+    companion_wheel_open(&s, COMP_VERONICA);
+    assert(s.comp_wheel.active == 1);
+    assert(companion_wheel_execute(&s, 0) == 0); /* Wait toggle */
+    assert(s.companions[COMP_VERONICA].waiting == 1);
+    assert(companion_wheel_execute(&s, 6) == 0); /* Loyalty quest complete (+45 HP, +8 DMG)! */
+    assert(s.companions[COMP_VERONICA].loyalty_stage == 2);
+    assert((s.story_mask2 & STORY2_COMP_VERONICA_Q) != 0);
+
+    /* 3. Playable Casino Gambling (Blackjack, Roulette, Slots) & 3-Lane Caravan! */
+    s.player_stats.caps = 500;
+    s.player_stats.special[6] = 9; /* High Luck! */
+    casino_open(&s, CASINO_BLACKJACK, 2, "THE TOPS CASINO");
+    assert(s.casino.active == 1);
+    assert(casino_bj_start_round(&s) == 0);
+    if (s.casino.phase == 1) casino_bj_stand(&s);
+    assert(s.casino.phase == 2);
+
+    casino_open(&s, CASINO_ROULETTE, 0, "VIKKI & VANCE");
+    assert(casino_roulette_spin(&s) >= 0);
+
+    casino_open(&s, CASINO_SLOTS, 2, "THE TOPS CASINO");
+    assert(casino_slots_spin(&s) >= 0);
+
+    casino_open(&s, CASINO_CARAVAN, 1, "PROSPECTOR SALOON");
+    assert(s.casino.kind == CASINO_CARAVAN && s.casino.p_hand_cnt == 5);
+    assert(casino_caravan_play_card(&s, 0, 0) == 0);
+
+    /* 4. All 26 Quests (12 Main + 14 Flagship Side Quests / Vaults) + Save v6 Round-Trip! */
+    assert(s.quest_count == 26);
+    quest_on_story2_beat(&s, STORY2_VOLARE_DONE);
+    quest_on_story2_beat(&s, STORY2_STILL_DARK_DONE);
+    quest_on_story2_beat(&s, STORY2_VAULT34_DONE);
+    assert(s.quests[12].completed == 1); /* Volare! */
+    assert(s.quests[13].completed == 1); /* Still in the Dark (+Power Armor) */
+    assert(s.quests[23].completed == 1); /* Vault 34 (+All-American) */
+    assert((s.player_stats.owned_armor_mask & (1u << 7)) != 0);
+    /* Collect 5 Star Caps -> Legend of the Star completes & awards Pew Pew! */
+    for (int sc = 0; sc < 5; sc++) quest_on_looted_crate(&s);
+    assert(s.star_caps >= 5 && s.quests[18].completed == 1);
+
+    /* Save v6 round-trip preserves companions, story_mask2, star_caps & 26 quests! */
+    const char *sv6 = "/tmp/fnv_v140_test/slot_v6.fnvsav";
+    assert(save_write_slot(&s, sv6) == 0);
+    EngineState s2;
+    engine_init_defaults(&s2);
+    assert(save_read_slot(&s2, sv6) == 0);
+    assert(s2.quest_count == 26);
+    assert(s2.quests[12].completed == 1 && s2.quests[18].completed == 1);
+    assert(s2.star_caps >= 5);
+    assert(companion_is_active(&s2, COMP_VERONICA) && companion_is_active(&s2, COMP_REX));
+
+    /* 5. 4-Station Radio including Black Mountain Radio + Track Skip + _mono Skip! */
+    audio_set_radio_station(3, dir); /* Black Mountain Radio */
+    audio_skip_track();
+
+    engine_free_assets(&s);
+    engine_free_assets(&s2);
+    printf("[PASS] v0.14.0 Zero-Wing Rigging, Calf Preservation, 8 Companions/Wheel, Casinos/Caravan, 26 Quests & Save v6\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
     test_v13_below_foot_shard_sanitizer_and_minigames();
     test_v135_media_engine_vfpu_skin_multimat_and_plnd();
+    test_v140_rigging_radio_companions_casino_and_26quests();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

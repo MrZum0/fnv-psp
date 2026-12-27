@@ -22,7 +22,7 @@ final class PipelineRunner: ObservableObject {
     @Published var enableMipmaps: Bool = true
     @Published var enableSharpen: Bool = true
     @Published var skipNonDiffuse: Bool = true
-    @Published var decimationPct: Double = 70
+    @Published var decimationPct: Double = 85
     @Published var audioSampleRate: Int = 44100
     @Published var audioBitrate: Int = 96
     @Published var audioLimit: Int = 0

@@ -14,18 +14,20 @@
 #define MAX_TRACERS       16
 #define MAX_GRENADES      4
 #define MAX_VATS_QUEUE    6
-#define MAX_LOADED_QUESTS 12
+#define MAX_LOADED_QUESTS 26
 #define MAX_WEAPONS       16
-#define MAX_LOADED_MODELS 48
+#define MAX_LOADED_MODELS 64
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS    36
 #define MAX_DLG_CHOICES   4
 #define MAX_VENDOR_STOCK  14
 #define MAX_ZONES         10
-#define MAX_CAT_MODELS    16
-#define MAX_CAT_TEX       12
+#define MAX_CAT_MODELS    32
+#define MAX_CAT_TEX       16
 #define SAVE_SLOT_COUNT   4
+#define MAX_COMPANIONS    8
+#define MAX_CASINOS       5
 
 #define MOJAVE_WORLD_LIMIT 660.0f
 
@@ -85,17 +87,29 @@ typedef enum InteriorId {
 #define STORY_SPOKE_RINGO       (1u << 24)
 #define STORY_SPOKE_SUNNY       (1u << 25)
 
-typedef enum SfxId {
-    SFX_GUNSHOT  = 0,
-    SFX_VATS_IN  = 1,
-    SFX_VATS_OUT = 2,
-    SFX_UI_TICK  = 3,
-    SFX_HIT      = 4,
-    SFX_STIMPAK  = 5,
-    SFX_RELOAD   = 6,
-    SFX_LEVELUP  = 7,
-    SFX_DOOR     = 8
-} SfxId;
+/* v0.14.0 Side Quests, Vaults & Companion Loyalty progression bitmask (`story_mask2`) */
+#define STORY2_VOLARE_DONE      (1u << 0)
+#define STORY2_STILL_DARK_DONE  (1u << 1)
+#define STORY2_BEYOND_BEEF_DONE (1u << 2)
+#define STORY2_GI_BLUES_DONE    (1u << 3)
+#define STORY2_BOUNTY_NEPHI     (1u << 4)
+#define STORY2_BOUNTY_VIOLET    (1u << 5)
+#define STORY2_BOUNTY_COOK      (1u << 6)
+#define STORY2_OH_MY_PAPA_DONE  (1u << 7)
+#define STORY2_LEGEND_STAR_DONE (1u << 8)
+#define STORY2_VAULT3_DONE      (1u << 9)
+#define STORY2_VAULT11_DONE     (1u << 10)
+#define STORY2_VAULT19_DONE     (1u << 11)
+#define STORY2_VAULT22_DONE     (1u << 12)
+#define STORY2_VAULT34_DONE     (1u << 13)
+#define STORY2_COMP_BOONE_Q     (1u << 14)
+#define STORY2_COMP_EDE_Q       (1u << 15)
+#define STORY2_COMP_VERONICA_Q  (1u << 16)
+#define STORY2_COMP_CASS_Q      (1u << 17)
+#define STORY2_COMP_ARCADE_Q    (1u << 18)
+#define STORY2_COMP_RAUL_Q      (1u << 19)
+#define STORY2_COMP_LILY_Q      (1u << 20)
+#define STORY2_COMP_REX_Q       (1u << 21)
 
 typedef struct Vec3 {
     float x, y, z;
@@ -117,6 +131,96 @@ typedef struct ActorPose {
     float gun_kick;
     float death_tilt;
 } ActorPose;
+
+/* All 8 Iconic Fallout: New Vegas Companions (1 Humanoid + 1 Non-Humanoid active rule!) */
+typedef enum CompanionId {
+    COMP_BOONE    = 0, /* Craig Boone — Novac (Spotter perk, Sniper Rifle) */
+    COMP_EDE      = 1, /* ED-E — Primm (Enhanced Sensors perk, Zap Laser, non-humanoid) */
+    COMP_VERONICA = 2, /* Veronica Santangelo — 188/Boulder Rd (Scribe Assistant, Power Fist) */
+    COMP_CASS     = 3, /* Rose of Sharon Cassidy — Mojave Outpost (Whiskey Rose, Caravan Shotgun) */
+    COMP_ARCADE   = 4, /* Arcade Gannon — Freeside (Better Healing, Plasma Defender) */
+    COMP_RAUL     = 5, /* Raul Tejada — Black Mountain (Regular Maintenance, .44 Revolver) */
+    COMP_LILY     = 6, /* Lily Bowen — Jacobstown (Stealth Girl, Vertibird Blade) */
+    COMP_REX      = 7  /* Rex — Freeside (Search and Mark, Cyberdog Bite, non-humanoid) */
+} CompanionId;
+
+typedef struct CompanionMember {
+    uint8_t id;
+    uint8_t recruited;      /* 1 = currently in Courier's active party */
+    uint8_t unlocked;       /* 1 = met & eligible to re-recruit */
+    uint8_t is_nonhuman;    /* 1 = ED-E or Rex (fills non-humanoid slot) */
+    uint8_t waiting;        /* Wheel: 0=Follow, 1=Stay/Wait */
+    uint8_t aggressive;     /* Wheel: 1=Aggressive, 0=Passive */
+    uint8_t use_melee;      /* Wheel: 0=Ranged, 1=Melee */
+    uint8_t keep_distance;  /* Wheel: 0=Close, 1=Keep Distance */
+    uint8_t loyalty_stage;  /* 0=none, 1=started, 2=completed personal quest! */
+    int32_t hp;
+    int32_t hp_max;
+    int32_t dt;
+    int32_t base_dmg;
+    Vec3    pos;
+    float   yaw;
+    float   walk_phase;
+    float   attack_cd;
+    int     model_idx;
+    ActorPose pose;
+} CompanionMember;
+
+typedef struct CompanionWheelState {
+    int active;
+    int comp_id;     /* CompanionId (0..7) */
+    int slice;       /* 0..7 radial command slice */
+    char status_msg[52];
+} CompanionWheelState;
+
+/* Playable Casino Games (Blackjack, Roulette, Slots) + 3-Lane Caravan Card Game! */
+typedef enum CasinoGameKind {
+    CASINO_NONE      = 0,
+    CASINO_BLACKJACK = 1,
+    CASINO_ROULETTE  = 2,
+    CASINO_SLOTS     = 3,
+    CASINO_CARAVAN   = 4
+} CasinoGameKind;
+
+typedef struct CasinoState {
+    int   active;
+    int   kind;             /* CasinoGameKind */
+    int   casino_id;        /* 0=Vikki&Vance, 1=AtomicWrangler, 2=Tops, 3=Gomorrah, 4=UltraLuxe */
+    char  venue_name[32];
+    int   bet;
+    int   phase;            /* 0=betting, 1=playing, 2=round_over */
+    /* Blackjack */
+    uint8_t p_cards[8]; int p_cnt;
+    uint8_t d_cards[8]; int d_cnt;
+    /* Roulette */
+    int   roulette_bet_type; /* 0=Red, 1=Black, 2=Even, 3=Odd, 4=1-12, 5=Single # */
+    int   roulette_pick_num; /* 0..36 */
+    int   roulette_result;   /* 0..36 */
+    /* Slots */
+    uint8_t reels[3];        /* 0=Cherry, 1=Orange, 2=Bell, 3=Cap, 4=BAR, 5=777 */
+    /* 3-Lane Caravan Card Game (values 1..10, 11=J, 12=Q, 13=K) */
+    uint8_t p_hand[8];  int p_hand_cnt;
+    int     p_cursor;        /* Selected hand card */
+    int     p_lane_sel;      /* Target lane 0..2 */
+    int     p_lane_val[3];   /* Total score of player's 3 caravans */
+    int8_t  p_lane_dir[3];   /* 0=any, +1=asc, -1=desc */
+    int     p_lane_last[3];  /* Last number card played */
+    int     ai_lane_val[3];  /* Opponent's 3 caravans */
+    int     ai_lane_last[3];
+    char    banner[64];
+} CasinoState;
+
+typedef enum SfxId {
+    SFX_GUNSHOT  = 0,
+    SFX_VATS_IN  = 1,
+    SFX_VATS_OUT = 2,
+    SFX_UI_TICK  = 3,
+    SFX_HIT      = 4,
+    SFX_STIMPAK  = 5,
+    SFX_RELOAD   = 6,
+    SFX_LEVELUP  = 7,
+    SFX_DOOR     = 8
+} SfxId;
 
 typedef enum AnimState {
     ANIM_IDLE = 0,
@@ -266,6 +370,8 @@ typedef struct LoadedModel {
     int               submesh_tex[FNVPSP_MAX_SUBMESHES];
     float             bounds_min[3];
     float             bounds_max[3];
+    float             arm_drop_rad;  /* Exact measured arm rotation (rad) from mesh vertices (0 for arms-down!) */
+    float             torso_width;   /* Measured core torso width (prevents giant wide Hulk scaling!) */
     uint8_t           is_sliver;
     uint8_t           is_tpose;
     uint8_t           has_real_skin;
@@ -278,6 +384,9 @@ typedef struct RetailCatalog {
     char arch_models[MAX_CAT_MODELS][96]; int arch_count;
     char rock_models[MAX_CAT_MODELS][96]; int rock_count;
     char prop_models[MAX_CAT_MODELS][96]; int prop_count;
+    char weap_models[16][96];             int weap_count;
+    char flora_models[16][96];            int flora_count;
+    char furn_models[16][96];             int furn_count;
     char tex_ground[MAX_CAT_TEX][96];     int tex_ground_count;
     char tex_arch[MAX_CAT_TEX][96];       int tex_arch_count;
     char tex_plaster[16][96];             int tex_plaster_count;
@@ -490,8 +599,13 @@ typedef struct EngineState {
     InteriorId           current_interior;
     uint32_t             active_cell_id;
     uint32_t             story_mask;       /* STORY_* progression flags */
+    uint32_t             story_mask2;      /* STORY2_* v0.14.0 side quests, Vaults & loyalty flags */
     uint32_t             discovered_mask;  /* Bitmask of discovered ZoneIds */
     int                  has_platinum_chip;
+    int                  star_caps;        /* Sunset Sarsaparilla Star Bottle Caps (Legend of the Star!) */
+    int                  caravan_wins;
+    int32_t              casino_winnings[MAX_CASINOS];
+    uint8_t              casino_banned[MAX_CASINOS];
     int                  zone_kills[MAX_ZONES];
     float                time_sec;
     float                fps_smoothed;
@@ -545,12 +659,19 @@ typedef struct EngineState {
     int                  cached_benny_slot;
     int                  cached_sec_slot;
     int                  cached_crea_slot;
-    int                  cached_arch_slots[4];
+    int                  cached_eyebot_slot;
+    int                  cached_cyberdog_slot;
+    int                  cached_arch_slots[6];
     int                  cached_arch_count;
     int                  cached_rock_slots[4];
     int                  cached_rock_count;
     int                  cached_prop_slots[4];
     int                  cached_prop_count;
+    int                  cached_weap_slots[8]; /* 0=pistol,1=rifle,2=shotgun,3=laser,4=sniper,5=melee,6=unarmed,7=smg */
+    int                  cached_flora_slots[4];
+    int                  cached_flora_count;
+    int                  cached_furn_slots[6];
+    int                  cached_furn_count;
     int                  aim_target_idx;   /* Actor under reticle for FNV top-center HP bar */
     int                  stealth_state;    /* 0=HIDDEN, 1=CAUTION, 2=DANGER */
     ActorPose            player_pose;
@@ -584,6 +705,9 @@ typedef struct EngineState {
     HackState            hack;
     CraftState           craft;
     PickpocketState      pickpocket;
+    CompanionMember      companions[MAX_COMPANIONS];
+    CompanionWheelState  comp_wheel;
+    CasinoState          casino;
     FnvQuestState        quests[MAX_LOADED_QUESTS];
     int                  quest_count;
     int                  active_quest_idx;
@@ -710,6 +834,7 @@ void        engine_audio_shutdown(void);
 void        audio_load_catalog(const char *data_dir);
 void        audio_play_sfx(SfxId sfx);
 void        audio_set_radio_station(int station, const char *data_dir);
+void        audio_skip_track(void);
 void        audio_play_voice_for_actor(const char *actor_name);
 void        audio_stop_voice(void);
 void        audio_render_block(int16_t *stereo_out, int frames);
@@ -739,7 +864,40 @@ void assets_populate_travel_defaults(EngineState *s);
 int  assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id);
 void assets_bind_character_models(EngineState *s);
 void assets_bind_world_models(EngineState *s);
+void assets_bind_interior_models(EngineState *s);
 void assets_preload_core_models(EngineState *s);
+
+/* v0.14.0 Companions (8 Iconic FNV Companions + 8-Slice PSP Companion Wheel, engine_companions.c) */
+void        companions_init(EngineState *s);
+const char *companion_name(int id);
+const char *companion_perk_name(int id);
+const char *companion_weapon_name(int id);
+const char *companion_home_label(int id);
+int         companion_count_active(const EngineState *s);
+int         companion_is_active(const EngineState *s, int id);
+int         companion_recruit(EngineState *s, int id);
+void        companion_dismiss(EngineState *s, int id);
+void        companion_wheel_open(EngineState *s, int id);
+void        companion_wheel_open_active(EngineState *s);
+void        companion_wheel_update(EngineState *s, const InputState *in);
+int         companion_wheel_execute(EngineState *s, int slice);
+void        companion_update_ai(EngineState *s, float dt);
+void        companion_teleport_near_player(EngineState *s);
+int         companion_has_perk(const EngineState *s, int comp_id);
+void        companion_advance_loyalty(EngineState *s, int id);
+
+/* v0.14.0 Playable Casino Games (Blackjack/Roulette/Slots) & 3-Lane Caravan (engine_casino.c) */
+void        casino_open(EngineState *s, CasinoGameKind kind, int casino_id, const char *venue);
+void        casino_update(EngineState *s, const InputState *in);
+int         casino_bj_hand_value(const uint8_t *cards, int cnt);
+int         casino_bj_start_round(EngineState *s);
+void        casino_bj_hit(EngineState *s);
+void        casino_bj_stand(EngineState *s);
+int         casino_roulette_spin(EngineState *s);
+int         casino_slots_spin(EngineState *s);
+int         casino_caravan_start(EngineState *s);
+int         casino_caravan_play_card(EngineState *s, int hand_idx, int lane_idx);
+void        quest_on_story2_beat(EngineState *s, uint32_t story2_bit);
 
 /* Dialogue (engine_dialogue.c) */
 void dialogue_init(EngineState *s);

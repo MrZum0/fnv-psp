@@ -326,43 +326,47 @@ void anim_build_humanoid_bones(const LoadedModel *m, const ActorPose *pose, int 
     mat4_pivot_rot_xz(bone_mats[2], cx - span_y * 0.085f, hip_y, cz, ll, 0.0f);
     mat4_pivot_rot_xz(bone_mats[3], cx + span_y * 0.085f, hip_y, cz, rl, 0.0f);
 
-    /* Bone 4 & 5: Left & Right Upper Arms (rigid de-T-pose + natural swing/gun hold!) */
-    float dt_l = m->is_tpose ?  1.34f : 0.0f; /* +76.8 deg drops outstretched -X arm cleanly to side */
-    float dt_r = m->is_tpose ? -1.32f : 0.0f; /* -75.6 deg drops outstretched +X arm cleanly to side */
-    float la_p = pose ? (pose->l_arm_pitch * 0.65f) : 0.0f;
+    /* Bone 4 & 5: Left & Right Upper Arms
+     * Use EXACT measured m->arm_drop_rad (0.0 for already-hanging retail FNV jumpsuits,
+     * ~0.55 for 45-deg A-pose, ~1.18 for 90-deg T-pose!) -> ZERO crossed waist wings! */
+    float drop = m->arm_drop_rad;
+    if (drop < 0.0f) drop = 0.0f;
+    if (drop > 1.25f) drop = 1.25f;
+    float dt_l =  drop;
+    float dt_r = -drop;
+    float la_p = pose ? (pose->l_arm_pitch * 0.55f) : 0.0f;
     float ra_p = has_gun
-                 ? (0.58f + (pose ? pose->gun_kick * 0.40f : 0.0f))
-                 : (pose ? (pose->r_arm_pitch * 0.65f) : 0.0f);
+                 ? (0.48f + (pose ? pose->gun_kick * 0.35f : 0.0f))
+                 : (pose ? (pose->r_arm_pitch * 0.55f) : 0.0f);
 
     /* Note: in PSP Y-up with -Z forward, positive Rx pitches a hanging (-Y) arm FORWARD (-Z)! */
     mat4_pivot_rot_xz(bone_mats[4], cx - sh_x, sh_y, cz, -la_p, dt_l);
     mat4_pivot_rot_xz(bone_mats[5], cx + sh_x, sh_y, cz,  ra_p, dt_r);
 
-    /* Bone 6 & 7: Left & Right Forearms (child of UpperArm with subtle natural elbow bend!) */
-    float elb_off = m->is_tpose ? ((half_x - sh_x) * 0.42f) : (span_y * 0.18f);
-    Vec3 l_elb_bind = m->is_tpose ? (Vec3){ cx - sh_x - elb_off, sh_y, cz }
-                                  : (Vec3){ cx - sh_x, sh_y - elb_off, cz };
-    Vec3 r_elb_bind = m->is_tpose ? (Vec3){ cx + sh_x + elb_off, sh_y, cz }
-                                  : (Vec3){ cx + sh_x, sh_y - elb_off, cz };
+    /* Bone 6 & 7: Left & Right Forearms (child of UpperArm along the ACTUAL measured arm axis!) */
+    float arm_len = (drop > 0.45f) ? fmaxf(half_x - sh_x, span_y * 0.28f) : (span_y * 0.36f);
+    float sin_a = sinf(drop + 0.14f);
+    float cos_a = cosf(drop + 0.14f);
+    float elb_d = arm_len * 0.46f;
+    Vec3 l_elb_bind = { cx - sh_x - sin_a * elb_d, sh_y - cos_a * elb_d, cz };
+    Vec3 r_elb_bind = { cx + sh_x + sin_a * elb_d, sh_y - cos_a * elb_d, cz };
     Vec3 l_elb_cur = mat4_transform_pt(bone_mats[4], l_elb_bind);
     Vec3 r_elb_cur = mat4_transform_pt(bone_mats[5], r_elb_bind);
 
     float l_elb_rot[16], r_elb_rot[16];
-    mat4_pivot_rot_xz(l_elb_rot, l_elb_cur.x, l_elb_cur.y, l_elb_cur.z, 0.18f, 0.0f);
-    mat4_pivot_rot_xz(r_elb_rot, r_elb_cur.x, r_elb_cur.y, r_elb_cur.z, has_gun ? 0.38f : 0.16f, 0.0f);
+    mat4_pivot_rot_xz(l_elb_rot, l_elb_cur.x, l_elb_cur.y, l_elb_cur.z, 0.14f, 0.0f);
+    mat4_pivot_rot_xz(r_elb_rot, r_elb_cur.x, r_elb_cur.y, r_elb_cur.z, has_gun ? 0.32f : 0.12f, 0.0f);
     mat4_mul(bone_mats[6], l_elb_rot, bone_mats[4]);
     mat4_mul(bone_mats[7], r_elb_rot, bone_mats[5]);
 
     /* Compute exact deformed wrist attachment positions in model-local space for Pip-Boy & Weapon! */
-    float wr_off = m->is_tpose ? ((half_x - sh_x) * 0.72f) : (span_y * 0.34f);
+    float wr_d = arm_len * 0.80f;
     if (out_l_wrist) {
-        Vec3 lw_bind = m->is_tpose ? (Vec3){ cx - sh_x - wr_off, sh_y, cz }
-                                   : (Vec3){ cx - sh_x, sh_y - wr_off, cz };
+        Vec3 lw_bind = { cx - sh_x - sin_a * wr_d, sh_y - cos_a * wr_d, cz };
         *out_l_wrist = mat4_transform_pt(bone_mats[6], lw_bind);
     }
     if (out_r_wrist) {
-        Vec3 rw_bind = m->is_tpose ? (Vec3){ cx + sh_x + wr_off, sh_y, cz }
-                                   : (Vec3){ cx + sh_x, sh_y - wr_off, cz };
+        Vec3 rw_bind = { cx + sh_x + sin_a * wr_d, sh_y - cos_a * wr_d, cz };
         *out_r_wrist = mat4_transform_pt(bone_mats[7], rw_bind);
     }
 }

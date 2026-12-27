@@ -168,13 +168,16 @@ static int mp3_is_psp_compatible(const char *path, int max_rate_hz, int max_bitr
         uint8_t mode   = (buf[pos + 3] >> 6) & 0x03u; /* 3=Mono */
         if (ver_id != 3u || layer != 1u || br_idx == 0u || br_idx == 15u || sr_idx == 3u) continue;
 
-        /* PSP Media Engine (sceMp3) strictly requires MPEG-1 Layer III (32000 / 44100 / 48000 Hz)! */
+        /* PSP Media Engine (sceMp3) natively decodes ALL MPEG-1 Layer III (32 / 44.1 / 48 kHz, 32..320 kbps)!
+         * Accept retail 128-320 kbps radio songs directly for zero-re-encode instant fast-copy! */
         int br = kBrMpeg1L3[br_idx];
         int sr = kSrMpeg1[sr_idx];
         if (br <= 0 || sr <= 0) continue;
 
-        int sr_ok = (sr == 32000 || sr == 44100 || sr == 48000) && (sr <= max_rate_hz + 4000);
-        int br_ok = (br <= max_bitrate_kbps + 32);
+        int sr_ok = (sr == 32000 || sr == 44100 || sr == 48000);
+        int br_ok = (br >= 32 && br <= 320);
+        (void)max_rate_hz;
+        (void)max_bitrate_kbps;
         (void)mode;
         return (sr_ok && br_ok) ? 1 : 0;
     }
@@ -272,9 +275,9 @@ static void collect_audio_cb(const char *name, int is_dir, uint64_t sz, uint64_t
 
     int is_xwm = fs_str_ends_with_ci(name, ".xwm");
     int is_mp3 = fs_str_ends_with_ci(name, ".mp3");
-    int is_audio = is_xwm || is_mp3 ||
-                   fs_str_ends_with_ci(name, ".wav") ||
-                   fs_str_ends_with_ci(name, ".ogg");
+    int is_wav = fs_str_ends_with_ci(name, ".wav");
+    int is_ogg = fs_str_ends_with_ci(name, ".ogg");
+    int is_audio = is_xwm || is_mp3 || is_wav || is_ogg;
     if (!is_audio) return;
 
     c->stats->audio_found++;
@@ -287,34 +290,46 @@ static void collect_audio_cb(const char *name, int is_dir, uint64_t sz, uint64_t
         fnv_emit_progress(84, msg);
     }
 
-    if (!c->use_ffmpeg || is_xwm) {
+    if (is_xwm) {
         job_list_push(c->fast_jobs, spath, NULL, AUD_ACT_SKIP);
         (*c->total_queued)++;
         return;
     }
 
-    char out_mp3[2048];
-    snprintf(out_mp3, sizeof(out_mp3), "%s", dpath);
-    char *dot = strrchr(out_mp3, '.');
-    if (dot) snprintf(dot, sizeof(out_mp3) - (size_t)(dot - out_mp3), ".mp3");
+    char out_path[2048];
+    snprintf(out_path, sizeof(out_path), "%s", dpath);
+    if (!is_wav || c->use_ffmpeg) {
+        char *dot = strrchr(out_path, '.');
+        if (dot) snprintf(dot, sizeof(out_path) - (size_t)(dot - out_path), ".mp3");
+    }
 
-    /* Resume-friendly: skip ONLY if already valid MPEG-1 PSP Media Engine MP3 & newer than source! */
-    if (fs_file_exists(out_mp3) && fs_file_size(out_mp3) > 0 &&
-        fs_file_mtime(out_mp3) >= mtime &&
-        mp3_is_psp_compatible(out_mp3, c->sample_rate, c->bitrate_kbps)) {
-        job_list_push(c->fast_jobs, spath, out_mp3, AUD_ACT_SKIP);
+    /* Resume-friendly: skip ONLY if already valid MPEG-1 PSP Media Engine MP3 (or PCM WAV) & newer than source! */
+    if (fs_file_exists(out_path) && fs_file_size(out_path) > 0 &&
+        fs_file_mtime(out_path) >= mtime &&
+        (fs_str_ends_with_ci(out_path, ".wav") || mp3_is_psp_compatible(out_path, c->sample_rate, c->bitrate_kbps))) {
+        job_list_push(c->fast_jobs, spath, out_path, AUD_ACT_SKIP);
         (*c->total_queued)++;
         return;
     }
 
-    /* Zero-spawn fast-copy pass-through for already PSP-compatible .mp3 files! */
+    /* ALWAYS fast-copy already PSP-ready MPEG-1 .mp3 songs/music (even without ffmpeg!)
+     * AND copy direct .wav SFX when ffmpeg is absent so retail radio & SFX ALWAYS reach the PSP! */
     if (is_mp3 && mp3_is_psp_compatible(spath, c->sample_rate, c->bitrate_kbps)) {
-        job_list_push(c->fast_jobs, spath, out_mp3, AUD_ACT_FAST_COPY);
+        job_list_push(c->fast_jobs, spath, out_path, AUD_ACT_FAST_COPY);
+        (*c->total_queued)++;
+        return;
+    }
+    if (!c->use_ffmpeg) {
+        if (is_wav && fs_file_size(spath) <= 256u * 1024u) {
+            job_list_push(c->fast_jobs, spath, dpath, AUD_ACT_FAST_COPY);
+        } else {
+            job_list_push(c->fast_jobs, spath, NULL, AUD_ACT_SKIP);
+        }
         (*c->total_queued)++;
         return;
     }
 
-    job_list_push(c->encode_jobs, spath, out_mp3, AUD_ACT_TRANSCODE);
+    job_list_push(c->encode_jobs, spath, out_path, AUD_ACT_TRANSCODE);
     (*c->total_queued)++;
 }
 
@@ -724,12 +739,12 @@ int audio_optimize_roots(const char * const *src_roots,
         return fnv_is_cancelled() ? -1 : 0;
     }
 
-    if (!use_ff) {
-        stats->audio_skipped = (uint32_t)total_queued;
-        fnv_emit_log("Cataloged %zu audio files (transcoding disabled).", total_queued);
-        job_list_free(&fast_jobs);
-        job_list_free(&encode_jobs);
-        return 0;
+    /* NOTE: NEVER return early on !use_ff — Phase A still copies ALL native 44.1 kHz MPEG-1
+     * retail FNV radio songs, ambient music & compact WAV SFX directly into PSP data/! */
+    if (!use_ff && encode_jobs.count > 0) {
+        fnv_emit_log("ffmpeg unavailable: fast-copying %zu native PSP MPEG-1 MP3/WAV files (skipping %zu .ogg/MPEG-2).",
+                     fast_jobs.count, encode_jobs.count);
+        encode_jobs.count = 0;
     }
 
     AudioPoolCtx ctx;
@@ -869,17 +884,30 @@ static void aud_cat_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, v
     if (!fs_str_ends_with_ci(name, ".mp3") && !fs_str_ends_with_ci(name, ".wav")) return;
 
     AudCatCtx *c = a->ctx;
-    /* 1. Radio New Vegas & Mojave Music Radio */
-    if (str_has_ci(rel, "radionv") || str_has_ci(rel, "mus_rnv") || str_has_ci(rel, "songs/rnv")) {
-        if (c->rnv_n < 40) {
+    int is_mono_dup = (str_has_ci(name, "_mono.") || str_has_ci(name, "_mono_"));
+    /* 1. Radio New Vegas, Mojave Music Radio & Black Mountain Radio!
+     * Skip 22 kHz *_mono.mp3 world-speaker duplicates so Pip-Boy Radio plays crisp 44.1 kHz stereo originals! */
+    int is_rnv = str_has_ci(rel, "radionv") || str_has_ci(rel, "mus_rnv") || str_has_ci(rel, "songs/rnv") ||
+                 str_has_ci(name, "bigiron") || str_has_ci(name, "bluemoon") || str_has_ci(name, "johnnyguitar") ||
+                 str_has_ci(name, "jinglejangle") || str_has_ci(name, "heartaches") || str_has_ci(name, "ainthatakick") ||
+                 str_has_ci(name, "madabouttheboy") || str_has_ci(name, "lovemeasthough") || str_has_ci(name, "itsasintotell") ||
+                 str_has_ci(name, "whydontyoudoright") || str_has_ci(name, "sitanddream") || str_has_ci(name, "somethingsgotta") ||
+                 str_has_ci(name, "wherehaveyoubeen");
+    int is_moj = str_has_ci(rel, "songs/mojave") || str_has_ci(rel, "mojave_music") || str_has_ci(rel, "songs/scr") ||
+                 str_has_ci(name, "lonestar") || str_has_ci(name, "shadowofthevalley") || str_has_ci(name, "starsofthemidnight") ||
+                 str_has_ci(name, "happytimes") || str_has_ci(name, "lazydayblues") || str_has_ci(name, "letsrideinto") ||
+                 str_has_ci(name, "goinunder") || str_has_ci(name, "hallobymoonlight") || str_has_ci(name, "manhattan") ||
+                 str_has_ci(name, "slowbounce") || str_has_ci(name, "strahlende") || str_has_ci(name, "vonspanien") ||
+                 str_has_ci(name, "americanswing") || (str_has_ci(rel, "songs/") && !is_rnv);
+    if (is_rnv) {
+        if (!is_mono_dup && c->rnv_n < 48) {
             fprintf(c->cat_fp, "RNV %s\n", rel);
             c->rnv_n++; c->total_written++;
         }
         return;
     }
-    if (str_has_ci(rel, "songs/mojave") || str_has_ci(rel, "mojave_music") || str_has_ci(rel, "songs/scr") ||
-        (str_has_ci(rel, "songs/") && !str_has_ci(rel, "radionv"))) {
-        if (c->moj_n < 40) {
+    if (is_moj) {
+        if (!is_mono_dup && c->moj_n < 48) {
             fprintf(c->cat_fp, "MOJAVE %s\n", rel);
             c->moj_n++; c->total_written++;
         }

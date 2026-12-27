@@ -371,13 +371,13 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text_shadow(74, 46, 3, acc, "FALLOUT");
     hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.13.5");
+    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.14.0");
 
     hud_rect(58, 108, 364, 48, 0xB80A0806u);
     hud_frame(58, 108, 364, 48, acc);
     snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
     hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "ME HW AUDIO/VOX  VFPU SKINNING  4-LAYER LAND");
+    snprintf(buf, sizeof(buf), "8 COMPANIONS  CASINOS/CARAVAN  26 QUESTS  ME RADIO");
     hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
@@ -595,6 +595,157 @@ static void draw_pickpocket_overlay(const EngineState *s, uint32_t acc, uint32_t
     hud_text(68, 196, 1, acc, "[UP/DN] PICK   [R/ACT] ATTEMPT   [L] BACK OFF");
 }
 
+static void draw_companion_wheel_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
+    const CompanionWheelState *w = &s->comp_wheel;
+    int id = (w->comp_id >= 0 && w->comp_id < MAX_COMPANIONS) ? w->comp_id : 0;
+    const CompanionMember *c = &s->companions[id];
+    char buf[96];
+
+    hud_rect(26, 22, 428, 228, 0xF20B0906u);
+    hud_brackets(26, 22, 428, 228, 10, acc);
+    snprintf(buf, sizeof(buf), "COMPANION WHEEL: %s  (HP %d/%d)",
+             companion_name(id), (int)c->hp, (int)c->hp_max);
+    hud_text(38, 30, 1, acc, buf);
+    snprintf(buf, sizeof(buf), "PERK: %.28s  WPN: %.14s",
+             companion_perk_name(id), companion_weapon_name(id));
+    hud_text(38, 41, 1, 0xFFE2DCD0u, buf);
+    hud_rect(36, 52, 408, 1, dim);
+
+    const char *labels[8] = {
+        c->waiting ? "FOLLOW ME" : "WAIT HERE",
+        c->aggressive ? "BE PASSIVE" : "BE AGGRESSIVE",
+        c->use_melee ? "USE RANGED" : "USE MELEE",
+        c->keep_distance ? "STAY CLOSE" : "KEEP DISTANCE",
+        "HEAL (STIMPAK)",
+        "SPECIALTY",
+        c->loyalty_stage >= 2 ? "LOYALTY DONE" : "LOYALTY QUEST",
+        "DISMISS"
+    };
+    /* 8-Slice Radial Layout around Central Emblem */
+    static const int kPos[8][2] = {
+        {178,  60}, /* 0: Top */
+        {304,  76}, /* 1: Top-Right */
+        {322, 118}, /* 2: Right */
+        {304, 160}, /* 3: Bottom-Right */
+        {178, 176}, /* 4: Bottom */
+        { 46, 160}, /* 5: Bottom-Left */
+        { 36, 118}, /* 6: Left */
+        { 46,  76}  /* 7: Top-Left */
+    };
+    /* Center Ring */
+    hud_frame(198, 102, 84, 48, acc);
+    hud_text(210, 114, 1, acc, "COMPANION");
+    hud_text(218, 128, 1, 0xFFFFFFFFu, c->is_nonhuman ? "ROBOT/DOG" : "HUMANOID");
+
+    for (int i = 0; i < 8; i++) {
+        int sel = (i == w->slice);
+        int bx = kPos[i][0], by = kPos[i][1];
+        hud_rect(bx, by, 122, 20, sel ? ((acc & 0x00FFFFFFu) | 0x55000000u) : 0xCC16120Cu);
+        hud_frame(bx, by, 122, 20, sel ? 0xFFFFFFFFu : dim);
+        snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', labels[i]);
+        hud_text(bx + 6, by + 7, 1, sel ? 0xFFFFFFFFu : acc, buf);
+    }
+
+    hud_text(38, 208, 1, 0xFFFFFFFFu, w->status_msg);
+    hud_text(38, 224, 1, acc, "[UP/DN/L/R] SLICE  [ACT/R] EXEC  [TRI] PARTNER  [RLD] EXIT");
+}
+
+static const char *card_rank_str(uint8_t r) {
+    static const char *const kR[14] = { "?", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K" };
+    return (r <= 13) ? kR[r] : "?";
+}
+
+static void draw_casino_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
+    const CasinoState *cs = &s->casino;
+    char buf[96];
+    uint32_t felt = 0xF20A1E14u;
+    hud_rect(22, 22, 436, 228, felt);
+    hud_brackets(22, 22, 436, 228, 10, acc);
+
+    const char *gname = (cs->kind == CASINO_BLACKJACK) ? "BLACKJACK" :
+                        ((cs->kind == CASINO_ROULETTE) ? "ROULETTE" :
+                        ((cs->kind == CASINO_SLOTS)    ? "SLOTS" : "CARAVAN (3-LANE)"));
+    snprintf(buf, sizeof(buf), "%s -- %s", cs->venue_name, gname);
+    hud_text(34, 30, 1, acc, buf);
+    snprintf(buf, sizeof(buf), "CAPS: %d   BET: %d   LUCK: %u",
+             (int)s->player_stats.caps, cs->bet, (unsigned)s->player_stats.special[6]);
+    hud_text(34, 42, 1, 0xFFFFFFFFu, buf);
+    hud_rect(32, 53, 416, 1, dim);
+
+    if (cs->kind == CASINO_BLACKJACK) {
+        int dv = (cs->phase == 1 && cs->d_cnt > 0) ? casino_bj_hand_value(cs->d_cards, 1) : casino_bj_hand_value(cs->d_cards, cs->d_cnt);
+        int pv = casino_bj_hand_value(cs->p_cards, cs->p_cnt);
+        snprintf(buf, sizeof(buf), "DEALER HAND (%d%s):", dv, (cs->phase == 1) ? "+?" : "");
+        hud_text(40, 64, 1, acc, buf);
+        for (int i = 0; i < cs->d_cnt; i++) {
+            int cx = 42 + i * 44, cy = 78;
+            hud_rect(cx, cy, 34, 44, (cs->phase == 1 && i == 1) ? 0xFF303854u : 0xFFF2ECE0u);
+            hud_frame(cx, cy, 34, 44, acc);
+            hud_text(cx + 10, cy + 16, 2, (cs->phase == 1 && i == 1) ? acc : 0xFF141414u,
+                     (cs->phase == 1 && i == 1) ? "?" : card_rank_str(cs->d_cards[i]));
+        }
+        snprintf(buf, sizeof(buf), "YOUR HAND (%d):", pv);
+        hud_text(40, 134, 1, 0xFFFFFFFFu, buf);
+        for (int i = 0; i < cs->p_cnt; i++) {
+            int cx = 42 + i * 44, cy = 148;
+            hud_rect(cx, cy, 34, 44, 0xFFF8F4ECu);
+            hud_frame(cx, cy, 34, 44, 0xFFFFFFFFu);
+            hud_text(cx + 10, cy + 16, 2, 0xFF101010u, card_rank_str(cs->p_cards[i]));
+        }
+        hud_text(34, 224, 1, acc, "[UP/DN] BET  [ACT] DEAL/HIT  [TRI] STAND  [JMP] DOUBLE  [RLD] EXIT");
+    } else if (cs->kind == CASINO_ROULETTE) {
+        static const char *const kTypes[6] = { "RED (1:1)", "BLACK (1:1)", "EVEN (1:1)", "ODD (1:1)", "1-12 (2:1)", "SINGLE # (35:1)" };
+        snprintf(buf, sizeof(buf), "BET TYPE: < %s >", kTypes[cs->roulette_bet_type % 6]);
+        hud_text(48, 76, 1, 0xFFFFFFFFu, buf);
+        if (cs->roulette_bet_type == 5) {
+            snprintf(buf, sizeof(buf), "PICKED NUMBER: %d  ([UP/DN] CHANGE 0..36)", cs->roulette_pick_num);
+            hud_text(48, 94, 1, acc, buf);
+        }
+        hud_rect(176, 114, 128, 62, 0xFF121010u);
+        hud_frame(176, 114, 128, 62, acc);
+        snprintf(buf, sizeof(buf), "%2d", cs->roulette_result);
+        hud_text(220, 132, 3, 0xFFFFFFFFu, buf);
+        hud_text(34, 224, 1, acc, "[L/R] BET TYPE  [UP/DN] BET/NUM  [ACT] SPIN  [RLD] EXIT");
+    } else if (cs->kind == CASINO_SLOTS) {
+        static const char *const kSym[6] = { "CHR", "ORG", "BEL", "CAP", "BAR", "777" };
+        for (int r = 0; r < 3; r++) {
+            int rx = 92 + r * 108, ry = 88;
+            hud_rect(rx, ry, 84, 78, 0xFFF2ECE0u);
+            hud_frame(rx, ry, 84, 78, acc);
+            hud_text(rx + 22, ry + 30, 2, (cs->reels[r] == 5) ? 0xFF3030DDu : 0xFF181410u, kSym[cs->reels[r] % 6]);
+        }
+        hud_text(34, 224, 1, acc, "[UP/DN] BET   [ACT] PULL HANDLE   [RLD] LEAVE SLOTS");
+    } else {
+        /* Playable 3-Lane Caravan Card Game! */
+        for (int l = 0; l < 3; l++) {
+            int lx = 40 + l * 136, ly = 64;
+            int sel = (l == cs->p_lane_sel);
+            int pv = cs->p_lane_val[l], av = cs->ai_lane_val[l];
+            hud_rect(lx, ly, 126, 78, sel ? 0x5542B6FFu : 0xAA0C140Eu);
+            hud_frame(lx, ly, 126, 78, sel ? 0xFFFFFFFFu : dim);
+            snprintf(buf, sizeof(buf), "LANE %d %s", l + 1,
+                     cs->p_lane_dir[l] > 0 ? "(ASC)" : (cs->p_lane_dir[l] < 0 ? "(DSC)" : "(ANY)"));
+            hud_text(lx + 8, ly + 8, 1, sel ? 0xFFFFFFFFu : acc, buf);
+            snprintf(buf, sizeof(buf), "YOU: %2d  %s", pv, (pv >= 21 && pv <= 26) ? "SOLD!" : (pv > 26 ? "BUST!" : ""));
+            hud_text(lx + 8, ly + 28, 1, (pv >= 21 && pv <= 26) ? 0xFF60FF68u : (pv > 26 ? 0xFF4242FFu : 0xFFFFFFFFu), buf);
+            snprintf(buf, sizeof(buf), "OPP: %2d  %s", av, (av >= 21 && av <= 26) ? "SOLD!" : "");
+            hud_text(lx + 8, ly + 46, 1, 0xFFD8D0C4u, buf);
+            snprintf(buf, sizeof(buf), "LAST: %d", cs->p_lane_last[l]);
+            hud_text(lx + 8, ly + 62, 1, dim, buf);
+        }
+        hud_text(40, 150, 1, acc, "YOUR HAND (J=SABOTAGE, Q=REVERSE, K=DOUBLE):");
+        for (int i = 0; i < cs->p_hand_cnt; i++) {
+            int cx = 42 + i * 52, cy = 164;
+            int sel = (i == cs->p_cursor);
+            hud_rect(cx, cy, 42, 34, sel ? 0xFFFFFFFFu : 0xFFE6E0D4u);
+            hud_frame(cx, cy, 42, 34, sel ? acc : 0xFF333333u);
+            hud_text(cx + 12, cy + 10, 2, 0xFF141414u, card_rank_str(cs->p_hand[i]));
+        }
+        hud_text(34, 224, 1, acc, "[L/R]CARD [U/D]LANE [ACT]PLAY [TRI]DISCARD [RLD]EXIT");
+    }
+    hud_text(34, 206, 1, 0xFFFFFFFFu, cs->banner);
+}
+
 static void draw_barter_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
     const BarterState *b = &s->barter;
     char buf[96];
@@ -755,8 +906,23 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text(18, 33, 1, 0xFFFFFFFFu, "[SELECT] LEVEL UP READY!");
     }
 
+    /* Active Companion Party Chip under top-left objective! */
+    {
+        char party[64] = "";
+        for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+            if (!s->companions[ci].recruited) continue;
+            if (party[0]) strncat(party, " + ", sizeof(party) - strlen(party) - 1);
+            strncat(party, companion_name(ci), sizeof(party) - strlen(party) - 1);
+        }
+        if (party[0] && !s->rep_toast[0] && s->rep_toast_timer <= 0.0f) {
+            snprintf(buf, sizeof(buf), "PARTY: %.34s", party);
+            hud_text_shadow(12, 28, 1, 0xFF78FF9Au, buf);
+        }
+    }
+
     /* 2. Authentic FNV Top-Center Target Actor Health Bar (when aiming near an NPC or enemy!) */
     if (!s->pipboy_open && !s->dialogue.active && !s->barter.active && !s->levelup.active &&
+        !s->comp_wheel.active && !s->casino.active &&
         !s->vats.active && s->aim_target_idx >= 0 && s->aim_target_idx < s->enemy_count) {
         const ActorEntity *t = &s->enemies[s->aim_target_idx];
         if (t->active && !t->dying) {
@@ -775,7 +941,8 @@ void engine_ui_draw_hud(const EngineState *s) {
     draw_fnv_bottom_right_hud(s, acc);
 
     /* 4. Dynamic FNV Crosshair + Authentic [ HIDDEN / CAUTION / DANGER ] Stealth Indicator */
-    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active && !s->levelup.active) {
+    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active &&
+        !s->levelup.active && !s->comp_wheel.active && !s->casino.active) {
         int rx = 240, ry = 128;
         int gap = 4 + (int)(s->player_recoil * 5.0f);
         uint32_t rc = (s->hit_marker_timer > 0.0f) ? 0xFF4040FFu : acc;
@@ -792,7 +959,8 @@ void engine_ui_draw_hud(const EngineState *s) {
     }
 
     /* 5. Clean Authentic FNV Context Interact Prompt */
-    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active && !s->levelup.active && s->interact_prompt[0]) {
+    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active &&
+        !s->levelup.active && !s->comp_wheel.active && !s->casino.active && s->interact_prompt[0]) {
         int pw = 186;
         int px = 240 - pw / 2;
         hud_rect(px, 194, pw, 15, 0x980C0906u);
@@ -882,6 +1050,8 @@ void engine_ui_draw_hud(const EngineState *s) {
     if (s->hack.active)       draw_hack_overlay(s);
     if (s->craft.active)      draw_craft_overlay(s, acc, dim);
     if (s->pickpocket.active) draw_pickpocket_overlay(s, acc, dim);
+    if (s->comp_wheel.active) draw_companion_wheel_overlay(s, acc, dim);
+    if (s->casino.active)     draw_casino_overlay(s, acc, dim);
     if (s->barter.active)     draw_barter_overlay(s, acc, dim);
     if (s->levelup.active)    draw_levelup_overlay(s, acc, dim);
 
@@ -944,7 +1114,7 @@ void engine_ui_draw_hud(const EngineState *s) {
                 }
                 snprintf(buf, sizeof(buf), "KARMA: %s (%d)", fnv_karma_title(s->player_stats.karma), (int)s->player_stats.karma);
                 hud_text(44, 170, 1, acc, buf);
-                hud_text(44, 184, 1, 0xFFFFFFFFu, "[UP] STIMPAK    [SQ/LEFT] DOCTOR'S BAG");
+                hud_text(44, 184, 1, 0xFFFFFFFFu, "[UP]STIM  [RLD]DOC BAG  [TRI]COMPANION WHEEL");
             } else if (s->pipboy_subtab == 1) {
                 hud_text(44, 54, 1, acc, "S.P.E.C.I.A.L. & ALL 13 ORIGINAL FNV SKILLS");
                 snprintf(buf, sizeof(buf), "XP %d/%d  S:%u P:%u E:%u C:%u I:%u A:%u L:%u",
@@ -1007,8 +1177,8 @@ void engine_ui_draw_hud(const EngineState *s) {
             /* Authentic Fallout: New Vegas Split-Pane Multi-Objective Quest Log! */
             int sel_q = (s->pipboy_cursor >= 0 && s->pipboy_cursor < s->quest_count) ? s->pipboy_cursor : s->active_quest_idx;
             const FnvQuestState *sq = &s->quests[sel_q];
-            snprintf(buf, sizeof(buf), "QUESTS (%d)  CHIP: %s",
-                     s->quest_count, s->has_platinum_chip ? "OBTAINED" : "MISSING");
+            snprintf(buf, sizeof(buf), "QUESTS(%d) STAR:%d CARAVAN:%d",
+                     s->quest_count, s->star_caps, s->caravan_wins);
             hud_text(42, 54, 1, 0xFFFFFFFFu, buf);
             hud_rect(210, 52, 1, 132, dim);
 
@@ -1111,22 +1281,23 @@ void engine_ui_draw_hud(const EngineState *s) {
             char astat[72];
             audio_get_status(astat, sizeof(astat));
             hud_text(44, 56, 1, acc, "PIP-BOY RADIO RECEIVER (PSP 333 MHZ ME)");
-            const char *stations[3] = {
+            const char *stations[4] = {
                 "RADIO OFF (INON ZUR AMBIENT SCORE)",
                 "RADIO NEW VEGAS (MR. NEW VEGAS)",
-                "MOJAVE MUSIC RADIO"
+                "MOJAVE MUSIC RADIO",
+                "BLACK MOUNTAIN RADIO"
             };
-            for (int si = 0; si < 3; si++) {
-                int sy = 78 + si * 18;
+            for (int si = 0; si < 4; si++) {
+                int sy = 74 + si * 16;
                 int on = (s->radio_station == si);
                 if (on) hud_rect(40, sy - 3, 398, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", on ? '*' : ' ', stations[si]);
                 hud_text(44, sy, 1, on ? 0xFFFFFFFFu : acc, buf);
             }
             snprintf(buf, sizeof(buf), "NOW PLAYING: %.36s", audio_get_now_playing());
-            hud_text(44, 142, 1, 0xFFFFFFFFu, buf);
+            hud_text(44, 144, 1, 0xFFFFFFFFu, buf);
             hud_text(44, 158, 1, acc, astat);
-            hud_text(44, 180, 1, dim, "[R/UP/ACT] CYCLE STATION  (ZERO-FPS-DROP ME HW)");
+            hud_text(44, 180, 1, dim, "[UP/DN/R] STATION   [TRI] NEXT SONG   (30 FPS ME HW)");
         }
 
         /* Authentic RobCo Pip-Boy 3000 Bottom Hardware Tab Strip */
@@ -1172,20 +1343,20 @@ void engine_ui_draw_hud(const EngineState *s) {
                                 ((s->gfx_preset == 3) ? "HORIZON (250M)" : "BALANCED (134M)"));
             const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
                                  (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
-            hud_rect(96, 38, 288, 178, 0xEE0B0906u);
-            hud_brackets(96, 38, 288, 178, 10, acc);
-            hud_text(194, 47, 2, acc, "PAUSED");
-            char opt3[48], opt4[48], opt5[48], opt6[48];
-            snprintf(opt3, sizeof(opt3), "GRAPHICS: %s", gfx_s);
-            snprintf(opt4, sizeof(opt4), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
-            snprintf(opt5, sizeof(opt5), "DIFFICULTY: %s", diff_s);
-            snprintf(opt6, sizeof(opt6), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
-            const char *opts[8] = {
-                "RESUME GAME", "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
-                opt3, opt4, opt5, opt6, "SAVE & MAIN TITLE"
+            hud_rect(96, 30, 288, 198, 0xEE0B0906u);
+            hud_brackets(96, 30, 288, 198, 10, acc);
+            hud_text(194, 38, 2, acc, "PAUSED");
+            char opt4[48], opt5[48], opt6[48], opt7[48];
+            snprintf(opt4, sizeof(opt4), "GRAPHICS: %s", gfx_s);
+            snprintf(opt5, sizeof(opt5), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
+            snprintf(opt6, sizeof(opt6), "DIFFICULTY: %s", diff_s);
+            snprintf(opt7, sizeof(opt7), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
+            const char *opts[9] = {
+                "RESUME GAME", "COMPANION WHEEL", "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
+                opt4, opt5, opt6, opt7, "SAVE & MAIN TITLE"
             };
-            for (int i = 0; i < 8; i++) {
-                int py = 72 + i * 17;
+            for (int i = 0; i < 9; i++) {
+                int py = 62 + i * 17;
                 int sel = (i == s->pause_cursor);
                 if (sel) hud_rect(104, py - 3, 272, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);

@@ -109,6 +109,10 @@ void engine_vats_queue_or_execute(EngineState *s) {
     if (s->vats.queue_count < MAX_VATS_QUEUE && rem >= cost) {
         float dist = engine_dist3(s->player_pos, t->pos);
         int hit = has_los ? fnv_calc_vats_hit_chance(&s->player_stats, &s->weapon, dist, s->vats.selected_part) : 0;
+        if (has_los && companion_has_perk(s, COMP_BOONE)) {
+            hit += 10;
+            if (hit > 95) hit = 95;
+        }
         VatsQueuedShot *q = &s->vats.queue[s->vats.queue_count++];
         q->enemy_idx = s->vats.target_idx;
         q->part = s->vats.selected_part;
@@ -158,7 +162,9 @@ void engine_vats_update(EngineState *s, float dt) {
     } else if (s->weapon.weapon_class != FNV_WCLASS_MELEE && s->weapon.weapon_class != FNV_WCLASS_UNARMED) {
         if (s->player_ammo > 0) s->player_ammo--;
         if (s->weapon.condition > 2.0f) {
-            s->weapon.condition -= fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
+            float wear = fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
+            if (companion_has_perk(s, COMP_RAUL)) wear *= 0.50f;
+            s->weapon.condition -= wear;
             s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
         }
     }
@@ -208,7 +214,10 @@ void engine_vats_update(EngineState *s, float dt) {
                 ci.weapon_base_dmg = (float)s->weapon.base_damage * ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f);
                 ci.weapon_cnd = s->weapon.condition;
                 ci.attacker_skill = sk;
-                ci.attacker_luck = (uint8_t)(s->player_stats.special[6] + (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0));
+                ci.attacker_luck = (uint8_t)(s->player_stats.special[6] +
+                                             (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0) +
+                                             (companion_has_perk(s, COMP_BOONE) ? 5 : 0) +
+                                             (companion_has_perk(s, COMP_LILY) ? 4 : 0));
                 ci.ammo_subtype = s->ammo_subtype;
                 ci.body_part = (uint8_t)q.part;
                 ci.is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;

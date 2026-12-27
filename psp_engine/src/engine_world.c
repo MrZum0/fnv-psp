@@ -346,6 +346,7 @@ static void build_primm_exterior(EngineState *s, float ax, float az) {
     add_actor(s, ax, az, "ESCAPED CONVICT", 1, 0, 0, -1.0f, -12.5f, 68, 2, 0.05f, 3);
     add_actor(s, ax, az, "BISON RAIDER",    1, 0, 0,  3.0f, -10.0f, 70, 3, 0.06f, 3);
     add_actor(s, ax, az, "JOHNSON NASH",    0, 0, 0,  5.5f,  3.2f, 120, 2, 0.05f, 3);
+    add_actor(s, ax, az, "ED-E (EYEBOT)",   0, 0, 0,  7.5f,  4.2f, 185, 16, 0.22f, 5);
     add_actor(s, ax, az, "LT. HAYES (NCR)", 0, 0, 0, -3.2f,  4.0f, 160, 6, 0.12f, 5);
 }
 
@@ -406,6 +407,7 @@ static void build_boulder_city_exterior(EngineState *s, float ax, float az) {
 
     int khans_hostile = (s->story_mask & STORY_BOULDER_TRUCE) ? 0 : 1;
     add_actor(s, ax, az, "LT. MONROE (NCR)", 0, 0, 0, -3.5f,  4.2f, 165, 6, 0.12f, 5);
+    add_actor(s, ax, az, "VERONICA",         0, 0, 0,  4.8f,  4.5f, 225, 14, 0.16f, 6);
     add_actor(s, ax, az, "JESSUP (KHANS)",   0, 0, 0,  0.5f, -7.2f, 145, 5, 0.10f, 5);
     add_actor(s, ax, az, "KHAN GUARD",       khans_hostile, 0, 0, -5.5f, -11.5f, 85, 4, 0.08f, 4);
     add_actor(s, ax, az, "KHAN RIFLEMAN",    khans_hostile, 0, 0,  6.0f, -11.0f, 90, 5, 0.08f, 5);
@@ -513,6 +515,7 @@ static void build_mojave_outpost(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  10.5f,0.0f,  -3.5f, 6.8f,  3.5f, 5.0f,-0.1f, 0xFF526674u, 0, "MOJAVE BARRACKS");
     add_prop(s, ax, az,   0.0f,0.0f,   4.5f, 1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "NCR ARMORY CRATE");
     add_actor(s, ax, az, "RANGER GHOST",  0, 0, 0, -5.5f,  2.0f, 190, 12, 0.18f, 7);
+    add_actor(s, ax, az, "CASS",          0, 0, 0, -1.5f,  3.8f, 200, 8,  0.12f, 5);
     add_actor(s, ax, az, "LACEY (NCR)",   0, 1, 0,  6.0f,  2.2f, 130, 4,  0.08f, 4);
     add_actor(s, ax, az, "ANT RAIDER",    1, 0, 0,  2.0f,  11.0f, 88, 4,  0.08f, 4);
 }
@@ -542,7 +545,7 @@ static void build_eldorado_substation(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  8.0f, 0.0f, -8.0f, 2.2f, 9.5f, 2.2f, 0.0f, 0xFF5C6874u, 1, "POWER PYLON E");
     add_prop(s, ax, az,  0.0f, 0.0f, -11.0f,7.2f, 3.8f, 5.2f, 0.0f, 0xFF4C5A68u, 0, "EL DORADO RELAY");
     add_prop(s, ax, az,  3.0f, 0.0f,  -3.5f,1.2f, 0.9f, 1.2f, 0.2f, 0xFF3E6082u, 5, "SUBSTATION TOOLBOX");
-    add_actor(s, ax, az, "FIEND RAIDER",    1, 0, 0, -4.0f, -4.0f, 102, 5, 0.09f, 5);
+    add_actor(s, ax, az, "VIOLET (FIEND)",  1, 0, 0, -4.0f, -4.0f, 128, 6, 0.10f, 6);
     add_actor(s, ax, az, "FIEND FLAMER",    1, 0, 0,  5.0f, -5.0f, 118, 6, 0.10f, 6);
     add_actor(s, ax, az, "RADSCORPION",     1, 0, 0,  0.0f,  6.5f, 100, 7, 0.12f, 5);
 }
@@ -554,6 +557,8 @@ static void build_freeside_gate(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,   0.0f, 4.6f,-14.8f, 6.2f, 1.2f, 0.4f, 0.0f, 0xFF40D8FFu, 7, "NEW VEGAS STRIP");
     add_prop(s, ax, az,  -2.5f, 0.0f, -4.5f, 1.2f, 0.9f, 1.2f, 0.1f, 0xFF3E6082u, 5, "FREESIDE STASH");
     add_actor(s, ax, az, "THE KING",        0, 0, 0,  6.0f, -2.0f, 185, 8, 0.14f, 7);
+    add_actor(s, ax, az, "REX (CYBERDOG)",  0, 0, 0,  8.0f, -1.2f, 230, 12, 0.16f, 6);
+    add_actor(s, ax, az, "ARCADE GANNON",   0, 0, 0, -1.5f,  2.8f, 195, 10, 0.14f, 6);
     add_actor(s, ax, az, "MICK & RALPH",    0, 1, 0, -6.0f, -2.0f, 135, 4, 0.08f, 5);
     add_actor(s, ax, az, "FREESIDE THUG",   1, 0, 0,  2.5f, -9.5f,  98, 5, 0.08f, 6);
     add_actor(s, ax, az, "FREESIDE RAIDER", 1, 0, 0, -4.5f,-10.5f, 105, 5, 0.09f, 6);
@@ -624,6 +629,7 @@ static void build_black_mountain(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  0.0f, 0.0f, -12.0f,  2.4f, 18.0f, 2.4f, 0.0f, 0xFF6A727Au, 1, "BLACK MTN TOWER");
     add_prop(s, ax, az, -8.5f, 0.0f,  -8.0f,  6.8f,  3.8f, 5.0f, 0.0f, 0xFF56626Cu, 0, "BROADCAST BLDG");
     add_prop(s, ax, az,  4.0f, 0.0f,  -4.0f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "MUTANT FOOTLOCKER");
+    add_actor(s, ax, az, "RAUL TEJADA",       0, 0, 0, -5.5f,  3.2f, 205, 10, 0.14f, 7);
     add_actor(s, ax, az, "SUPER MUTANT BRUTE",1, 0, 0, -3.5f, -3.0f, 215, 14, 0.18f, 9);
     add_actor(s, ax, az, "NIGHTKIN MASTER",   1, 0, 0,  5.0f, -5.5f, 230, 16, 0.18f, 10);
 }
@@ -642,7 +648,9 @@ static void build_camp_mccarran(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -12.0f,0.0f,  -4.0f,  6.2f,  3.4f, 4.8f, 0.0f, 0xFF566858u, 0, "NCR CONCOURSE");
     add_prop(s, ax, az,  5.0f, 0.0f,  -4.0f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "QUARTERMASTER BOX");
     add_actor(s, ax, az, "COLONEL HSU",       0, 0, 0, -4.0f,  1.5f, 175, 10, 0.14f, 8);
-    add_actor(s, ax, az, "FIEND SCOUT",       1, 0, 0,  6.5f,  8.5f, 115,  5, 0.10f, 7);
+    add_actor(s, ax, az, "DRIVER NEPHI",      1, 0, 0,  6.5f,  8.5f, 145,  7, 0.12f, 7);
+    add_actor(s, ax, az, "COOK-COOK",         1, 0, 0, -8.5f,  9.5f, 150,  7, 0.12f, 7);
+    add_actor(s, ax, az, "MOTOR-RUNNER",      1, 0, 0,  1.0f, 13.5f, 165,  9, 0.14f, 8);
 }
 
 static void build_nellis_afb(EngineState *s, float ax, float az) {
@@ -658,7 +666,9 @@ static void build_jacobstown(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -10.0f,0.0f,  -4.5f,  5.8f,  3.6f, 4.6f, 0.1f, 0xFF5C5248u, 0, "RED ROCK CAMP");
     add_prop(s, ax, az,  3.0f, 0.0f,  -3.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "LODGE FOOTLOCKER");
     add_actor(s, ax, az, "MARCUS (MUTANT)",   0, 0, 0, -3.5f,  1.5f, 260, 16, 0.20f, 10);
-    add_actor(s, ax, az, "NIGHTSTALKER",      1, 0, 0,  6.5f,  7.0f, 145,  7, 0.12f, 8);
+    add_actor(s, ax, az, "LILY BOWEN",        0, 0, 0,  3.8f,  2.5f, 320, 15, 0.20f, 9);
+    add_actor(s, ax, az, "PAPA KHAN",         0, 0, 0, -7.8f,  0.5f, 195, 10, 0.14f, 8);
+    add_actor(s, ax, az, "SPORE CARRIER",     1, 0, 0,  6.5f,  7.0f, 145,  7, 0.12f, 8);
 }
 
 static void populate_mojave_hub(EngineState *s, int hub_idx) {
@@ -859,6 +869,7 @@ void engine_load_zone(EngineState *s, ZoneId zone) {
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     assets_bind_character_models(s);
     assets_bind_world_models(s);
+    companion_teleport_near_player(s);
 }
 
 /* ============================================================================
@@ -900,6 +911,8 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -2.6f, 4.4f, 1.5f, 2.3f, 0.12f, 0xFF303878u, 7, 9, INT_NONE, "VIKKI & VANCE CAR");
         add_prop_styled(s, 0.0f, 0.0f, -6.2f, 0.0f, -5.4f, 1.1f, 1.8f, 3.4f, 0.0f,  0xFF425264u, 7, 10, INT_NONE, "SLOT MACHINES");
         add_prop_styled(s, 0.0f, 0.0f,  6.2f, 0.0f, -5.4f, 1.1f, 1.8f, 3.4f, 0.0f,  0xFF425264u, 7, 10, INT_NONE, "SLOT MACHINES");
+        add_prop_styled(s, 0.0f, 0.0f, -3.8f, 0.0f,  0.8f, 1.8f, 0.95f, 1.6f, 0.0f, 0xFF2A583Cu, 7,  7, INT_NONE, "BLACKJACK TABLE");
+        add_prop_styled(s, 0.0f, 0.0f,  3.8f, 0.0f,  0.8f, 1.8f, 0.95f, 1.6f, 0.0f, 0xFF324C6Au, 7, 14, INT_NONE, "ROULETTE TABLE");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f,  2.2f, 3.6f, 0.04f, 5.2f, 0.0f, 0xFF28205Eu, 8, 13, INT_NONE, "CASINO RUNNER");
         add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f,  0.8f, 1.0f, 0.85f, 1.0f, 0.0f, 0xFF3E6082u, 5, "CASINO SAFE");
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E5490u, 6, INT_NONE, "PRIMM (I-15)");
@@ -913,6 +926,8 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
         add_prop_styled(s, 0.0f, 0.0f,  4.6f, 0.0f, -3.5f, 1.1f, 3.7f, 1.1f, 0.0f, 0xFF4298D8u, 7, 16, INT_NONE, "TOPS PILLAR R");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -7.8f, 8.8f, 0.6f, 2.6f, 0.0f, 0xFF4A3868u, 7, 15, INT_NONE, "THE ACES STAGE");
         add_prop_styled(s, 0.0f, 0.0f, -6.4f, 0.0f,  0.2f, 1.1f, 1.8f, 3.4f, 0.0f, 0xFF425264u, 7, 10, INT_NONE, "TOPS SLOTS");
+        add_prop_styled(s, 0.0f, 0.0f,  4.4f, 0.0f,  0.6f, 1.8f, 0.95f, 1.6f, 0.0f, 0xFF286042u, 7,  7, INT_NONE, "TOPS BLACKJACK");
+        add_prop_styled(s, 0.0f, 0.0f, -3.8f, 0.0f,  1.8f, 1.8f, 0.95f, 1.6f, 0.0f, 0xFF324C6Au, 7, 14, INT_NONE, "TOPS ROULETTE");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -0.5f, 3.4f, 0.04f, 8.5f, 0.0f, 0xFF3A4E2Cu, 8, 13, INT_NONE, "TOPS RUNNER");
         add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -1.0f, 1.0f, 0.85f, 1.0f, 0.0f, 0xFF3E6082u, 5, "BENNY SUITE CASE");
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.6f, 2.4f, 0.28f, 0.0f, 0xFF42B6FFu, 6, INT_NONE, "NEW VEGAS STRIP");
@@ -959,6 +974,8 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     assets_bind_character_models(s);
+    assets_bind_interior_models(s);
+    companion_teleport_near_player(s);
 }
 
 void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name) {
@@ -1016,6 +1033,7 @@ void engine_exit_to_exterior(EngineState *s) {
     } else {
         engine_load_zone(s, z);
     }
+    companion_teleport_near_player(s);
 
     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EXITED TO %.22s", s->manifest.active_cell);
     s->vats.banner_timer = 1.4f;
@@ -1051,6 +1069,11 @@ void engine_init_defaults(EngineState *s) {
     s->cached_benny_slot = -1;
     s->cached_sec_slot = -1;
     s->cached_crea_slot = -1;
+    s->cached_eyebot_slot = -1;
+    s->cached_cyberdog_slot = -1;
+    for (int i = 0; i < 8; i++) s->cached_weap_slots[i] = -1;
+    for (int i = 0; i < 4; i++) s->cached_flora_slots[i] = -1;
+    for (int i = 0; i < 6; i++) s->cached_furn_slots[i] = -1;
     s->aim_target_idx = -1;
     s->active_hub_idx = -1;
     snprintf(s->save_path, sizeof(s->save_path), "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav");
@@ -1173,6 +1196,7 @@ void engine_init_defaults(EngineState *s) {
     s->current_zone = ZONE_GOODSPRINGS;
     s->discovered_mask = (1u << ZONE_GOODSPRINGS);
     quest_init_defaults(s);
+    companions_init(s);
     dialogue_init(s);
     assets_populate_travel_defaults(s);
 
@@ -1301,6 +1325,7 @@ int engine_use_stimpak(EngineState *s) {
     }
     fnv_inv_consume(&s->inventory, idx, 1);
     int heal = fnv_calc_stimpak_heal(&s->player_stats);
+    if (companion_has_perk(s, COMP_ARCADE)) heal = (heal * 120) / 100; /* Arcade Gannon Better Healing! */
     s->player_stats.hp += heal;
     if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
     s->stimpaks_used++;
@@ -1398,6 +1423,30 @@ int engine_try_interact(EngineState *s) {
             }
         }
     }
+    /* 2b. Casino Tables (Blackjack, Roulette, Slots) & Saloon Caravan Poker Tables! */
+    for (int i = 0; i < s->prop_count; i++) {
+        WorldProp *p = &s->props[i];
+        if (p->kind != 7) continue;
+        if (engine_dist3(s->player_pos, p->pos) > 2.8f) continue;
+        int cid = (s->current_interior == INT_THE_TOPS || s->current_zone == ZONE_STRIP) ? 2 :
+                  (s->current_interior == INT_VIKKI_VANCE || s->current_zone == ZONE_PRIMM) ? 0 : 1;
+        const char *venue = (cid == 2) ? "THE TOPS CASINO" : (cid == 0 ? "VIKKI & VANCE" : "PROSPECTOR SALOON");
+        if (p->style == 10) { casino_open(s, CASINO_SLOTS, cid, venue); return 1; }
+        if (p->style == 14) { casino_open(s, CASINO_ROULETTE, cid, venue); return 1; }
+        if (p->style == 7)  {
+            CasinoGameKind ck = (s->current_interior == INT_SALOON) ? CASINO_CARAVAN : CASINO_BLACKJACK;
+            casino_open(s, ck, cid, venue);
+            return 1;
+        }
+    }
+    /* 2c. Active Recruited Companion -> 8-Slice PSP Companion Wheel! */
+    for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+        if (!s->companions[ci].recruited) continue;
+        if (engine_dist3(s->player_pos, s->companions[ci].pos) <= 2.8f) {
+            companion_wheel_open(s, ci);
+            return 1;
+        }
+    }
     /* 3. Talk to NPC OR Pickpocket while crouched! */
     for (int i = 0; i < s->enemy_count; i++) {
         ActorEntity *e = &s->enemies[i];
@@ -1482,6 +1531,7 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
         assets_bind_world_models(s);
     }
     assets_apply_cell_atmosphere(s, tc->world_name, tc->name);
+    companion_teleport_near_player(s);
 
     s->cam_yaw = 0.0f;
     s->pipboy_open = 0;
@@ -1842,6 +1892,7 @@ static void fire_hipfire_shot(EngineState *s) {
     s->fire_cooldown = fnv_calc_weapon_eff_interval(&s->weapon, &s->player_stats);
     s->player_recoil = 1.0f;
     float wear = fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
+    if (companion_has_perk(s, COMP_RAUL)) wear *= 0.50f; /* Raul Tejada Regular Maintenance! */
     if (s->weapon.condition > 2.0f) {
         s->weapon.condition -= wear;
         s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
@@ -1882,7 +1933,10 @@ static void fire_hipfire_shot(EngineState *s) {
         ci.weapon_base_dmg = (float)s->weapon.base_damage * ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f);
         ci.weapon_cnd = s->weapon.condition;
         ci.attacker_skill = sk;
-        ci.attacker_luck = (uint8_t)(s->player_stats.special[6] + (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0));
+        ci.attacker_luck = (uint8_t)(s->player_stats.special[6] +
+                                     (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0) +
+                                     (companion_has_perk(s, COMP_BOONE) ? 5 : 0) +
+                                     (companion_has_perk(s, COMP_LILY) ? 4 : 0));
         ci.ammo_subtype = s->ammo_subtype;
         ci.body_part = (uint8_t)FNV_PART_TORSO;
         ci.is_sneak_crit = (uint8_t)is_sneak_crit;
@@ -2007,6 +2061,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->hack.active)       { hack_update(s, in);         goto update_camera; }
     if (s->craft.active)      { craft_update(s, in);        goto update_camera; }
     if (s->pickpocket.active) { pickpocket_update(s, in);   goto update_camera; }
+    if (s->comp_wheel.active) { companion_wheel_update(s, in); goto update_camera; }
+    if (s->casino.active)     { casino_update(s, in);       goto update_camera; }
     if (s->levelup.active)    { rpg_levelup_update(s, in);  goto update_camera; }
     if (s->barter.active)     { rpg_barter_update(s, in);   goto update_camera; }
     if (s->dialogue.active)   { dialogue_update(s, in, dt); goto update_camera; }
@@ -2046,29 +2102,32 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             return;
         }
 
-        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 8; audio_play_sfx(SFX_UI_TICK); }
-        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 7) % 8; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 9; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 8) % 9; audio_play_sfx(SFX_UI_TICK); }
         if (in->fire_pressed || in->interact_pressed) {
             if (s->pause_cursor == 0) {
                 s->paused = 0;
             } else if (s->pause_cursor == 1) {
+                s->paused = 0;
+                companion_wheel_open_active(s);
+            } else if (s->pause_cursor == 2) {
                 save_refresh_metas(s);
                 s->pause_submode = 1;
                 s->save_slot_cursor = 1;
-            } else if (s->pause_cursor == 2) {
+            } else if (s->pause_cursor == 3) {
                 save_refresh_metas(s);
                 s->pause_submode = 2;
                 s->save_slot_cursor = 0;
-            } else if (s->pause_cursor == 3) {
+            } else if (s->pause_cursor == 4) {
                 s->gfx_preset = (uint8_t)((s->gfx_preset + 1) % 4);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 4) {
+            } else if (s->pause_cursor == 5) {
                 s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 5) {
+            } else if (s->pause_cursor == 6) {
                 s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (s->pause_cursor == 6) {
+            } else if (s->pause_cursor == 7) {
                 s->player_stats.hardcore = (uint8_t)(1 - s->player_stats.hardcore);
                 audio_play_sfx(SFX_UI_TICK);
             } else {
@@ -2102,6 +2161,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->part_prev) { s->pipboy_subtab = (s->pipboy_subtab + 2) % 3; audio_play_sfx(SFX_UI_TICK); }
             if (in->stimpak_pressed) engine_use_stimpak(s);
             if (in->reload_pressed) engine_use_doctors_bag(s);
+            if (in->swap_weapon_pressed) { s->pipboy_open = 0; companion_wheel_open_active(s); }
         } else if (s->pipboy_tab == 1) {
             if (in->stimpak_pressed || in->part_prev) engine_use_stimpak(s);
             if (in->part_next) engine_swap_weapon(s);
@@ -2124,8 +2184,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->interact_pressed || in->fire_pressed) engine_travel_to_cell(s, s->pipboy_cursor);
         } else if (s->pipboy_tab == 4) {
             if (in->part_next || in->fire_pressed || in->interact_pressed) {
-                s->radio_station = (s->radio_station + 1) % 3;
+                s->radio_station = (s->radio_station + 1) % 4;
                 audio_set_radio_station(s->radio_station, s->data_dir);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (in->part_prev) {
+                s->radio_station = (s->radio_station + 3) % 4;
+                audio_set_radio_station(s->radio_station, s->data_dir);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (in->swap_weapon_pressed && s->radio_station > 0) {
+                audio_skip_track();
                 audio_play_sfx(SFX_UI_TICK);
             }
         }
@@ -2166,6 +2233,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
 
     engine_vats_update(s, dt);
     engine_update_grenades(s, dt);
+    companion_update_ai(s, dt);
 
     int interacted = 0;
     if (in->swap_weapon_pressed) engine_swap_weapon(s);
@@ -2300,6 +2368,27 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             else if (p->station_kind == 2) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "HACKED: %.18s" : "HACK: %.20s", p->label);
             else snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CRAFT: %.20s", p->label);
             break;
+        }
+    }
+    if (!s->interact_prompt[0]) {
+        for (int i = 0; i < s->prop_count; i++) {
+            const WorldProp *p = &s->props[i];
+            if (p->kind != 7 || engine_dist3(s->player_pos, p->pos) > 2.8f) continue;
+            if (p->style == 10) { snprintf(s->interact_prompt, sizeof(s->interact_prompt), "PLAY SLOTS: %.18s", p->label); break; }
+            if (p->style == 14) { snprintf(s->interact_prompt, sizeof(s->interact_prompt), "PLAY ROULETTE: %.16s", p->label); break; }
+            if (p->style == 7)  {
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt),
+                         s->current_interior == INT_SALOON ? "PLAY CARAVAN: %.16s" : "PLAY BLACKJACK: %.14s", p->label);
+                break;
+            }
+        }
+    }
+    if (!s->interact_prompt[0]) {
+        for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+            if (s->companions[ci].recruited && engine_dist3(s->player_pos, s->companions[ci].pos) <= 2.8f) {
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "WHEEL: %s", companion_name(ci));
+                break;
+            }
         }
     }
     if (!s->interact_prompt[0]) {

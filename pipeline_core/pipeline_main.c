@@ -61,7 +61,7 @@ void fnv_default_options(PipelineOptions *opts) {
     opts->enable_mipmaps = 1;
     opts->enable_sharpen = 1;
     opts->skip_non_diffuse = 1;
-    opts->decimation_pct = 70;
+    opts->decimation_pct = 85; /* High-detail retail fidelity; <=3,800-tri meshes stay 100% lossless! */
     opts->audio_sample_rate = 44100; /* MPEG-1 Layer III required by PSP 333 MHz Media Engine (sceMp3) */
     opts->audio_bitrate_kbps = 96;
     opts->audio_limit = 0;
@@ -509,11 +509,12 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
         memset(&ns, 0, sizeof(ns));
         int mesh_keep = c->opts->decimation_pct;
         if ((strstr(rel_pmdl, "characters") || strstr(rel_pmdl, "armor") ||
-             strstr(rel_pmdl, "weapons") || strstr(rel_pmdl, "creatures")) && mesh_keep < 80) {
-            mesh_keep = 80;
+             strstr(rel_pmdl, "weapons") || strstr(rel_pmdl, "creatures")) && mesh_keep < 95) {
+            mesh_keep = 95;
         } else if ((strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "landscape") ||
-                    strstr(rel_pmdl, "rocks")) && mesh_keep < 70) {
-            mesh_keep = 70;
+                    strstr(rel_pmdl, "rocks") || strstr(rel_pmdl, "furniture") ||
+                    strstr(rel_pmdl, "plants") || strstr(rel_pmdl, "trees")) && mesh_keep < 85) {
+            mesh_keep = 85;
         }
         int r = nif_convert_to_pmdl(spath, out_pmdl, mesh_keep, &ns);
         if (r == 0) {
@@ -532,19 +533,22 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                    strstr(rel_pmdl, "shoe") || strstr(rel_pmdl, "glasses") ||
                                    strstr(rel_pmdl, "pipboy") || strstr(rel_pmdl, "collar") ||
                                    strstr(rel_pmdl, "hat") || strstr(rel_pmdl, "helmet") ||
-                                   strstr(rel_pmdl, "hair") || strstr(rel_pmdl, "eye") ||
-                                   strstr(rel_pmdl, "teeth") || strstr(rel_pmdl, "mouth") ||
-                                   strstr(rel_pmdl, "arm.") || strstr(rel_pmdl, "leg.") ||
-                                   strstr(rel_pmdl, "sleeve") || strstr(rel_pmdl, "pauldron") ||
-                                   strstr(rel_pmdl, "goggle") || strstr(rel_pmdl, "mask") ||
-                                   strstr(rel_pmdl, "scarf") || strstr(rel_pmdl, "pouch") ||
-                                   strstr(rel_pmdl, "holster") || strstr(rel_pmdl, "addon") ||
-                                   strstr(rel_pmdl, "backpack") || strstr(rel_pmdl, "vest") ||
-                                   strstr(rel_pmdl, "skirt") || strstr(rel_pmdl, "belt"));
+                                   strstr(rel_pmdl, "hair") || strstr(rel_pmdl, "eye.") ||
+                                   strstr(rel_pmdl, "eyelash") || strstr(rel_pmdl, "teeth") ||
+                                   strstr(rel_pmdl, "mouth") || strstr(rel_pmdl, "arm.") ||
+                                   strstr(rel_pmdl, "leg.") || strstr(rel_pmdl, "sleeve") ||
+                                   strstr(rel_pmdl, "pauldron") || strstr(rel_pmdl, "goggle") ||
+                                   strstr(rel_pmdl, "mask") || strstr(rel_pmdl, "scarf") ||
+                                   strstr(rel_pmdl, "pouch") || strstr(rel_pmdl, "holster") ||
+                                   strstr(rel_pmdl, "addon") || strstr(rel_pmdl, "backpack") ||
+                                   strstr(rel_pmdl, "vest") || strstr(rel_pmdl, "skirt") ||
+                                   strstr(rel_pmdl, "belt"));
 
                 if (strstr(rel_pmdl, "headhuman") || (strstr(rel_pmdl, "characters/head/") && strstr(rel_pmdl, "head"))) {
                     bucket = 6; tag = "HEAD";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") || strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot"))) {
+                } else if (!is_bad_part && (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") ||
+                                            strstr(rel_pmdl, "eyebot") || strstr(rel_pmdl, "cyberdog") ||
+                                            strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot"))) {
                     bucket = 1; tag = "CREA";
                 } else if (!is_bad_part &&
                            (strstr(rel_pmdl, "outfitm") || strstr(rel_pmdl, "vault21") ||
@@ -552,17 +556,27 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                             strstr(rel_pmdl, "benny_suit") || strstr(rel_pmdl, "upperbody") ||
                             (strstr(rel_pmdl, "armor/") && strstr(rel_pmdl, "m.pmdl")))) {
                     bucket = 0; tag = "CHAR";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_"))) {
-                    bucket = 2; tag = "ARCH";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks") || strstr(rel_pmdl, "trees") || strstr(rel_pmdl, "plants"))) {
-                    bucket = 3; tag = "ROCK";
                 } else if (!is_bad_part && strstr(rel_pmdl, "weapons")) {
                     bucket = 5; tag = "WEAP";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "plants") || strstr(rel_pmdl, "cactus") ||
+                                            strstr(rel_pmdl, "yucca") || strstr(rel_pmdl, "joshua") ||
+                                            strstr(rel_pmdl, "trees"))) {
+                    bucket = 7; tag = "FLORA";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "furniture") || strstr(rel_pmdl, "vigortester") ||
+                                            strstr(rel_pmdl, "slotmachine") || strstr(rel_pmdl, "blackjack") ||
+                                            strstr(rel_pmdl, "saloonbar") || strstr(rel_pmdl, "desk") ||
+                                            strstr(rel_pmdl, "bed") || strstr(rel_pmdl, "table") ||
+                                            strstr(rel_pmdl, "chair") || strstr(rel_pmdl, "shelf"))) {
+                    bucket = 8; tag = "FURN";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture") || strstr(rel_pmdl, "dungeons") || strstr(rel_pmdl, "nv_"))) {
+                    bucket = 2; tag = "ARCH";
+                } else if (!is_bad_part && (strstr(rel_pmdl, "landscape") || strstr(rel_pmdl, "rocks"))) {
+                    bucket = 3; tag = "ROCK";
                 } else if (!is_bad_part) {
                     bucket = 4; tag = "PROP";
                 }
                 if (bucket >= 0 && tag) {
-                    uint32_t cap = (bucket == 0 || bucket == 2) ? 96u : 64u;
+                    uint32_t cap = (bucket == 0 || bucket == 2) ? 128u : 64u;
                     if (c->cat_written[bucket] < cap) {
                         fprintf(c->mdl_cat, "%s %s\n", tag, rel_pmdl);
                         c->cat_written[bucket]++;
@@ -712,7 +726,7 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(src_mdl_b, sizeof(src_mdl_b), "%s/meshes", stage_dir);
     snprintf(mdl_cat_path, sizeof(mdl_cat_path), "%s/model_catalog.txt", data_out);
     FILE *mdl_cat = fopen(mdl_cat_path, "w");
-    uint32_t mdl_cat_n[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    uint32_t mdl_cat_n[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     convert_nif_tree(src_mdl_a, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
     convert_nif_tree(src_mdl_b, mdl_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
     if (mdl_cat) fclose(mdl_cat);
@@ -735,24 +749,49 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
              stats->esm_parsed, stats->cells, stats->quests, stats->npcs);
     fnv_emit_stage("world", "done", esm_msg);
 
-    /* Stage 5: Audio Optimization (parallel, -nostdin, 15s watchdog timeout, skip-existing) */
+    /* Stage 5: Audio Optimization — prioritize original Radio Songs & Ambient Music FIRST (exempt from audio_limit!) */
     if (fnv_is_cancelled()) {
         fnv_emit_log("Build cancelled by user.");
         return 130;
     }
-    fnv_emit_progress(84, "Cataloging & optimizing audio assets...");
-    fnv_emit_stage("audio", "active", "Scanning sound/ and music/...");
+    fnv_emit_progress(84, "Cataloging & optimizing original Radio, Music, SFX & Voice assets...");
+    fnv_emit_stage("audio", "active", "Prioritizing original Radio New Vegas & Mojave Music...");
     char src_snd_a[2048], src_mus_a[2048], src_snd_b[2048], src_mus_b[2048];
-    char dst_snd[2048], dst_mus[2048];
-    snprintf(src_snd_a, sizeof(src_snd_a), "%s/sound", data_dir);
-    snprintf(src_mus_a, sizeof(src_mus_a), "%s/music", data_dir);
+    char src_songs_a[2048], src_songs_b[2048];
+    char dst_snd[2048], dst_mus[2048], dst_songs[2048];
+    /* Case-insensitive Sound / Music discovery (Windows/macOS/Linux Steam Data/ folders!) */
+    if (!find_file_ci(data_dir, "Sound", src_snd_a, sizeof(src_snd_a))) {
+        snprintf(src_snd_a, sizeof(src_snd_a), "%s/sound", data_dir);
+    }
+    if (!find_file_ci(data_dir, "Music", src_mus_a, sizeof(src_mus_a))) {
+        snprintf(src_mus_a, sizeof(src_mus_a), "%s/music", data_dir);
+    }
     snprintf(src_snd_b, sizeof(src_snd_b), "%s/sound", stage_dir);
     snprintf(src_mus_b, sizeof(src_mus_b), "%s/music", stage_dir);
+    if (!find_file_ci(src_snd_a, "songs", src_songs_a, sizeof(src_songs_a))) {
+        snprintf(src_songs_a, sizeof(src_songs_a), "%s/songs", src_snd_a);
+    }
+    if (!find_file_ci(src_snd_b, "songs", src_songs_b, sizeof(src_songs_b))) {
+        snprintf(src_songs_b, sizeof(src_songs_b), "%s/songs", src_snd_b);
+    }
     snprintf(dst_snd, sizeof(dst_snd), "%s/sound", data_out);
     snprintf(dst_mus, sizeof(dst_mus), "%s/music", data_out);
-    const char *aud_srcs[4] = { src_snd_a, src_mus_a, src_snd_b, src_mus_b };
-    const char *aud_dsts[4] = { dst_snd, dst_mus, dst_snd, dst_mus };
-    audio_optimize_roots(aud_srcs, aud_dsts, 4,
+    snprintf(dst_songs, sizeof(dst_songs), "%s/sound/songs", data_out);
+
+    /* Pass 5a: ALWAYS process 100% of original Radio New Vegas / Mojave Music / Inon Zur Score FIRST (no audio_limit!) */
+    const char *prio_srcs[4] = { src_songs_a, src_songs_b, src_mus_a, src_mus_b };
+    const char *prio_dsts[4] = { dst_songs, dst_songs, dst_mus, dst_mus };
+    audio_optimize_roots(prio_srcs, prio_dsts, 4,
+                         opts->audio_sample_rate,
+                         opts->audio_bitrate_kbps,
+                         opts->enable_audio_transcode,
+                         0, /* Unlimited for original Radio & Music! */
+                         stats);
+
+    /* Pass 5b: Process remaining Sound SFX & NPC Voice Acting (skipping already-copied songs!) */
+    const char *rest_srcs[2] = { src_snd_a, src_snd_b };
+    const char *rest_dsts[2] = { dst_snd, dst_snd };
+    audio_optimize_roots(rest_srcs, rest_dsts, 2,
                          opts->audio_sample_rate,
                          opts->audio_bitrate_kbps,
                          opts->enable_audio_transcode,

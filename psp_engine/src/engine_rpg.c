@@ -220,7 +220,9 @@ void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part) {
     float mult = (s->player_stats.difficulty == 2) ? 1.75f :
                  ((s->player_stats.difficulty == 1) ? 1.35f : 1.0f);
     int scaled = (int)((float)raw_damage * mult + 0.5f);
-    int dmg = fnv_calc_damage_after_dt_dr(scaled, &s->player_stats, part, 0);
+    FnvActorStats eff_st = s->player_stats;
+    if (companion_has_perk(s, COMP_CASS)) eff_st.dt += 2; /* Cass Whiskey Rose +2 DT! */
+    int dmg = fnv_calc_damage_after_dt_dr(scaled, &eff_st, part, 0);
     s->player_stats.hp -= dmg;
     s->player_hurt_flash = 0.28f;
     int crippled = fnv_apply_limb_damage(&s->player_stats, part, dmg * 2);

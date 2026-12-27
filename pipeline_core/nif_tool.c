@@ -531,8 +531,10 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     }
     *bounds_radius = sqrtf(max_r2);
 
-    /* Fast path when no decimation requested and vertex count fits 16-bit indices */
-    if (keep_pct >= 99 && src->vert_count <= 65000u) {
+    /* Lossless high-detail fast path (v0.14.0): preserve 100% of original retail FNV geometry,
+     * UVs, normals, skin weights & submeshes for all PSP-budget meshes (<= 2,800 verts / <= 3,800 tris)
+     * so characters, heads, weapons, Securitrons, flora, furniture & buildings stay razor-sharp! */
+    if ((keep_pct >= 99 || (src->vert_count <= 2800u && src->idx_count <= 11400u)) && src->vert_count <= 65000u) {
         *out_v = (FnvPspVertex *)malloc(src->vert_count * sizeof(FnvPspVertex));
         memcpy(*out_v, src->verts, src->vert_count * sizeof(FnvPspVertex));
         if (src->has_weights && src->weights) {
@@ -1454,8 +1456,13 @@ int nif_convert_to_pmdl(const char *nif_path,
         FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES];
         uint32_t out_sub_n = 0;
         float center[3] = { 0, 0, 0 }, radius = 1.0f;
-        /* Keep humanoid body meshes high-resolution (>=88%) to prevent inner-thigh/cuff clustering welds! */
-        int eff_keep = (is_human_body_nif && keep_pct < 88) ? 88 : keep_pct;
+        /* Keep humanoid body & weapon meshes near-lossless (>=95%) to preserve retail silhouette & prevent welds! */
+        int eff_keep = (is_human_body_nif && keep_pct < 95) ? 95 : keep_pct;
+        if (eff_keep < 85 && (strstr(nif_path, "weapons") || strstr(nif_path, "Weapons") ||
+                              strstr(nif_path, "creatures") || strstr(nif_path, "Creatures") ||
+                              strstr(nif_path, "head") || strstr(nif_path, "Head"))) {
+            eff_keep = 95;
+        }
         decimate_mesh(&accum, eff_keep, &out_v, &out_w, &out_vc, &out_i, &out_ic,
                       out_subs, &out_sub_n, center, &radius);
 

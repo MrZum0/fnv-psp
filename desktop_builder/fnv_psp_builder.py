@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.13.5"
+VERSION = "0.14.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -146,7 +146,7 @@ class FnvPspBuilderApp:
         self.var_sharpen = tk.BooleanVar(value=True)
         self.var_skip_nondiff = tk.BooleanVar(value=True)
         self.var_swizzle = tk.BooleanVar(value=True)
-        self.var_decimate = tk.IntVar(value=70)
+        self.var_decimate = tk.IntVar(value=85)
         self.var_audio_enc = tk.BooleanVar(value=True)
         self.var_audio_rate = tk.IntVar(value=44100)
         self.var_audio_br = tk.IntVar(value=96)
@@ -452,26 +452,24 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.13.5 (PSP MEDIA ENGINE AUDIO/VOX + VFPU SKINNING + 4-LAYER LAND) ===\n"
-            "  * ZERO-FPS-Drop PSP 333 MHz Media Engine Hardware Audio & Video (sceMp3 + sceMpeg):\n"
-            "    Offloads Radio New Vegas, Mojave Music Radio, Inon Zur Ambient Score & retail NPC\n"
-            "    Voice Acting to PSP's secondary 333 MHz Media Engine (44.1 kHz MPEG-1 CBR MP3) with\n"
-            "    automatic volume ducking, RAM-cached retail PCM WAV SFX (9 gameplay slots), pure-\n"
-            "    integer LUT mixer (ZERO libm calls, locked 30 FPS!), and sceMpeg cutscene support.\n"
-            "  * VFPU NiSkinInstance 2-Bone Skinning, .kf State Machine & Final Player Mesh Fixes:\n"
-            "    Parses real NiSkinData bone weights + Allegrex VFPU 4x4 matrix skinning (lv.q/vtfm4.q),\n"
-            "    Layer 4 impossible-edge triangle pruner, wrist-locked Pip-Boy 3000 & multi-clip .panm\n"
-            "    cross-fade state machine (eliminates groin seam split & chicken-wing arms!).\n"
-            "  * Multi-Material Retail .pmdl Architecture & Live 4-Layer LAND Terrain:\n"
-            "    Per-submesh BSShaderTextureSet diffuse extraction for retail .pmdl buildings + live\n"
-            "    FalloutNV.esm mojave_land.plnd elevation blending & 4-layer splat terrain.\n"
-            "  * v0.13.0 Core RPG Systems: Doc Mitchell CharGen (SPECIAL/Tags/8 Traits), Lockpicking,\n"
-            "    RobCo Terminal Hacking, Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods,\n"
-            "    Thrown Explosives, Melee/Unarmed V.A.T.S., Crime/Karma/Pickpocket & Faction Disguises.\n\n"
+            "=== IMPLEMENTED IN v0.14.0 (RIGGING/MODEL/RADIO FIXES + COMPANIONS + CASINOS + 26 QUESTS) ===\n"
+            "  * Fixed Character Rigging, Sizing & Lossless Original Retail Models:\n"
+            "    Measured exact outer-arm angle (eliminating waist-crossed arm wings!), fixed calf/boot\n"
+            "    preservation & torso width clamping (true human proportions!), added lossless retail\n"
+            "    NIF pass-through (<=2,800 verts) and bound real retail weapons, cacti, furniture & buildings!\n"
+            "  * Fixed Original Retail FNV Radio Music (333 MHz PSP Media Engine sceMp3):\n"
+            "    Always fast-copies retail 44.1 kHz stereo MPEG-1 MP3s (up to 320 kbps, even without\n"
+            "    ffmpeg!), skips 22 kHz _mono tabletop duplicates, prioritizes Sound/songs/ + Music/\n"
+            "    first, adds Black Mountain Radio (4 stations + [TRI] Skip Track) & official sceMp3!\n"
+            "  * All 8 Iconic Companions + 8-Slice PSP Companion Wheel: Boone, ED-E, Veronica, Cass,\n"
+            "    Arcade, Raul, Lily & Rex with 1-humanoid + 1-nonhumanoid slot rules, active perks,\n"
+            "    combat AI, mobile Workbench/Repair specialties & personal loyalty quests.\n"
+            "  * Playable Casino Gambling & 3-Lane Caravan: Blackjack, Roulette & Slots (with FNV Luck\n"
+            "    bias, comp rewards & casino bans) + full 3-lane Caravan card game (Jack/Queen/King).\n"
+            "  * 26 Total Playable Quests & Save v6: Added 14 flagship Mojave side quests & Vaults\n"
+            "    (Volare!, Still in the Dark, Beyond the Beef, G.I. Blues, Three-Card Bounty, Oh My Papa,\n"
+            "    Legend of the Star, Vaults 3/11/19/22/34, ED-E My Love & Remember to Forget).\n\n"
             "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.14.0] 1:1 Companions, Casinos, Caravan & 25+ Side Quests: All 8 companions (Boone,\n"
-            "            ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) + 8-slice PSP Companion Wheel;\n"
-            "            Blackjack, Roulette, Slots & 3-lane Caravan; 25+ side quests & Vaults 3/11/19/22/34.\n"
             "  [v0.15.0] 1:1 Living Mojave, Act II-III Campaign & 4 Faction Endings: 24h Day/Night,\n"
             "            Wait/Sleep, Flashlight, Weather, Swimming & Radiant AI; complete NCR/Legion/\n"
             "            House/Yes Man alliances; Second Battle of Hoover Dam (4 endings) + Slideshow.\n"
