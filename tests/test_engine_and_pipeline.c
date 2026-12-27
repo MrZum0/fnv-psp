@@ -455,7 +455,7 @@ static void test_v10_retail_models_catalog_and_opaque_textures(const char *data_
 static void test_v13_below_foot_shard_sanitizer_and_minigames(void) {
     /* 1. Prove 3-Layer Character Mesh Sanitizer deletes 100% of below-foot blue shards! */
     const char *dir = "/tmp/fnv_v13_shard_test";
-    (void)system("mkdir -p /tmp/fnv_v13_shard_test/meshes/armor/vault21");
+    assert(system("mkdir -p /tmp/fnv_v13_shard_test/meshes/armor/vault21") == 0);
     const char *pmdl_path = "/tmp/fnv_v13_shard_test/meshes/armor/vault21/vault21m.pmdl";
 
     /* Build synthetic Gamebryo-scale humanoid mesh (boots at Y=0, collar at Y=112, T-pose arms)
