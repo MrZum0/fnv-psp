@@ -317,8 +317,29 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     if (!v || !idx) { free(v); free(idx); fclose(fp); return -1; }
     int ok = (fread(v, sizeof(FnvPspVertex), mh.vertex_count, fp) == mh.vertex_count &&
               fread(idx, sizeof(uint16_t), mh.index_count, fp) == mh.index_count);
+
+    /* Optional v0.13.5 trailing per-vertex NiSkinData weights & multi-material submeshes! */
+    FnvPspSkinWeight *sw = NULL;
+    uint32_t sub_cnt = 0;
+    FnvPspSubmesh subs[FNVPSP_MAX_SUBMESHES];
+    memset(subs, 0, sizeof(subs));
+    if (ok && (mh.flags & FNVPSP_PMDL_FLAG_SKINNED)) {
+        sw = (FnvPspSkinWeight *)malloc(mh.vertex_count * sizeof(FnvPspSkinWeight));
+        if (sw && fread(sw, sizeof(FnvPspSkinWeight), mh.vertex_count, fp) != mh.vertex_count) {
+            free(sw);
+            sw = NULL;
+        }
+    }
+    if (ok && (mh.flags & FNVPSP_PMDL_FLAG_MULTIMAT)) {
+        uint32_t sc = 0;
+        if (fread(&sc, sizeof(uint32_t), 1, fp) == 1 && sc > 0 && sc <= FNVPSP_MAX_SUBMESHES) {
+            if (fread(subs, sizeof(FnvPspSubmesh), sc, fp) == sc) {
+                sub_cnt = sc;
+            }
+        }
+    }
     fclose(fp);
-    if (!ok) { free(v); free(idx); return -1; }
+    if (!ok) { free(v); free(idx); free(sw); return -1; }
 
     int slot = s->model_count++;
     LoadedModel *m = &s->models[slot];
@@ -328,7 +349,14 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->hdr = mh;
     m->verts = v;
     m->indices = idx;
+    m->skin_weights = sw;
+    m->has_real_skin = (sw != NULL) ? 1 : 0;
     m->tex_slot = -1;
+    m->submesh_count = (uint8_t)sub_cnt;
+    for (uint32_t si = 0; si < sub_cnt; si++) {
+        m->submeshes[si] = subs[si];
+        m->submesh_tex[si] = -1;
+    }
 
     /* Compute exact vertex AABB + robust symmetry & torso-mass check (immune to floating shoe dots!) */
     m->bounds_min[0] = m->bounds_max[0] = v[0].x;
@@ -526,6 +554,42 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
             free(vused);
         }
 
+        /* Layer 4 (v0.13.5): Impossible-Edge & Extreme-Silhouette-Outlier Triangle Pruner!
+         * Eliminates spiky stretched cross-limb clustering triangles & floating sleeve scraps! */
+        {
+            float c_minx = 1e9f, c_maxx = -1e9f, c_miny = 1e9f, c_maxy = -1e9f, c_minz = 1e9f, c_maxz = -1e9f;
+            for (uint32_t t = 0; t < ic; t++) {
+                const FnvPspVertex *vp = &v[idx[t]];
+                if (vp->x < c_minx) c_minx = vp->x;
+                if (vp->x > c_maxx) c_maxx = vp->x;
+                if (vp->y < c_miny) c_miny = vp->y;
+                if (vp->y > c_maxy) c_maxy = vp->y;
+                if (vp->z < c_minz) c_minz = vp->z;
+                if (vp->z > c_maxz) c_maxz = vp->z;
+            }
+            float sp_y = c_maxy - c_miny;
+            float mid_x = 0.5f * (c_minx + c_maxx);
+            float mid_z = 0.5f * (c_minz + c_maxz);
+            if (sp_y > 1e-4f) {
+                float max_e2 = (sp_y * 0.38f) * (sp_y * 0.38f);
+                float max_dx = sp_y * 0.88f;
+                float max_dz = sp_y * 0.44f;
+                uint32_t write_ic = 0;
+                for (uint32_t t = 0; t + 2 < ic; t += 3) {
+                    uint16_t a = idx[t], b = idx[t + 1], c = idx[t + 2];
+                    const FnvPspVertex *va = &v[a], *vb = &v[b], *vc_p = &v[c];
+                    if (fabsf(va->x - mid_x) > max_dx || fabsf(vb->x - mid_x) > max_dx || fabsf(vc_p->x - mid_x) > max_dx) continue;
+                    if (fabsf(va->z - mid_z) > max_dz || fabsf(vb->z - mid_z) > max_dz || fabsf(vc_p->z - mid_z) > max_dz) continue;
+                    float e0 = (va->x - vb->x)*(va->x - vb->x) + (va->y - vb->y)*(va->y - vb->y) + (va->z - vb->z)*(va->z - vb->z);
+                    float e1 = (vb->x - vc_p->x)*(vb->x - vc_p->x) + (vb->y - vc_p->y)*(vb->y - vc_p->y) + (vb->z - vc_p->z)*(vb->z - vc_p->z);
+                    float e2 = (vc_p->x - va->x)*(vc_p->x - va->x) + (vc_p->y - va->y)*(vc_p->y - va->y) + (vc_p->z - va->z)*(vc_p->z - va->z);
+                    if (e0 > max_e2 || e1 > max_e2 || e2 > max_e2) continue;
+                    idx[write_ic++] = a; idx[write_ic++] = b; idx[write_ic++] = c;
+                }
+                if (write_ic >= 24u) ic = write_ic;
+            }
+        }
+
         /* Layer 3: Commit compacted index_count & recompute exact tight AABB strictly from active vertices! */
         mh.index_count = ic;
         m->hdr.index_count = ic;
@@ -601,23 +665,22 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         }
     }
 
-    /* Pre-bake static de-T-posed resting vertices ONCE on load using the exact same Rust skinning pass! */
-    if (!m->is_sliver && is_body_mesh && m->is_tpose && mh.vertex_count <= 4096u) {
-        m->rest_verts = (FnvPspVertex *)malloc(mh.vertex_count * sizeof(FnvPspVertex));
-        if (m->rest_verts) {
-            RsSkinParams sp;
-            sp.min_y = m->bounds_min[1];
-            sp.span_y = ey;
-            sp.cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
-            sp.cz = 0.5f * (m->bounds_min[2] + m->bounds_max[2]);
-            sp.half_x = 0.5f * ex;
-            sp.is_tpose = 1;
-            sp.c_ll = 1.0f; sp.s_ll = 0.0f;
-            sp.c_rl = 1.0f; sp.s_rl = 0.0f;
-            sp.c_la = 1.0f; sp.s_la = 0.0f;
-            /* Negative s_ra pitches right forearm FORWARD in PSP -Z space to grip weapon cleanly! */
-            sp.c_ra = 0.84f; sp.s_ra = -0.54f;
-            fnv_rs_skin_pmdl_verts(v, m->rest_verts, mh.vertex_count, &sp);
+    /* Ensure every valid humanoid body mesh has smooth 2-bone VFPU skin weights
+     * (either real retail NiSkinData weights OR smooth anatomical weights for older .pmdl builds!) */
+    if (!m->is_sliver && is_body_mesh) {
+        if (!m->skin_weights) {
+            assets_generate_anatomical_weights(m);
+        }
+        /* Pre-bake static de-T-posed resting vertices ONCE on load using exact VFPU 2-bone LBS! */
+        if (m->skin_weights && mh.vertex_count <= 4096u) {
+            m->rest_verts = (FnvPspVertex *)malloc(mh.vertex_count * sizeof(FnvPspVertex));
+            if (m->rest_verts) {
+                ActorPose rest_p;
+                memset(&rest_p, 0, sizeof(rest_p));
+                float bms[FNVPSP_SKIN_BONES][16];
+                anim_build_humanoid_bones(m, &rest_p, 1, bms, NULL, NULL);
+                anim_vfpu_skin_mesh(v, m->skin_weights, m->rest_verts, mh.vertex_count, bms);
+            }
         }
     }
 
@@ -631,6 +694,13 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
             m->tex_slot = s->world_tex_slot;
         }
     }
+    /* Upload per-submesh textures for multi-material retail buildings & interiors! */
+    for (uint8_t si = 0; si < m->submesh_count; si++) {
+        if (m->submeshes[si].texture_name[0]) {
+            m->submesh_tex[si] = upload_ptex_rel(s, m->submeshes[si].texture_name, m->submeshes[si].texture_name);
+        }
+        if (m->submesh_tex[si] < 0) m->submesh_tex[si] = m->tex_slot;
+    }
 
     s->manifest.has_custom_pmdl = 1;
     s->manifest.custom_pmdl_verts += mh.vertex_count;
@@ -641,6 +711,88 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         s->manifest.world_models_loaded++;
     }
     return slot;
+}
+
+/*
+ * Generate smooth, tear-free 2-bone anatomical skin weights for humanoid .pmdl meshes
+ * that predate v0.13.5 NiSkinData weight export (eliminates groin split & pinched chest!).
+ */
+void assets_generate_anatomical_weights(LoadedModel *m) {
+    if (!m || !m->verts || m->hdr.vertex_count == 0) return;
+    uint32_t vc = m->hdr.vertex_count;
+    FnvPspSkinWeight *sw = (FnvPspSkinWeight *)malloc(vc * sizeof(FnvPspSkinWeight));
+    if (!sw) return;
+
+    float min_y  = m->bounds_min[1];
+    float span_y = m->bounds_max[1] - min_y;
+    if (span_y < 1e-4f) span_y = 1.0f;
+    float cx     = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
+    float half_x = 0.5f * (m->bounds_max[0] - m->bounds_min[0]);
+    if (half_x < 1e-4f) half_x = 0.25f * span_y;
+
+    float sh_x = span_y * 0.165f;
+    if (m->is_tpose) {
+        float alt = half_x * 0.29f;
+        if (alt > sh_x) sh_x = alt;
+        if (sh_x > half_x * 0.36f) sh_x = half_x * 0.36f;
+    }
+    float sh_blend  = m->is_tpose ? (half_x * 0.11f) : (span_y * 0.06f);
+    float elb_x     = sh_x + (half_x - sh_x) * 0.42f;
+    float groin_pad = span_y * 0.060f;
+
+    for (uint32_t i = 0; i < vc; i++) {
+        float ny = (m->verts[i].y - min_y) / span_y;
+        float dx = m->verts[i].x - cx;
+        float adx = fabsf(dx);
+        uint8_t b0 = 1, b1 = 1, w0 = 255, w1 = 0;
+
+        if (ny < 0.45f) {
+            /* Legs: smooth pelvis blend across midline (adx < groin_pad) -> ZERO crotch seam ripping! */
+            float wy = (0.45f - ny) / 0.10f;
+            if (wy > 1.0f) wy = 1.0f;
+            float wx = (groin_pad > 1e-4f) ? (adx / groin_pad) : 1.0f;
+            if (wx > 1.0f) wx = 1.0f;
+            float w_leg = wy * wx;
+            uint8_t leg_b = (dx < 0.0f) ? 2u : 3u;
+            int il = (int)lrintf(w_leg * 255.0f);
+            if (il < 0) il = 0;
+            if (il > 255) il = 255;
+            b0 = leg_b; b1 = 0u; w0 = (uint8_t)il; w1 = (uint8_t)(255 - il);
+        } else if (m->is_tpose && ny > 0.70f && adx > sh_x) {
+            /* T-posed outstretched arms: clean shoulder ramp -> upper arm -> forearm/wrist */
+            int is_l = (dx < 0.0f);
+            uint8_t u_b = is_l ? 4u : 5u;
+            uint8_t f_b = is_l ? 6u : 7u;
+            if (adx < sh_x + sh_blend) {
+                float wa = (sh_blend > 1e-4f) ? ((adx - sh_x) / sh_blend) : 1.0f;
+                int ia = (int)lrintf(wa * 255.0f);
+                if (ia < 0) ia = 0;
+                if (ia > 255) ia = 255;
+                b0 = u_b; b1 = 1u; w0 = (uint8_t)ia; w1 = (uint8_t)(255 - ia);
+            } else if (adx < elb_x) {
+                b0 = u_b; b1 = u_b; w0 = 255; w1 = 0;
+            } else {
+                float wf = (adx - elb_x) / (fmaxf(half_x - elb_x, 1e-4f) * 0.25f);
+                if (wf > 1.0f) wf = 1.0f;
+                int ifa = (int)lrintf(wf * 255.0f);
+                if (ifa < 0) ifa = 0;
+                if (ifa > 255) ifa = 255;
+                b0 = f_b; b1 = u_b; w0 = (uint8_t)ifa; w1 = (uint8_t)(255 - ifa);
+            }
+        } else if (!m->is_tpose && ny > 0.48f && adx > sh_x) {
+            int is_l = (dx < 0.0f);
+            uint8_t u_b = is_l ? 4u : 5u;
+            uint8_t f_b = is_l ? 6u : 7u;
+            if (ny < 0.67f) { b0 = f_b; b1 = u_b; w0 = 220; w1 = 35; }
+            else            { b0 = u_b; b1 = 1u;  w0 = 210; w1 = 45; }
+        } else if (ny < 0.56f) {
+            b0 = 0u; b1 = 1u; w0 = 160; w1 = 95;
+        }
+        sw[i].b0 = b0; sw[i].b1 = b1; sw[i].w0 = w0; sw[i].w1 = w1;
+    }
+
+    free(m->skin_weights);
+    m->skin_weights = sw;
 }
 
 static void cat_push_str(char arr[][96], int *count, int max_count, const char *val, int prioritize) {
@@ -1246,6 +1398,21 @@ void assets_preload_core_models(EngineState *s) {
     s->cached_sec_slot     = m_sec;
     s->cached_crea_slot    = (m_crea >= 0) ? m_crea : s->cached_raider_slot;
 
+    s->cached_arch_count = 0;
+    for (int i = 0; i < s->catalog.arch_count && s->cached_arch_count < 4; i++) {
+        int sl = assets_load_pmdl_cached(s, s->catalog.arch_models[i]);
+        if (sl >= 0 && !s->models[sl].is_sliver) {
+            const LoadedModel *am = &s->models[sl];
+            float ax = am->bounds_max[0] - am->bounds_min[0];
+            float ay = am->bounds_max[1] - am->bounds_min[1];
+            float az = am->bounds_max[2] - am->bounds_min[2];
+            float mx = (ax > az) ? ax : az;
+            /* Only accept volumetric 3D structures (reject flat wall panels / signboards / floor tiles!) */
+            if (mx > 1e-3f && ay >= mx * 0.25f && ax >= mx * 0.35f && az >= mx * 0.35f && am->hdr.index_count >= 90u) {
+                s->cached_arch_slots[s->cached_arch_count++] = sl;
+            }
+        }
+    }
     s->cached_rock_count = 0;
     for (int i = 0; i < s->catalog.rock_count && s->cached_rock_count < 3; i++) {
         int sl = assets_load_pmdl_cached(s, s->catalog.rock_models[i]);
@@ -1299,12 +1466,12 @@ void assets_bind_character_models(EngineState *s) {
     }
 }
 
-/* Zero-disk-I/O world boulder model binding (crates always use crisp sculpted steel footlockers!) */
+/* Zero-disk-I/O world boulder & multi-material retail architecture binding! */
 void assets_bind_world_models(EngineState *s) {
     if (!s->data_dir[0] || s->in_interior) return;
     if (!s->core_models_preloaded) assets_preload_core_models(s);
 
-    int ri = 0;
+    int ri = 0, ai = 0;
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->model_idx >= 0) {
@@ -1313,6 +1480,15 @@ void assets_bind_world_models(EngineState *s) {
         }
         if (p->kind == 2 && p->label[0] == '\0' && s->cached_rock_count > 0) {
             p->model_idx = s->cached_rock_slots[ri++ % s->cached_rock_count];
+        } else if (p->kind == 0 && s->cached_arch_count > 0 && p->label[0] &&
+                   /* Keep enterable hero buildings w/ flush interactive doorways cleanly aligned;
+                    * bind real multi-material retail FNV .pmdl architecture to Mojave outpost buildings! */
+                   !strstr(p->label, "DOC MITCHELL") && !strstr(p->label, "PROSPECTOR") &&
+                   !strstr(p->label, "VIKKI") && !strstr(p->label, "TOPS") &&
+                   !strstr(p->label, "LUCKY") && !strstr(p->label, "DINKY") &&
+                   !strstr(p->label, "WALL") && !strstr(p->label, "MIRROR") &&
+                   !strstr(p->label, "DAM CREST")) {
+            p->model_idx = s->cached_arch_slots[ai++ % s->cached_arch_count];
         }
     }
 }

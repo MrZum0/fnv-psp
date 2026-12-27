@@ -157,10 +157,7 @@ static int mp3_is_psp_compatible(const char *path, int max_rate_hz, int max_bitr
     fclose(fp);
 
     static const int kBrMpeg1L3[16] = { 0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0 };
-    static const int kBrMpeg2L3[16] = { 0, 8,16,24,32,40,48,56, 64, 80, 96,112,128,144,160,0 };
     static const int kSrMpeg1[4]    = { 44100, 48000, 32000, 0 };
-    static const int kSrMpeg2[4]    = { 22050, 24000, 16000, 0 };
-    static const int kSrMpeg25[4]   = { 11025, 12000,  8000, 0 };
 
     for (; pos + 4 <= n; pos++) {
         if (buf[pos] != 0xFFu || (buf[pos + 1] & 0xE0u) != 0xE0u) continue;
@@ -169,17 +166,17 @@ static int mp3_is_psp_compatible(const char *path, int max_rate_hz, int max_bitr
         uint8_t br_idx = (buf[pos + 2] >> 4) & 0x0Fu;
         uint8_t sr_idx = (buf[pos + 2] >> 2) & 0x03u;
         uint8_t mode   = (buf[pos + 3] >> 6) & 0x03u; /* 3=Mono */
-        if (ver_id == 1u || layer != 1u || br_idx == 0u || br_idx == 15u || sr_idx == 3u) continue;
+        if (ver_id != 3u || layer != 1u || br_idx == 0u || br_idx == 15u || sr_idx == 3u) continue;
 
-        int br = (ver_id == 3u) ? kBrMpeg1L3[br_idx] : kBrMpeg2L3[br_idx];
-        int sr = (ver_id == 3u) ? kSrMpeg1[sr_idx] : ((ver_id == 2u) ? kSrMpeg2[sr_idx] : kSrMpeg25[sr_idx]);
+        /* PSP Media Engine (sceMp3) strictly requires MPEG-1 Layer III (32000 / 44100 / 48000 Hz)! */
+        int br = kBrMpeg1L3[br_idx];
+        int sr = kSrMpeg1[sr_idx];
         if (br <= 0 || sr <= 0) continue;
 
-        /* Allow direct pass-through when already mono (or low-bitrate <= max_br) & within sample rate */
-        int sr_ok = (sr <= max_rate_hz + 2000);
-        int br_ok = (br <= max_bitrate_kbps + 16);
-        int ch_ok = (mode == 3u || br <= max_bitrate_kbps);
-        return (sr_ok && br_ok && ch_ok) ? 1 : 0;
+        int sr_ok = (sr == 32000 || sr == 44100 || sr == 48000) && (sr <= max_rate_hz + 4000);
+        int br_ok = (br <= max_bitrate_kbps + 32);
+        (void)mode;
+        return (sr_ok && br_ok) ? 1 : 0;
     }
     return 0;
 }
@@ -301,9 +298,10 @@ static void collect_audio_cb(const char *name, int is_dir, uint64_t sz, uint64_t
     char *dot = strrchr(out_mp3, '.');
     if (dot) snprintf(dot, sizeof(out_mp3) - (size_t)(dot - out_mp3), ".mp3");
 
-    /* Resume-friendly: skip if already converted & newer than source */
+    /* Resume-friendly: skip ONLY if already valid MPEG-1 PSP Media Engine MP3 & newer than source! */
     if (fs_file_exists(out_mp3) && fs_file_size(out_mp3) > 0 &&
-        fs_file_mtime(out_mp3) >= mtime) {
+        fs_file_mtime(out_mp3) >= mtime &&
+        mp3_is_psp_compatible(out_mp3, c->sample_rate, c->bitrate_kbps)) {
         job_list_push(c->fast_jobs, spath, out_mp3, AUD_ACT_SKIP);
         (*c->total_queued)++;
         return;
@@ -469,7 +467,8 @@ static int spawn_ffmpeg_one(const char *ff_path,
         (char *)ff_path,
         "-nostdin", "-y", "-loglevel", "error", "-threads", "1",
         "-i", (char *)src_path,
-        "-vn", "-ac", "1", "-ar", (char *)rate_str, "-b:a", (char *)br_str,
+        "-vn", "-ac", "2", "-ar", (char *)rate_str, "-b:a", (char *)br_str,
+        "-write_xing", "0", "-id3v2_version", "0",
         "-compression_level", "7", "-f", "mp3",
         (char *)dst_mp3,
         NULL
@@ -498,8 +497,8 @@ static int spawn_ffmpeg_batch(const char *ff_path,
     }
 
     char map_strs[AUDIO_BATCH_SIZE][12];
-    /* Worst-case argv count: 7 base + 2*N inputs + 15*N outputs + 1 NULL */
-    char *argv[16 + AUDIO_BATCH_SIZE * 18];
+    /* Worst-case argv count: 7 base + 2*N inputs + 20*N outputs + 1 NULL */
+    char *argv[16 + AUDIO_BATCH_SIZE * 24];
     int argc = 0;
 
     argv[argc++] = (char *)ff_path;
@@ -521,11 +520,15 @@ static int spawn_ffmpeg_batch(const char *ff_path,
         argv[argc++] = map_strs[i];
         argv[argc++] = "-vn";
         argv[argc++] = "-ac";
-        argv[argc++] = "1";
+        argv[argc++] = "2";
         argv[argc++] = "-ar";
         argv[argc++] = (char *)rate_str;
         argv[argc++] = "-b:a";
         argv[argc++] = (char *)br_str;
+        argv[argc++] = "-write_xing";
+        argv[argc++] = "0";
+        argv[argc++] = "-id3v2_version";
+        argv[argc++] = "0";
         argv[argc++] = "-compression_level";
         argv[argc++] = "7";
         argv[argc++] = "-f";
@@ -687,6 +690,14 @@ int audio_optimize_roots(const char * const *src_roots,
                          int enable_ffmpeg,
                          int audio_limit,
                          PipelineStats *stats) {
+    /* Sony PSP hardware sceMp3 strictly requires MPEG-1 Layer III (32000/44100/48000 Hz) */
+    if (sample_rate < 32000) sample_rate = 44100;
+    if (bitrate_kbps < 64) bitrate_kbps = 96;
+
+    /* Sony PSP hardware sceMp3 strictly requires MPEG-1 Layer III (32000/44100/48000 Hz) */
+    if (sample_rate < 32000) sample_rate = 44100;
+    if (bitrate_kbps < 64) bitrate_kbps = 96;
+
     char ff_path[1024];
     ff_path[0] = '\0';
     int use_ff = (enable_ffmpeg && locate_ffmpeg(ff_path, sizeof(ff_path))) ? 1 : 0;
@@ -804,6 +815,220 @@ int audio_optimize_roots(const char * const *src_roots,
     job_list_free(&fast_jobs);
     job_list_free(&encode_jobs);
     return fnv_is_cancelled() ? -1 : 0;
+}
+
+/* ============================================================================
+ * v0.13.5 Audio Catalog Builder & Pre-Decoded 22 kHz Mono PCM SFX WAV Cache
+ * Indexes every retail Radio New Vegas, Mojave Music, Inon Zur Ambient,
+ * SFX (9 core slots) & NPC Voice file into data/audio_catalog.txt so PSP's
+ * 333 MHz Media Engine (sceMp3) & RAM SFX mixer play authentic FNV audio!
+ * ============================================================================ */
+
+typedef struct AudCatCtx {
+    const char *data_out;
+    FILE       *cat_fp;
+    uint32_t    rnv_n, moj_n, amb_n;
+    uint32_t    sfx_n[9];
+    char        sfx_src[9][2048];
+    uint32_t    vox_n[9];
+    uint32_t    total_written;
+} AudCatCtx;
+
+static int str_has_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return 0;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t k = 0;
+        while (k < nlen && p[k] &&
+               tolower((unsigned char)p[k]) == tolower((unsigned char)needle[k])) k++;
+        if (k == nlen) return 1;
+    }
+    return 0;
+}
+
+static void aud_cat_walk(const char *abs_dir, const char *rel_prefix, AudCatCtx *ctx);
+
+typedef struct AudWalkArg {
+    const char *abs_dir;
+    const char *rel_prefix;
+    AudCatCtx  *ctx;
+} AudWalkArg;
+
+static void aud_cat_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *varg) {
+    (void)mt;
+    AudWalkArg *a = (AudWalkArg *)varg;
+    char full[2048], rel[1024];
+    snprintf(full, sizeof(full), "%s/%s", a->abs_dir, name);
+    snprintf(rel, sizeof(rel), "%s/%s", a->rel_prefix, name);
+    if (is_dir) {
+        if (strcasecmp(name, "psp_sfx") == 0) return;
+        aud_cat_walk(full, rel, a->ctx);
+        return;
+    }
+    if (sz < 512) return;
+    if (!fs_str_ends_with_ci(name, ".mp3") && !fs_str_ends_with_ci(name, ".wav")) return;
+
+    AudCatCtx *c = a->ctx;
+    /* 1. Radio New Vegas & Mojave Music Radio */
+    if (str_has_ci(rel, "radionv") || str_has_ci(rel, "mus_rnv") || str_has_ci(rel, "songs/rnv")) {
+        if (c->rnv_n < 40) {
+            fprintf(c->cat_fp, "RNV %s\n", rel);
+            c->rnv_n++; c->total_written++;
+        }
+        return;
+    }
+    if (str_has_ci(rel, "songs/mojave") || str_has_ci(rel, "mojave_music") || str_has_ci(rel, "songs/scr") ||
+        (str_has_ci(rel, "songs/") && !str_has_ci(rel, "radionv"))) {
+        if (c->moj_n < 40) {
+            fprintf(c->cat_fp, "MOJAVE %s\n", rel);
+            c->moj_n++; c->total_written++;
+        }
+        return;
+    }
+    /* 2. Inon Zur Mojave Ambient & Exploration Score */
+    if (strncmp(rel, "music/", 6) == 0 || str_has_ci(rel, "/music/")) {
+        if (c->amb_n < 40) {
+            fprintf(c->cat_fp, "AMBIENT %s\n", rel);
+            c->amb_n++; c->total_written++;
+        }
+        return;
+    }
+    /* 3. Retail NPC Voice Acting (sound/voice/...) */
+    if (str_has_ci(rel, "voice/")) {
+        static const char *const kVoxTags[9] = {
+            "VOICE_DOC", "VOICE_VICTOR", "VOICE_BENNY", "VOICE_SUNNY",
+            "VOICE_YESMAN", "VOICE_HOUSE", "VOICE_NCR", "VOICE_RAIDER", "VOICE_GENERIC"
+        };
+        int role = 8;
+        if (str_has_ci(rel, "mitchell") || str_has_ci(rel, "docm") || str_has_ci(rel, "cg01") || str_has_ci(rel, "vdoc")) role = 0;
+        else if (str_has_ci(rel, "victor") || str_has_ci(rel, "securitron") || str_has_ci(rel, "vsec")) role = 1;
+        else if (str_has_ci(rel, "benny") || str_has_ci(rel, "tops") || str_has_ci(rel, "chairm")) role = 2;
+        else if (str_has_ci(rel, "sunny") || str_has_ci(rel, "goodsprings") || str_has_ci(rel, "trudy") || str_has_ci(rel, "female")) role = 3;
+        else if (str_has_ci(rel, "yesman") || str_has_ci(rel, "yes_man")) role = 4;
+        else if (str_has_ci(rel, "house") || str_has_ci(rel, "lucky38")) role = 5;
+        else if (str_has_ci(rel, "ncr") || str_has_ci(rel, "ranger") || str_has_ci(rel, "boone") || str_has_ci(rel, "trooper")) role = 6;
+        else if (str_has_ci(rel, "powder") || str_has_ci(rel, "raider") || str_has_ci(rel, "khan") || str_has_ci(rel, "fiend") || str_has_ci(rel, "cobb")) role = 7;
+        uint32_t cap = (role == 8) ? 24u : 12u;
+        if (c->vox_n[role] < cap) {
+            fprintf(c->cat_fp, "%s %s\n", kVoxTags[role], rel);
+            c->vox_n[role]++; c->total_written++;
+        }
+        return;
+    }
+    /* 4. Core FNV Sound Effects (9 gameplay slots: Gun, VATS In/Out, UI, Hit, Stimpak, Reload, LevelUp, Door) */
+    int sfx_id = -1;
+    if (str_has_ci(rel, "wpn") && (str_has_ci(rel, "fire") || str_has_ci(rel, "pistol") || str_has_ci(rel, "9mm") || str_has_ci(rel, "shot"))) sfx_id = 0;
+    else if (str_has_ci(rel, "vats") && (str_has_ci(rel, "enter") || str_has_ci(rel, "in") || str_has_ci(rel, "target"))) sfx_id = 1;
+    else if (str_has_ci(rel, "vats") && (str_has_ci(rel, "exit") || str_has_ci(rel, "out") || str_has_ci(rel, "cancel"))) sfx_id = 2;
+    else if (str_has_ci(rel, "pipboy") || str_has_ci(rel, "ui_menu") || str_has_ci(rel, "ui/menu") || str_has_ci(rel, "ui_pipboy")) sfx_id = 3;
+    else if (str_has_ci(rel, "imp/") || str_has_ci(rel, "flesh") || str_has_ci(rel, "hit")) sfx_id = 4;
+    else if (str_has_ci(rel, "stimpack") || str_has_ci(rel, "stimpak") || str_has_ci(rel, "chem")) sfx_id = 5;
+    else if (str_has_ci(rel, "reload") || str_has_ci(rel, "clip") || str_has_ci(rel, "mag")) sfx_id = 6;
+    else if (str_has_ci(rel, "levelup") || str_has_ci(rel, "quest") || str_has_ci(rel, "discover")) sfx_id = 7;
+    else if (str_has_ci(rel, "drs/") || str_has_ci(rel, "door")) sfx_id = 8;
+
+    if (sfx_id >= 0 && c->sfx_n[sfx_id] < 3) {
+        fprintf(c->cat_fp, "SFX_%d %s\n", sfx_id, rel);
+        if (c->sfx_n[sfx_id] == 0) snprintf(c->sfx_src[sfx_id], sizeof(c->sfx_src[sfx_id]), "%s", full);
+        c->sfx_n[sfx_id]++; c->total_written++;
+    }
+}
+
+static void aud_cat_walk(const char *abs_dir, const char *rel_prefix, AudCatCtx *ctx) {
+    if (!fs_dir_exists(abs_dir)) return;
+    AudWalkArg arg = { abs_dir, rel_prefix, ctx };
+    fs_list_dir(abs_dir, aud_cat_cb, &arg);
+}
+
+static int decode_sfx_to_wav(const char *ff_path, const char *src_path, const char *dst_wav) {
+    if (!ff_path || !ff_path[0] || !src_path || !src_path[0]) return -1;
+#ifdef _WIN32
+    char cmd[4608];
+    snprintf(cmd, sizeof(cmd),
+             "\"%s\" -nostdin -y -v error -i \"%s\" -t 1.4 -ac 1 -ar 22050 -c:a pcm_s16le \"%s\"",
+             ff_path, src_path, dst_wav);
+    return (system(cmd) == 0 && fs_file_size(dst_wav) > 44) ? 0 : -1;
+#else
+    const char *argv[16];
+    int k = 0;
+    argv[k++] = ff_path;
+    argv[k++] = "-nostdin";
+    argv[k++] = "-y";
+    argv[k++] = "-v";
+    argv[k++] = "error";
+    argv[k++] = "-i";
+    argv[k++] = src_path;
+    argv[k++] = "-t";
+    argv[k++] = "1.4";
+    argv[k++] = "-ac";
+    argv[k++] = "1";
+    argv[k++] = "-ar";
+    argv[k++] = "22050";
+    argv[k++] = "-c:a";
+    argv[k++] = "pcm_s16le";
+    argv[k++] = dst_wav;
+    argv[k] = NULL;
+    pid_t pid = -1;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    int rc = posix_spawn(&pid, ff_path, &fa, NULL, (char *const *)argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0 || pid <= 0) return -1;
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0 && fs_file_size(dst_wav) > 44) ? 0 : -1;
+#endif
+}
+
+int audio_build_catalog_and_sfx(const char *data_out, int enable_ffmpeg, PipelineStats *stats) {
+    if (!data_out || !data_out[0]) return -1;
+    char cat_path[2048];
+    snprintf(cat_path, sizeof(cat_path), "%s/audio_catalog.txt", data_out);
+    FILE *fp = fopen(cat_path, "w");
+    if (!fp) return -1;
+
+    AudCatCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.data_out = data_out;
+    ctx.cat_fp = fp;
+
+    char mus_dir[2048], snd_dir[2048];
+    snprintf(mus_dir, sizeof(mus_dir), "%s/music", data_out);
+    snprintf(snd_dir, sizeof(snd_dir), "%s/sound", data_out);
+    aud_cat_walk(mus_dir, "music", &ctx);
+    aud_cat_walk(snd_dir, "sound", &ctx);
+
+    /* Bake up to 9 core retail SFX clips into tiny 22050 Hz mono 16-bit PCM WAVs for instant PSP RAM playback! */
+    char ff_path[1024];
+    ff_path[0] = '\0';
+    int use_ff = (enable_ffmpeg && locate_ffmpeg(ff_path, sizeof(ff_path))) ? 1 : 0;
+    uint32_t sfx_baked = 0;
+    if (use_ff) {
+        char sfx_dir[2048];
+        snprintf(sfx_dir, sizeof(sfx_dir), "%s/sound/psp_sfx", data_out);
+        fs_mkdir_p(sfx_dir);
+        for (int i = 0; i < 9; i++) {
+            if (!ctx.sfx_src[i][0]) continue;
+            char dst_wav[2048];
+            snprintf(dst_wav, sizeof(dst_wav), "%s/sfx_%d.wav", sfx_dir, i);
+            if (fs_file_size(dst_wav) > 44 || decode_sfx_to_wav(ff_path, ctx.sfx_src[i], dst_wav) == 0) {
+                fprintf(fp, "SFX_WAV_%d sound/psp_sfx/sfx_%d.wav\n", i, i);
+                sfx_baked++;
+            }
+        }
+    }
+    fclose(fp);
+
+    if (stats) {
+        stats->audio_cataloged = ctx.total_written;
+        stats->sfx_wav_baked = sfx_baked;
+    }
+    fnv_emit_log("Audio catalog ready: %u entries (RNV:%u, Mojave:%u, Ambient:%u, SFX WAV:%u/9).",
+                 ctx.total_written, ctx.rnv_n, ctx.moj_n, ctx.amb_n, sfx_baked);
+    return 0;
 }
 
 static const char *preset_name(int preset) {
@@ -941,7 +1166,9 @@ int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stat
     fprintf(rf, "  \"audioFound\": %u,\n", stats->audio_found);
     fprintf(rf, "  \"audioConverted\": %u,\n", stats->audio_converted);
     fprintf(rf, "  \"audioSkipped\": %u,\n", stats->audio_skipped);
-    fprintf(rf, "  \"audioFailed\": %u\n", stats->audio_failed);
+    fprintf(rf, "  \"audioFailed\": %u,\n", stats->audio_failed);
+    fprintf(rf, "  \"audioCataloged\": %u,\n", stats->audio_cataloged);
+    fprintf(rf, "  \"sfxWavBaked\": %u\n", stats->sfx_wav_baked);
     fprintf(rf, "}\n");
     fclose(rf);
 

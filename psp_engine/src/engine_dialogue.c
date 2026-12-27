@@ -130,6 +130,7 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     d->option_count = 0;
     snprintf(d->speaker, sizeof(d->speaker), "%.27s", a->name);
     audio_play_sfx(SFX_UI_TICK);
+    audio_play_voice_for_actor(d->speaker);
 
     /* 1. DOC MITCHELL (Authentic FNV Opening + Vigor Tester S.P.E.C.I.A.L. + Medical Care) */
     if (a->is_doctor || strstr(a->name, "DOC MITCHELL")) {
@@ -523,7 +524,12 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
     }
 
     d->reveal_chars = 0.0f;
-    if (opt.closes && passed) d->active = 0;
+    if (opt.closes && passed) {
+        d->active = 0;
+        audio_stop_voice();
+    } else {
+        audio_play_voice_for_actor(d->speaker);
+    }
 }
 
 void dialogue_update(EngineState *s, const InputState *in, float dt) {
@@ -539,5 +545,5 @@ void dialogue_update(EngineState *s, const InputState *in, float dt) {
         audio_play_sfx(SFX_UI_TICK);
     }
     if (in->interact_pressed || in->fire_pressed) dialogue_select_option(s, d->selected);
-    if (in->vats_pressed || in->pipboy_pressed) d->active = 0;
+    if (in->vats_pressed || in->pipboy_pressed) { d->active = 0; audio_stop_voice(); }
 }

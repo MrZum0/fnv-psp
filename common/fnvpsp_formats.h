@@ -15,7 +15,7 @@ extern "C" {
 
 #define FNVPSP_VERSION_MAJOR 0
 #define FNVPSP_VERSION_MINOR 13
-#define FNVPSP_VERSION_PATCH 0
+#define FNVPSP_VERSION_PATCH 5
 
 #define FNVPSP_SCREEN_W 480
 #define FNVPSP_SCREEN_H 272
@@ -99,6 +99,26 @@ typedef struct FnvPspVertex {
 #define FNVPSP_PMDL_FLAG_CHARACTER   (1u << 4)
 #define FNVPSP_PMDL_FLAG_REST_POSED  (1u << 5) /* T-pose arms pre-baked into natural rest pose */
 #define FNVPSP_PMDL_FLAG_TRANSFORMED (1u << 6) /* NiNode scene-graph world transforms baked */
+#define FNVPSP_PMDL_FLAG_SKINNED     (1u << 7) /* Trailing FnvPspSkinWeight[vertex_count] after indices[] */
+#define FNVPSP_PMDL_FLAG_MULTIMAT    (1u << 8) /* Trailing uint32 submesh_count + FnvPspSubmesh[] */
+
+/* Canonical 8-bone humanoid skin palette for PSP Allegrex VFPU 2-bone LBS skinning:
+ * 0=Pelvis, 1=Torso/Spine, 2=L_Leg, 3=R_Leg, 4=L_UpperArm, 5=R_UpperArm, 6=L_Forearm, 7=R_Forearm */
+#define FNVPSP_SKIN_BONES    8u
+#define FNVPSP_MAX_SUBMESHES 8u
+
+typedef struct FnvPspSkinWeight {
+    uint8_t b0; /* Primary canonical bone index (0..7) */
+    uint8_t b1; /* Secondary canonical bone index (0..7) */
+    uint8_t w0; /* Primary weight (0..255) */
+    uint8_t w1; /* Secondary weight (255 - w0) */
+} FnvPspSkinWeight;
+
+typedef struct FnvPspSubmesh {
+    uint32_t first_idx;        /* Start index inside indices[] (multiple of 3) */
+    uint32_t idx_count;        /* Number of uint16_t indices in this material group */
+    char     texture_name[64]; /* Diffuse .ptex path/basename for this submesh */
+} FnvPspSubmesh;
 
 typedef struct FnvPspModelHeader {
     uint32_t magic;              /* FNVPSP_MAGIC_PMDL */

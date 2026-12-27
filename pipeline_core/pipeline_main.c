@@ -62,8 +62,8 @@ void fnv_default_options(PipelineOptions *opts) {
     opts->enable_sharpen = 1;
     opts->skip_non_diffuse = 1;
     opts->decimation_pct = 70;
-    opts->audio_sample_rate = 22050;
-    opts->audio_bitrate_kbps = 64;
+    opts->audio_sample_rate = 44100; /* MPEG-1 Layer III required by PSP 333 MHz Media Engine (sceMp3) */
+    opts->audio_bitrate_kbps = 96;
     opts->audio_limit = 0;
     opts->extract_bsa_limit = 0;
     opts->include_dlc = 1;
@@ -758,6 +758,7 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
                          opts->enable_audio_transcode,
                          opts->audio_limit,
                          stats);
+    audio_build_catalog_and_sfx(data_out, opts->enable_audio_transcode, stats);
     if (fnv_is_cancelled()) {
         fnv_emit_stage("audio", "error", "Cancelled");
         fnv_emit_log("Build cancelled by user.");

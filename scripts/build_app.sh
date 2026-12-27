@@ -23,12 +23,17 @@ if [ -d "$HOME/.cargo/bin" ]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
 if command -v cargo >/dev/null 2>&1; then
-    RUST_NIGHTLY="$(rustup toolchain list | awk '/^nightly/{print $1; exit}')"
-    if [ -n "$RUST_NIGHTLY" ]; then
-        echo "Building psp_rust_core ($RUST_NIGHTLY -> mipsel-sony-psp)..."
-        (cd "$ROOT/psp_rust_core" && cargo +"$RUST_NIGHTLY" build -Z build-std=core --target mipsel-sony-psp --release)
+    RUST_NIGHTLY="$(rustup toolchain list 2>/dev/null | awk '/^nightly/{print $1; exit}' || true)"
+    if [ -n "$RUST_NIGHTLY" ] && (cd "$ROOT/psp_rust_core" && cargo +"$RUST_NIGHTLY" build -Z build-std=core --target mipsel-sony-psp --release); then
+        echo "Built psp_rust_core via rustup ($RUST_NIGHTLY -> mipsel-sony-psp)."
     else
-        echo "WARNING: Rust nightly toolchain not found; skipping mipsel-sony-psp Rust rebuild."
+        NIGHTLY_BIN="$(ls -d "$HOME"/.rustup/toolchains/nightly-*/bin 2>/dev/null | tail -n 1 || true)"
+        if [ -n "$NIGHTLY_BIN" ] && [ -x "$NIGHTLY_BIN/cargo" ] && [ -x "$NIGHTLY_BIN/rustc" ]; then
+            echo "Building psp_rust_core via direct nightly toolchain ($NIGHTLY_BIN -> mipsel-sony-psp)..."
+            (cd "$ROOT/psp_rust_core" && RUSTC="$NIGHTLY_BIN/rustc" "$NIGHTLY_BIN/cargo" build -Z build-std=core --target mipsel-sony-psp --release)
+        else
+            echo "WARNING: Rust nightly toolchain not found; skipping mipsel-sony-psp Rust rebuild."
+        fi
     fi
 fi
 if command -v psp-gcc >/dev/null 2>&1; then
@@ -93,9 +98,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.13.0</string>
+    <string>0.13.5</string>
     <key>CFBundleVersion</key>
-    <string>12</string>
+    <string>13</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>

@@ -123,7 +123,10 @@ typedef enum AnimState {
     ANIM_WALK = 1,
     ANIM_CROUCH = 2,
     ANIM_STAGGER = 3,
-    ANIM_DEAD = 4
+    ANIM_DEAD = 4,
+    ANIM_AIM_FIRE = 5,
+    ANIM_RELOAD = 6,
+    ANIM_MELEE = 7
 } AnimState;
 
 typedef struct BakedAnimClip {
@@ -255,12 +258,17 @@ typedef struct LoadedModel {
     FnvPspModelHeader hdr;
     FnvPspVertex     *verts;
     FnvPspVertex     *rest_verts;   /* Pre-baked de-T-posed resting vertices for 0-CPU-overhead idle draw */
+    FnvPspSkinWeight *skin_weights; /* Per-vertex 2-bone canonical weights (NiSkinData or smooth anatomical) */
     uint16_t         *indices;
     int               tex_slot;
+    uint8_t           submesh_count;
+    FnvPspSubmesh     submeshes[FNVPSP_MAX_SUBMESHES];
+    int               submesh_tex[FNVPSP_MAX_SUBMESHES];
     float             bounds_min[3];
     float             bounds_max[3];
     uint8_t           is_sliver;
     uint8_t           is_tpose;
+    uint8_t           has_real_skin;
 } LoadedModel;
 
 typedef struct RetailCatalog {
@@ -526,7 +534,8 @@ typedef struct EngineState {
     int                  cactus_tex_slot;  /* Ribbed desert Saguaro & foliage texture */
     int                  npc_tex_slots[6]; /* Distinct NPC archetype clothing textures */
     int                  char_tex_slot;    /* -1 = untextured, >=0 = fallback character .ptex slot */
-    int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain ground .ptex slot */
+    int                  ground_tex_slot;  /* -1 = untextured, >=0 = terrain sand ground .ptex slot */
+    int                  dirt_tex_slot;    /* -1 = untextured, >=0 = 4-layer Mojave scrub/dirt splat slot */
     int                  core_models_preloaded;
     int                  cached_courier_slot;
     int                  cached_doctor_slot;
@@ -536,6 +545,8 @@ typedef struct EngineState {
     int                  cached_benny_slot;
     int                  cached_sec_slot;
     int                  cached_crea_slot;
+    int                  cached_arch_slots[4];
+    int                  cached_arch_count;
     int                  cached_rock_slots[4];
     int                  cached_rock_count;
     int                  cached_prop_slots[4];
@@ -592,6 +603,12 @@ typedef struct EngineState {
     int                  model_count;
     RetailCatalog        catalog;
     BakedAnimClip        walk_clip;
+    BakedAnimClip        idle_clip;
+    BakedAnimClip        attack_clip;
+    BakedAnimClip        crouch_clip;
+    AnimState            player_anim_state;
+    float                player_anim_blend;
+    ActorPose            player_prev_pose;
     FnvPspTexHeader      ground_tex_hdr;
     uint8_t             *ground_tex_data;
     FnvPspCellRef        cell_refs[MAX_CELL_REFS];
@@ -656,12 +673,14 @@ void engine_enter_interior(EngineState *s, const char *interior_name);
 void engine_exit_to_exterior(EngineState *s);
 
 /* Open-world Mojave continuous terrain & seamless streaming (engine_world.c) */
-int   world_is_mojave_zone(ZoneId zone);
-void  world_mojave_zone_anchor(ZoneId zone, float *out_x, float *out_z);
-float world_terrain_height(const EngineState *s, float x, float z);
-int   world_road_proximity(float x, float z);
-void  world_stream_mojave_if_needed(EngineState *s, int force);
-void  world_pos_to_map_uv(float x, float z, int *out_mx, int *out_my);
+int     world_is_mojave_zone(ZoneId zone);
+void    world_mojave_zone_anchor(ZoneId zone, float *out_x, float *out_z);
+float   world_terrain_height(const EngineState *s, float x, float z);
+int     world_sample_plnd_height(const EngineState *s, float x, float z, float *out_h);
+uint8_t world_terrain_splat_layer(const EngineState *s, float x, float z, float y, float slope, uint8_t road);
+int     world_road_proximity(float x, float z);
+void    world_stream_mojave_if_needed(EngineState *s, int force);
+void    world_pos_to_map_uv(float x, float z, int *out_mx, int *out_my);
 
 /* RPG / Barter / Level-Up / Reputation (engine_rpg.c) */
 void rpg_open_barter(EngineState *s, const char *vendor_name);
@@ -685,17 +704,34 @@ int  save_read_index(EngineState *s, int slot_idx);
 int  save_autosave(EngineState *s);
 int  save_load_latest(EngineState *s);
 
-/* Audio (engine_audio.c) */
-void engine_audio_init(void);
-void engine_audio_shutdown(void);
-void audio_play_sfx(SfxId sfx);
-void audio_set_radio_station(int station, const char *data_dir);
-void audio_render_block(int16_t *stereo_out, int frames);
+/* Audio — PSP 333 MHz Media Engine sceMp3 + Pure-Integer RAM SFX Mixer (engine_audio.c) */
+void        engine_audio_init(void);
+void        engine_audio_shutdown(void);
+void        audio_load_catalog(const char *data_dir);
+void        audio_play_sfx(SfxId sfx);
+void        audio_set_radio_station(int station, const char *data_dir);
+void        audio_play_voice_for_actor(const char *actor_name);
+void        audio_stop_voice(void);
+void        audio_render_block(int16_t *stereo_out, int frames);
+void        audio_get_status(char *out_buf, size_t out_sz);
+const char *audio_get_now_playing(void);
+int         audio_me_active(void);
+
+/* Video — PSP 333 MHz Media Engine sceMpeg Hardware Cutscene Engine (engine_media.c) */
+void        media_init(const char *data_dir);
+void        media_shutdown(void);
+int         media_mpeg_ready(void);
+int         media_has_intro_stream(void);
+int         media_start_intro(void);
+int         media_decode_intro_frame(uint16_t *rgb565_512x272);
+void        media_stop_intro(void);
+void        media_get_status(char *out_buf, size_t out_sz);
 
 /* Asset streamer (engine_assets.c) */
 const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id);
 int  assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntryRam *out);
 int  assets_load_pmdl_cached(EngineState *s, const char *rel_path);
+void assets_generate_anatomical_weights(LoadedModel *m);
 int  assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **out_data);
 void assets_load_catalogs(EngineState *s);
 void assets_apply_cell_atmosphere(EngineState *s, const char *world_name, const char *cell_name);
@@ -735,12 +771,20 @@ void  physics_step_vertical_on_terrain(float *y, float *vy, int *grounded, int j
 int   physics_ray_hits_aabb(Vec3 origin, Vec3 dir, float max_t, const Aabb3 *box, float *out_t);
 int   physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count);
 
-/* Skeletal Pose & Baked .panm Evaluator */
+/* Skeletal Pose, Multi-Clip .panm State Machine & PSP VFPU 2-Bone LBS Skinning (engine_anim.c) */
 int  anim_load_panm(BakedAnimClip *clip, const char *path);
+int  anim_load_state_clips(EngineState *s, const char *data_dir);
 void anim_free_clip(BakedAnimClip *clip);
 void anim_sample_clip(ActorPose *out, const BakedAnimClip *clip, float phase_rad, float recoil);
+void anim_blend_pose(ActorPose *dst, const ActorPose *a, const ActorPose *b, float t);
 void anim_eval_pose(ActorPose *out, AnimState st, float phase, float recoil,
                     float stagger, float death_t, float time_sec);
+void anim_build_humanoid_bones(const LoadedModel *m, const ActorPose *pose, int has_gun,
+                               float bone_mats[FNVPSP_SKIN_BONES][16],
+                               Vec3 *out_l_wrist, Vec3 *out_r_wrist);
+void anim_vfpu_skin_mesh(const FnvPspVertex *src, const FnvPspSkinWeight *weights,
+                         FnvPspVertex *dst, uint32_t count,
+                         const float bone_mats[FNVPSP_SKIN_BONES][16]);
 
 /* Quest State Machine */
 void quest_init_defaults(EngineState *s);

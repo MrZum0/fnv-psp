@@ -93,6 +93,8 @@ typedef struct PipelineStats {
     uint32_t audio_converted;
     uint32_t audio_skipped;
     uint32_t audio_failed;
+    uint32_t audio_cataloged;
+    uint32_t sfx_wav_baked;
     uint64_t audio_dst_bytes;
     uint64_t total_output_bytes;
     uint64_t est_peak_ram_bytes;
@@ -178,6 +180,8 @@ typedef struct NifConvertStats {
     uint32_t bone_nodes;
     uint32_t tex_paths_found;
     uint32_t anim_clips_baked;
+    uint32_t skin_weights_baked;
+    uint32_t submeshes_baked;
 } NifConvertStats;
 
 int nif_convert_to_pmdl(const char *nif_path,
@@ -205,6 +209,11 @@ int audio_optimize_roots(const char * const *src_roots,
                          int enable_ffmpeg,
                          int audio_limit,
                          PipelineStats *stats);
+
+/* Build data/audio_catalog.txt (Radio/Ambient/SFX/Voice) + pre-decoded 22kHz mono PCM SFX WAVs */
+int audio_build_catalog_and_sfx(const char *data_out,
+                                int enable_ffmpeg,
+                                PipelineStats *stats);
 
 /* UI layout, controls config, budget report, and PSP package writer */
 int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stats);

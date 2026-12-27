@@ -371,13 +371,13 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
 
     hud_text_shadow(74, 46, 3, acc, "FALLOUT");
     hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 RUST-ACCELERATED PORT  V0.13.0");
+    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.13.5");
 
     hud_rect(58, 108, 364, 48, 0xB80A0806u);
     hud_frame(58, 108, 364, 48, acc);
     snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
     hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "28 HUBS  12 QUESTS  CHARGEN/LOCK/HACK/CRAFT");
+    snprintf(buf, sizeof(buf), "ME HW AUDIO/VOX  VFPU SKINNING  4-LAYER LAND");
     hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
 
     if (s->has_save_slot) {
@@ -711,28 +711,32 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text_shadow(348, 18, 1, hc_col, buf);
     }
 
-    /* ReSA-PSP-DX style Live Performance & Rust Streaming Telemetry Monitor (L+R+SELECT or Pause) */
+    /* ReSA-PSP-DX style Live Performance, Media Engine & Rust Telemetry Monitor (L+R+SELECT) */
     if (s->perf_monitor) {
-        hud_rect(276, 30, 194, 62, 0xCC0A0805u);
-        hud_frame(276, 30, 194, 62, acc);
-        snprintf(buf, sizeof(buf), "%.28s", fnv_rs_backend_name());
-        hud_text(282, 35, 1, acc, buf);
-        snprintf(buf, sizeof(buf), "CPU:%2.1fMS  SECTOR:(%d,%d)  HUB:%d/28",
+        char ast[64], mst[48];
+        audio_get_status(ast, sizeof(ast));
+        media_get_status(mst, sizeof(mst));
+        hud_rect(252, 28, 218, 76, 0xCC0A0805u);
+        hud_frame(252, 28, 218, 76, acc);
+        snprintf(buf, sizeof(buf), "%.30s", fnv_rs_backend_name());
+        hud_text(258, 33, 1, acc, buf);
+        snprintf(buf, sizeof(buf), "CPU:%2.1fMS SEC:(%d,%d) HUB:%d/28",
                  (float)s->perf_cpu_us * 0.001f, (int)s->stream_plan.sector_gx,
                  (int)s->stream_plan.sector_gz, (int)s->stream_plan.primary_hub + 1);
-        hud_text(282, 47, 1, 0xFFFFFFFFu, buf);
+        hud_text(258, 44, 1, 0xFFFFFFFFu, buf);
         uint32_t culled_pct = (s->perf_props_total > 0)
             ? ((s->perf_props_total - s->perf_props_visible) * 100u) / s->perf_props_total : 0u;
-        snprintf(buf, sizeof(buf), "PROPS:%u/%u (-%u%%) ACT:%u LOD:%u",
+        snprintf(buf, sizeof(buf), "PROPS:%u/%u (-%u%%) ACT:%u LAND:%u",
                  (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
                  (unsigned)culled_pct, (unsigned)s->perf_actors_visible,
-                 (unsigned)s->stream_plan.landmark_count);
-        hud_text(282, 59, 1, 0xFFD8E4D8u, buf);
-        snprintf(buf, sizeof(buf), "VRAM:%uKB/2048  MEM:64MB  PRESET:%u",
-                 (unsigned)((512u * 272u * 6u + s->manifest.vram_tex_used_bytes) / 1024u),
-                 (unsigned)s->gfx_preset);
-        hud_text(282, 71, 1, acc, buf);
-        hud_text(282, 82, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
+                 (unsigned)s->land_cell_count);
+        hud_text(258, 55, 1, 0xFFD8E4D8u, buf);
+        snprintf(buf, sizeof(buf), "%.38s", ast);
+        hud_text(258, 66, 1, acc, buf);
+        snprintf(buf, sizeof(buf), "%.22s VRAM:%uKB",
+                 mst, (unsigned)((512u * 272u * 6u + s->manifest.vram_tex_used_bytes) / 1024u));
+        hud_text(258, 77, 1, 0xFFD8D8D8u, buf);
+        hud_text(258, 89, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
     }
 
     /* Faction Disguise Indicator + Reputation Toast / Level-Up Ready Prompt */
@@ -1104,17 +1108,25 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(44, 184, 1, acc, "[UP/DN] PICK   [R/ACT] FAST TRAVEL   [Q]=QUEST");
         } else {
-            hud_text(44, 58, 1, acc, "PIP-BOY RADIO RECEIVER");
-            const char *stations[3] = { "RADIO OFF", "RADIO NEW VEGAS (MR. NEW VEGAS)", "MOJAVE MUSIC RADIO" };
+            char astat[72];
+            audio_get_status(astat, sizeof(astat));
+            hud_text(44, 56, 1, acc, "PIP-BOY RADIO RECEIVER (PSP 333 MHZ ME)");
+            const char *stations[3] = {
+                "RADIO OFF (INON ZUR AMBIENT SCORE)",
+                "RADIO NEW VEGAS (MR. NEW VEGAS)",
+                "MOJAVE MUSIC RADIO"
+            };
             for (int si = 0; si < 3; si++) {
-                int sy = 84 + si * 18;
+                int sy = 78 + si * 18;
                 int on = (s->radio_station == si);
                 if (on) hud_rect(40, sy - 3, 398, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", on ? '*' : ' ', stations[si]);
                 hud_text(44, sy, 1, on ? 0xFFFFFFFFu : acc, buf);
             }
-            hud_text(44, 160, 1, dim, "PSPAUDIO SFX MIXER: 44.1 KHZ STEREO");
-            hud_text(44, 180, 1, acc, "[R/UP] CYCLE STATION");
+            snprintf(buf, sizeof(buf), "NOW PLAYING: %.36s", audio_get_now_playing());
+            hud_text(44, 142, 1, 0xFFFFFFFFu, buf);
+            hud_text(44, 158, 1, acc, astat);
+            hud_text(44, 180, 1, dim, "[R/UP/ACT] CYCLE STATION  (ZERO-FPS-DROP ME HW)");
         }
 
         /* Authentic RobCo Pip-Boy 3000 Bottom Hardware Tab Strip */

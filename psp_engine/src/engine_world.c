@@ -67,10 +67,76 @@ int world_road_proximity(float x, float z) {
     return fnv_rs_road_proximity(x, z);
 }
 
-/* Smooth rolling desert hills/valleys & northwest canyon ridges (compiled Rust!) */
+/*
+ * Bilinear sampler over retail FalloutNV.esm LAND->VHGT 9x9 elevation tiles (`mojave_land.plnd`).
+ * Maps continuous Mojave coordinates (centered at Goodsprings -260, 140 <-> ESM cell -16, -6)
+ * into real Mojave basin/hill elevation deltas while keeping towns & highways flat!
+ */
+int world_sample_plnd_height(const EngineState *s, float x, float z, float *out_h) {
+    if (!s || !s->land_cells || s->land_cell_count == 0 || !out_h) return 0;
+    const float cell_m = 42.0f;
+    float fx = (x + 260.0f) / cell_m - 16.0f;
+    float fy = -(z - 140.0f) / cell_m - 6.0f;
+    int gx = (int)floorf(fx);
+    int gy = (int)floorf(fy);
+
+    const FnvPspLandCell *hit = NULL;
+    for (uint32_t i = 0; i < s->land_cell_count; i++) {
+        if ((int)s->land_cells[i].grid_x == gx && (int)s->land_cells[i].grid_y == gy) {
+            hit = &s->land_cells[i];
+            break;
+        }
+    }
+    if (!hit) return 0;
+
+    float u = (fx - (float)gx) * 8.0f;
+    float v = (fy - (float)gy) * 8.0f;
+    if (u < 0.0f) u = 0.0f;
+    if (u > 8.0f) u = 8.0f;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 8.0f) v = 8.0f;
+    int ix = (int)u; if (ix > 7) ix = 7;
+    int iy = (int)v; if (iy > 7) iy = 7;
+    float tx = u - (float)ix;
+    float ty = v - (float)iy;
+
+    float h00 = (float)hit->heights[iy][ix];
+    float h10 = (float)hit->heights[iy][ix + 1];
+    float h01 = (float)hit->heights[iy + 1][ix];
+    float h11 = (float)hit->heights[iy + 1][ix + 1];
+    float h0  = h00 + (h10 - h00) * tx;
+    float h1  = h01 + (h11 - h01) * tx;
+    float rel_m = (h0 + (h1 - h0) * ty) * hit->scale_m * 0.18f;
+    if (rel_m < -4.5f) rel_m = -4.5f;
+    if (rel_m > 11.5f) rel_m = 11.5f;
+    *out_h = rel_m;
+    return 1;
+}
+
+/* 4-Layer Mojave Terrain Splatting Classifier: 0=Sand, 1=Scrub Dirt/Wash, 2=Canyon Rock, 3=Asphalt Road */
+uint8_t world_terrain_splat_layer(const EngineState *s, float x, float z, float y, float slope, uint8_t road) {
+    (void)s;
+    if (road > 0) return 3u;
+    if (slope > 0.20f || y > 2.4f) return 2u; /* Steep Mojave canyon sandstone */
+    float scrub = sinf(x * 0.065f) * cosf(z * 0.065f) + 0.5f * sinf((x - z) * 0.038f);
+    if (y < -0.45f || scrub > 0.36f) return 1u; /* Scrub dirt / gravel wash */
+    return 0u; /* Sunlit Mojave golden sand */
+}
+
+/* Smooth rolling desert hills/valleys + live FalloutNV.esm LAND elevation blending! */
 float world_terrain_height(const EngineState *s, float x, float z) {
     if (!s || s->in_interior) return 0.0f;
-    return fnv_rs_terrain_height(s->open_world_active ? 1 : 0, x, z);
+    float base_h = fnv_rs_terrain_height(s->open_world_active ? 1 : 0, x, z);
+    if (s->open_world_active && s->land_cells && s->land_cell_count > 0 && fabsf(base_h) > 0.001f) {
+        float plnd_h = 0.0f;
+        if (world_sample_plnd_height(s, x, z, &plnd_h)) {
+            /* Blend real ESM LAND elevation smoothly away from flat town plazas & highways! */
+            float w = fabsf(base_h) * 0.55f;
+            if (w > 1.0f) w = 1.0f;
+            return base_h * 0.45f + plnd_h * w * 0.55f;
+        }
+    }
+    return base_h;
 }
 
 /* Convert continuous 1,400m x 1,400m Mojave world (x, z) to 0..100 Pip-Boy tactical map coordinates */
@@ -976,6 +1042,7 @@ void engine_init_defaults(EngineState *s) {
     for (int i = 0; i < 6; i++) s->npc_tex_slots[i] = -1;
     s->char_tex_slot = -1;
     s->ground_tex_slot = -1;
+    s->dirt_tex_slot = -1;
     s->cached_courier_slot = -1;
     s->cached_doctor_slot = -1;
     s->cached_settler_slot = -1;
@@ -1472,8 +1539,10 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     snprintf(path, sizeof(path), "%s/psp_controls.cfg", data_dir);
     engine_input_load_config(&s->cfg, path);
 
-    /* Load retail model & texture catalogs first so ground/arch/char textures upload immediately */
+    /* Load retail model & texture catalogs, Media Engine audio catalog & video catalog */
     assets_load_catalogs(s);
+    audio_load_catalog(data_dir);
+    media_init(data_dir);
 
     uint32_t str_count = 0, str_blob_sz = 0;
     uint32_t *str_offsets = NULL;
@@ -1660,11 +1729,8 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     assets_bind_character_models(s);
     assets_bind_world_models(s);
 
-    snprintf(path, sizeof(path), "%s/meshes/characters/forward_walk.panm", data_dir);
-    if (anim_load_panm(&s->walk_clip, path) == 0) {
-        s->manifest.has_baked_panm = 1;
-        s->manifest.panm_decoded_real_kf = (s->walk_clip.hdr.flags & 2u) ? 1 : 0;
-    }
+    /* Load all available baked .kf/.panm state clips (walk, idle, attack, crouch)! */
+    anim_load_state_clips(s, data_dir);
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     s->has_save_slot = save_slot_exists(s->save_path);
@@ -1677,9 +1743,11 @@ void engine_free_assets(EngineState *s) {
     for (int i = 0; i < MAX_LOADED_MODELS; i++) {
         free(s->models[i].verts);
         free(s->models[i].rest_verts);
+        free(s->models[i].skin_weights);
         free(s->models[i].indices);
         s->models[i].verts = NULL;
         s->models[i].rest_verts = NULL;
+        s->models[i].skin_weights = NULL;
         s->models[i].indices = NULL;
         s->models[i].loaded = 0;
     }
@@ -1689,6 +1757,9 @@ void engine_free_assets(EngineState *s) {
     s->land_cells = NULL;
     s->land_cell_count = 0;
     anim_free_clip(&s->walk_clip);
+    anim_free_clip(&s->idle_clip);
+    anim_free_clip(&s->attack_clip);
+    anim_free_clip(&s->crouch_clip);
 }
 
 static void start_reload(EngineState *s) {
@@ -2169,11 +2240,38 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         fire_hipfire_shot(s);
     }
 
-    if (!s->player_crouching && mag > 0.08f && s->walk_clip.loaded) {
-        anim_sample_clip(&s->player_pose, &s->walk_clip, s->player_walk_phase, s->player_recoil);
-    } else {
-        AnimState pst = s->player_crouching ? ANIM_CROUCH : (mag > 0.08f ? ANIM_WALK : ANIM_IDLE);
-        anim_eval_pose(&s->player_pose, pst, s->player_walk_phase, s->player_recoil, 0.0f, 0.0f, s->time_sec);
+    /* Multi-clip .kf / .panm Animation State Machine with smooth pose cross-fading! */
+    {
+        int is_melee_w = (s->weapon.weapon_class == FNV_WCLASS_MELEE || s->weapon.weapon_class == FNV_WCLASS_UNARMED);
+        AnimState target_st = ANIM_IDLE;
+        if (s->reload_timer > 0.0f) target_st = ANIM_RELOAD;
+        else if (is_melee_w && s->player_recoil > 0.08f) target_st = ANIM_MELEE;
+        else if (s->player_recoil > 0.08f) target_st = ANIM_AIM_FIRE;
+        else if (s->player_crouching) target_st = ANIM_CROUCH;
+        else if (mag > 0.08f) target_st = ANIM_WALK;
+
+        if (target_st != s->player_anim_state) {
+            s->player_prev_pose = s->player_pose;
+            s->player_anim_state = target_st;
+            s->player_anim_blend = 0.0f;
+        }
+        s->player_anim_blend += dt * 9.0f;
+        if (s->player_anim_blend > 1.0f) s->player_anim_blend = 1.0f;
+
+        ActorPose target_pose;
+        if (target_st == ANIM_WALK && s->walk_clip.loaded) {
+            anim_sample_clip(&target_pose, &s->walk_clip, s->player_walk_phase, s->player_recoil);
+        } else if (target_st == ANIM_CROUCH && s->crouch_clip.loaded && mag > 0.08f) {
+            anim_sample_clip(&target_pose, &s->crouch_clip, s->player_walk_phase, s->player_recoil);
+            target_pose.pelvis_y -= 0.26f;
+        } else if (target_st == ANIM_IDLE && s->idle_clip.loaded) {
+            anim_sample_clip(&target_pose, &s->idle_clip, s->time_sec * 1.4f, s->player_recoil);
+        } else if ((target_st == ANIM_AIM_FIRE || target_st == ANIM_MELEE) && s->attack_clip.loaded) {
+            anim_sample_clip(&target_pose, &s->attack_clip, s->player_recoil * 3.14159f, s->player_recoil);
+        } else {
+            anim_eval_pose(&target_pose, target_st, s->player_walk_phase, s->player_recoil, 0.0f, 0.0f, s->time_sec);
+        }
+        anim_blend_pose(&s->player_pose, &s->player_prev_pose, &target_pose, s->player_anim_blend);
     }
 
     if (!s->vats.executing && s->player_stats.ap < s->player_stats.ap_max) {

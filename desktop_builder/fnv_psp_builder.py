@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.13.0"
+VERSION = "0.13.5"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -146,10 +146,10 @@ class FnvPspBuilderApp:
         self.var_sharpen = tk.BooleanVar(value=True)
         self.var_skip_nondiff = tk.BooleanVar(value=True)
         self.var_swizzle = tk.BooleanVar(value=True)
-        self.var_decimate = tk.IntVar(value=45)
+        self.var_decimate = tk.IntVar(value=70)
         self.var_audio_enc = tk.BooleanVar(value=True)
-        self.var_audio_rate = tk.IntVar(value=22050)
-        self.var_audio_br = tk.IntVar(value=64)
+        self.var_audio_rate = tk.IntVar(value=44100)
+        self.var_audio_br = tk.IntVar(value=96)
         self.var_bsa_limit = tk.IntVar(value=0)
         self.var_audio_limit = tk.IntVar(value=0)
 
@@ -349,10 +349,10 @@ class FnvPspBuilderApp:
                         variable=self.var_audio_enc).pack(anchor="w", pady=4)
         r4 = ttk.Frame(c3, style="Card.TFrame")
         r4.pack(fill="x", pady=2)
-        ttk.Label(r4, text="Sample Rate:", style="Card.TLabel").pack(side="left")
-        ttk.Combobox(r4, textvariable=self.var_audio_rate, values=[11025, 22050], width=8, state="readonly").pack(side="left", padx=(4, 14))
+        ttk.Label(r4, text="Sample Rate (PSP ME):", style="Card.TLabel").pack(side="left")
+        ttk.Combobox(r4, textvariable=self.var_audio_rate, values=[32000, 44100], width=8, state="readonly").pack(side="left", padx=(4, 14))
         ttk.Label(r4, text="MP3 Bitrate (kbps):", style="Card.TLabel").pack(side="left")
-        ttk.Combobox(r4, textvariable=self.var_audio_br, values=[48, 64, 96], width=6, state="readonly").pack(side="left", padx=(4, 14))
+        ttk.Combobox(r4, textvariable=self.var_audio_br, values=[64, 96, 128], width=6, state="readonly").pack(side="left", padx=(4, 14))
         ttk.Label(r4, text="BSA Limit (0=all):", style="Card.TLabel").pack(side="left")
         ttk.Entry(r4, textvariable=self.var_bsa_limit, width=8).pack(side="left", padx=(4, 14))
         ttk.Label(r4, text="Audio Limit (0=all):", style="Card.TLabel").pack(side="left")
@@ -452,28 +452,23 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.13.0 (PLAYER SHARD FIX + CORE RPG DEPTH & MINIGAMES) ===\n"
-            "  * Permanent Below-Foot Player Model Shard Fix & Character Rig Polish:\n"
-            "    3-Layer Character Mesh Sanitizer (DSU connected-component island pruning + Gamebryo\n"
-            "    standing ground-plane clip + 64-bin Y-density floor detector + true index compaction)\n"
-            "    removes 100% of floating blue fragments under Courier 6's boots even on existing .pmdl\n"
-            "    files + per-submesh NIF validation in fnv-pipeline, flush hair/head & forearm Pip-Boy.\n"
-            "  * Doc Mitchell Full Character Creation (Vit-o-Matic Vigor Tester):\n"
-            "    Interactive 3-page CharGen: 40-pt S.P.E.C.I.A.L. allocator, 3 Tag Skills (+15 each)\n"
-            "    & up to 2 of 8 mechanical FNV Traits (Wild Wasteland, Built to Destroy, Trigger\n"
-            "    Discipline, Fast Shot, Good Natured, Four Eyes, Kamikaze, Skilled).\n"
-            "  * Lockpicking, RobCo Terminal Hacking & Campfire/Workbench/Reloading Crafting:\n"
-            "    Analog Nub bobby-pin angle + R-Trigger lock torque; green RobCo hex CRT hacking with\n"
-            "    LIKENESS=X/Y & clickable bracket tricks; 3 sculpted crafting stations across Mojave.\n"
-            "  * 3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime, Karma, Pickpocket & Disguises:\n"
-            "    Scope/Ext.Mag/Silencer mods; parabolic 3D Frag Grenades & Dynamite; Melee/Unarmed\n"
-            "    V.A.T.S. Special Moves; Karma titles, [STEAL] containers, Pickpocketing ('Shady Sands\n"
-            "    Shuffle' live bomb plant!) & Powder Ganger/NCR Faction Disguises; Save v5.\n\n"
+            "=== IMPLEMENTED IN v0.13.5 (PSP MEDIA ENGINE AUDIO/VOX + VFPU SKINNING + 4-LAYER LAND) ===\n"
+            "  * ZERO-FPS-Drop PSP 333 MHz Media Engine Hardware Audio & Video (sceMp3 + sceMpeg):\n"
+            "    Offloads Radio New Vegas, Mojave Music Radio, Inon Zur Ambient Score & retail NPC\n"
+            "    Voice Acting to PSP's secondary 333 MHz Media Engine (44.1 kHz MPEG-1 CBR MP3) with\n"
+            "    automatic volume ducking, RAM-cached retail PCM WAV SFX (9 gameplay slots), pure-\n"
+            "    integer LUT mixer (ZERO libm calls, locked 30 FPS!), and sceMpeg cutscene support.\n"
+            "  * VFPU NiSkinInstance 2-Bone Skinning, .kf State Machine & Final Player Mesh Fixes:\n"
+            "    Parses real NiSkinData bone weights + Allegrex VFPU 4x4 matrix skinning (lv.q/vtfm4.q),\n"
+            "    Layer 4 impossible-edge triangle pruner, wrist-locked Pip-Boy 3000 & multi-clip .panm\n"
+            "    cross-fade state machine (eliminates groin seam split & chicken-wing arms!).\n"
+            "  * Multi-Material Retail .pmdl Architecture & Live 4-Layer LAND Terrain:\n"
+            "    Per-submesh BSShaderTextureSet diffuse extraction for retail .pmdl buildings + live\n"
+            "    FalloutNV.esm mojave_land.plnd elevation blending & 4-layer splat terrain.\n"
+            "  * v0.13.0 Core RPG Systems: Doc Mitchell CharGen (SPECIAL/Tags/8 Traits), Lockpicking,\n"
+            "    RobCo Terminal Hacking, Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods,\n"
+            "    Thrown Explosives, Melee/Unarmed V.A.T.S., Crime/Karma/Pickpocket & Faction Disguises.\n\n"
             "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.13.5] 1:1 Retail Assets, VFPU NiSkinInstance & Media Engine (ME): Offload sceMpeg\n"
-            "            H.264 .bik FMV & MP3/AT3 voice/radio/score decode to PSP's 2nd 333 MHz ME core\n"
-            "            (rust-psp me.rs); VFPU NiSkinInstance bone-weight skinning + .kf state machine;\n"
-            "            multi-material retail .pmdl architecture/interiors & live LAND 4-layer splats.\n"
             "  [v0.14.0] 1:1 Companions, Casinos, Caravan & 25+ Side Quests: All 8 companions (Boone,\n"
             "            ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) + 8-slice PSP Companion Wheel;\n"
             "            Blackjack, Roulette, Slots & 3-lane Caravan; 25+ side quests & Vaults 3/11/19/22/34.\n"

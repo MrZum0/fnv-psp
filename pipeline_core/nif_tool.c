@@ -84,40 +84,102 @@ static int br_sized_str(BufReader *r, char *out, size_t cap) {
 }
 
 typedef struct MeshAccum {
-    FnvPspVertex *verts;
-    uint32_t      vert_count;
-    uint32_t      vert_cap;
-    uint32_t     *indices;
-    uint32_t      idx_count;
-    uint32_t      idx_cap;
+    FnvPspVertex     *verts;
+    FnvPspSkinWeight *weights;
+    uint32_t          vert_count;
+    uint32_t          vert_cap;
+    uint32_t         *indices;
+    uint8_t          *tri_sub;
+    uint32_t          idx_count;
+    uint32_t          idx_cap;
+    int               has_weights;
+    FnvPspSubmesh     submeshes[FNVPSP_MAX_SUBMESHES];
+    uint32_t          submesh_count;
 } MeshAccum;
 
-static int accum_add_vert(MeshAccum *m, const FnvPspVertex *v) {
+static int accum_add_vert_w(MeshAccum *m, const FnvPspVertex *v, const FnvPspSkinWeight *w) {
     if (m->vert_count == m->vert_cap) {
         uint32_t nc = m->vert_cap ? m->vert_cap * 2 : 256;
         if (nc > 200000u) return -1;
         FnvPspVertex *nv = (FnvPspVertex *)realloc(m->verts, nc * sizeof(FnvPspVertex));
         if (!nv) return -1;
         m->verts = nv;
+        FnvPspSkinWeight *nw = (FnvPspSkinWeight *)realloc(m->weights, nc * sizeof(FnvPspSkinWeight));
+        if (!nw) return -1;
+        m->weights = nw;
         m->vert_cap = nc;
     }
-    m->verts[m->vert_count++] = *v;
+    m->verts[m->vert_count] = *v;
+    if (w) {
+        m->weights[m->vert_count] = *w;
+        m->has_weights = 1;
+    } else {
+        m->weights[m->vert_count] = (FnvPspSkinWeight){ 1, 1, 255, 0 };
+    }
+    m->vert_count++;
     return 0;
 }
 
-static int accum_add_tri(MeshAccum *m, uint32_t i0, uint32_t i1, uint32_t i2) {
+static int accum_add_tri_sub(MeshAccum *m, uint32_t i0, uint32_t i1, uint32_t i2, uint8_t sub_id) {
     if (m->idx_count + 3 > m->idx_cap) {
         uint32_t nc = m->idx_cap ? m->idx_cap * 2 : 512;
         if (nc > 600000u) return -1;
         uint32_t *ni = (uint32_t *)realloc(m->indices, nc * sizeof(uint32_t));
         if (!ni) return -1;
         m->indices = ni;
+        uint8_t *ns = (uint8_t *)realloc(m->tri_sub, (nc / 3u + 2u) * sizeof(uint8_t));
+        if (!ns) return -1;
+        m->tri_sub = ns;
         m->idx_cap = nc;
     }
+    uint32_t tri_idx = m->idx_count / 3u;
     m->indices[m->idx_count++] = i0;
     m->indices[m->idx_count++] = i1;
     m->indices[m->idx_count++] = i2;
+    m->tri_sub[tri_idx] = sub_id;
     return 0;
+}
+
+static uint8_t accum_get_or_add_submesh(MeshAccum *m, const char *tex_name) {
+    const char *tn = (tex_name && tex_name[0]) ? tex_name : "";
+    for (uint32_t i = 0; i < m->submesh_count; i++) {
+        if (strcasecmp(m->submeshes[i].texture_name, tn) == 0) return (uint8_t)i;
+    }
+    if (m->submesh_count >= FNVPSP_MAX_SUBMESHES) return (uint8_t)(FNVPSP_MAX_SUBMESHES - 1);
+    uint8_t id = (uint8_t)m->submesh_count++;
+    memset(&m->submeshes[id], 0, sizeof(FnvPspSubmesh));
+    snprintf(m->submeshes[id].texture_name, sizeof(m->submeshes[id].texture_name), "%.63s", tn);
+    return id;
+}
+
+static uint8_t nif_map_bone_name(const char *nm) {
+    if (!nm || !nm[0]) return 1;
+    char low[96];
+    size_t i = 0;
+    for (; nm[i] && i + 1 < sizeof(low); i++) {
+        char c = nm[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    low[i] = '\0';
+    int is_l = (strstr(low, " l ") != NULL || strstr(low, "_l_") != NULL || strstr(low, "left") != NULL ||
+                strstr(low, "l thigh") != NULL || strstr(low, "l calf") != NULL ||
+                strstr(low, "l upperarm") != NULL || strstr(low, "l forearm") != NULL || strstr(low, "l hand") != NULL);
+    int is_r = (strstr(low, " r ") != NULL || strstr(low, "_r_") != NULL || strstr(low, "right") != NULL ||
+                strstr(low, "r thigh") != NULL || strstr(low, "r calf") != NULL ||
+                strstr(low, "r upperarm") != NULL || strstr(low, "r forearm") != NULL || strstr(low, "r hand") != NULL);
+    if (strstr(low, "thigh") || strstr(low, "calf") || strstr(low, "foot") || strstr(low, "toe") || strstr(low, "leg")) {
+        return is_r ? 3 : 2;
+    }
+    if (strstr(low, "forearm") || strstr(low, "hand") || strstr(low, "finger") || strstr(low, "thumb") || strstr(low, "wrist")) {
+        return is_r ? 7 : 6;
+    }
+    if (strstr(low, "upperarm") || strstr(low, "arm")) {
+        return is_r ? 5 : (is_l ? 4 : 4);
+    }
+    if (strstr(low, "pelvis") || strcmp(low, "bip01") == 0 || strstr(low, "nonaccum")) {
+        return 0;
+    }
+    return 1; /* Spine / Clavicle / Neck / Head / Torso */
 }
 
 static int8_t clamp_s8(float f) {
@@ -190,6 +252,8 @@ static int nif_name_is_excluded(const char *nm) {
 static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
                                 int is_strips, uint32_t version, uint32_t user_ver,
                                 const NifMat4 *world_xform,
+                                const FnvPspSkinWeight *opt_weights, uint32_t opt_weight_cnt,
+                                uint8_t sub_id,
                                 MeshAccum *accum, int *out_src_v, int *out_src_t) {
     BufReader r = { blk, blk_size, 0 };
     uint32_t group_id = 0;
@@ -303,7 +367,8 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
         v.x = wx;
         v.y = wz;
         v.z = -wy;
-        if (accum_add_vert(accum, &v) != 0) goto fail;
+        const FnvPspSkinWeight *wp = (opt_weights && i < opt_weight_cnt) ? &opt_weights[i] : NULL;
+        if (accum_add_vert_w(accum, &v, wp) != 0) goto fail;
     }
 
     int tris_added = 0;
@@ -318,7 +383,7 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
                 uint16_t i0, i1, i2;
                 if (!br_u16(&r, &i0) || !br_u16(&r, &i1) || !br_u16(&r, &i2)) goto fail;
                 if (i0 < num_verts && i1 < num_verts && i2 < num_verts) {
-                    accum_add_tri(accum, base_v + i0, base_v + i1, base_v + i2);
+                    accum_add_tri_sub(accum, base_v + i0, base_v + i1, base_v + i2, sub_id);
                     tris_added++;
                 }
             }
@@ -342,8 +407,8 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
                     if (!br_u16(&r, &c)) { free(slens); goto fail; }
                     if (k >= 2 && a != b && b != c && a != c &&
                         a < num_verts && b < num_verts && c < num_verts) {
-                        if ((k & 1) == 0) accum_add_tri(accum, base_v + a, base_v + b, base_v + c);
-                        else              accum_add_tri(accum, base_v + a, base_v + c, base_v + b);
+                        if ((k & 1) == 0) accum_add_tri_sub(accum, base_v + a, base_v + b, base_v + c, sub_id);
+                        else              accum_add_tri_sub(accum, base_v + a, base_v + c, base_v + b, sub_id);
                         tris_added++;
                     }
                     a = b;
@@ -372,6 +437,7 @@ typedef struct ClusterBucket {
     double   su, sv;
     double   nx, ny, nz;
     uint32_t color;
+    FnvPspSkinWeight weight;
     int      occupied;
 } ClusterBucket;
 
@@ -380,12 +446,64 @@ static uint32_t hash_cell(int32_t gx, int32_t gy, int32_t gz) {
     return h;
 }
 
+static void pack_submesh_indices(const uint32_t *src_idx, const uint8_t *src_tri_sub,
+                                 uint32_t src_ic, const uint32_t *remap,
+                                 const MeshAccum *src,
+                                 uint16_t **out_i, uint32_t *out_ic,
+                                 FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES], uint32_t *out_sub_n) {
+    uint16_t *ni = (uint16_t *)malloc((src_ic ? src_ic : 3) * sizeof(uint16_t));
+    uint32_t ni_count = 0;
+    uint32_t sc = (src->submesh_count > 1 && src_tri_sub) ? src->submesh_count : 1u;
+    uint32_t osub = 0;
+
+    if (sc <= 1u) {
+        for (uint32_t i = 0; i + 2 < src_ic; i += 3) {
+            uint32_t a = remap ? remap[src_idx[i + 0]] : src_idx[i + 0];
+            uint32_t b = remap ? remap[src_idx[i + 1]] : src_idx[i + 1];
+            uint32_t c = remap ? remap[src_idx[i + 2]] : src_idx[i + 2];
+            if (a != b && b != c && a != c && a < 65535u && b < 65535u && c < 65535u) {
+                ni[ni_count++] = (uint16_t)a;
+                ni[ni_count++] = (uint16_t)b;
+                ni[ni_count++] = (uint16_t)c;
+            }
+        }
+    } else {
+        /* Bucket surviving triangles contiguously by submesh so multi-material drawing is 1 pass/material! */
+        for (uint32_t s = 0; s < sc && osub < FNVPSP_MAX_SUBMESHES; s++) {
+            uint32_t first = ni_count;
+            for (uint32_t i = 0; i + 2 < src_ic; i += 3) {
+                if (src_tri_sub[i / 3u] != (uint8_t)s) continue;
+                uint32_t a = remap ? remap[src_idx[i + 0]] : src_idx[i + 0];
+                uint32_t b = remap ? remap[src_idx[i + 1]] : src_idx[i + 1];
+                uint32_t c = remap ? remap[src_idx[i + 2]] : src_idx[i + 2];
+                if (a != b && b != c && a != c && a < 65535u && b < 65535u && c < 65535u) {
+                    ni[ni_count++] = (uint16_t)a;
+                    ni[ni_count++] = (uint16_t)b;
+                    ni[ni_count++] = (uint16_t)c;
+                }
+            }
+            if (ni_count > first) {
+                out_subs[osub] = src->submeshes[s];
+                out_subs[osub].first_idx = first;
+                out_subs[osub].idx_count = ni_count - first;
+                osub++;
+            }
+        }
+    }
+    *out_i = ni;
+    *out_ic = ni_count;
+    *out_sub_n = osub;
+}
+
 static void decimate_mesh(const MeshAccum *src, int keep_pct,
-                          FnvPspVertex **out_v, uint32_t *out_vc,
+                          FnvPspVertex **out_v, FnvPspSkinWeight **out_w, uint32_t *out_vc,
                           uint16_t **out_i, uint32_t *out_ic,
+                          FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES], uint32_t *out_sub_n,
                           float bounds_center[3], float *bounds_radius) {
     if (keep_pct < 15) keep_pct = 15;
     if (keep_pct > 100) keep_pct = 100;
+    *out_w = NULL;
+    *out_sub_n = 0;
 
     float minp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
     float maxp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
@@ -416,18 +534,19 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     /* Fast path when no decimation requested and vertex count fits 16-bit indices */
     if (keep_pct >= 99 && src->vert_count <= 65000u) {
         *out_v = (FnvPspVertex *)malloc(src->vert_count * sizeof(FnvPspVertex));
-        *out_i = (uint16_t *)malloc(src->idx_count * sizeof(uint16_t));
         memcpy(*out_v, src->verts, src->vert_count * sizeof(FnvPspVertex));
-        for (uint32_t i = 0; i < src->idx_count; i++) (*out_i)[i] = (uint16_t)src->indices[i];
+        if (src->has_weights && src->weights) {
+            *out_w = (FnvPspSkinWeight *)malloc(src->vert_count * sizeof(FnvPspSkinWeight));
+            if (*out_w) memcpy(*out_w, src->weights, src->vert_count * sizeof(FnvPspSkinWeight));
+        }
         *out_vc = src->vert_count;
-        *out_ic = src->idx_count;
+        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src, out_i, out_ic, out_subs, out_sub_n);
         return;
     }
 
     float ext = fmaxf(maxp[0] - minp[0], fmaxf(maxp[1] - minp[1], maxp[2] - minp[2]));
     if (ext < 1e-4f) ext = 1.0f;
 
-    /* Choose spatial grid resolution proportional to sqrt(keep_pct / 100) */
     uint32_t target_v = (uint32_t)((double)src->vert_count * (double)keep_pct / 100.0);
     if (target_v < 8) target_v = 8;
     if (target_v > 32000u) target_v = 32000u;
@@ -457,6 +576,7 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
             tbl[slot].gx = gx; tbl[slot].gy = gy; tbl[slot].gz = gz;
             tbl[slot].out_idx = out_count++;
             tbl[slot].color = v->color;
+            tbl[slot].weight = (src->has_weights && src->weights) ? src->weights[i] : (FnvPspSkinWeight){ 1, 1, 255, 0 };
         }
         tbl[slot].count++;
         tbl[slot].sx += v->x; tbl[slot].sy += v->y; tbl[slot].sz += v->z;
@@ -466,6 +586,7 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     }
 
     FnvPspVertex *nv = (FnvPspVertex *)calloc(out_count ? out_count : 1, sizeof(FnvPspVertex));
+    FnvPspSkinWeight *nw = src->has_weights ? (FnvPspSkinWeight *)calloc(out_count ? out_count : 1, sizeof(FnvPspSkinWeight)) : NULL;
     for (uint32_t s = 0; s < tbl_cap; s++) {
         if (!tbl[s].occupied) continue;
         uint32_t idx = tbl[s].out_idx;
@@ -484,20 +605,12 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
         nv[idx].x = (float)(tbl[s].sx * inv);
         nv[idx].y = (float)(tbl[s].sy * inv);
         nv[idx].z = (float)(tbl[s].sz * inv);
+        if (nw) nw[idx] = tbl[s].weight;
     }
 
-    uint16_t *ni = (uint16_t *)malloc((src->idx_count ? src->idx_count : 3) * sizeof(uint16_t));
+    uint16_t *ni = NULL;
     uint32_t ni_count = 0;
-    for (uint32_t i = 0; i + 2 < src->idx_count; i += 3) {
-        uint32_t a = remap[src->indices[i + 0]];
-        uint32_t b = remap[src->indices[i + 1]];
-        uint32_t c = remap[src->indices[i + 2]];
-        if (a != b && b != c && a != c && a < 65535u && b < 65535u && c < 65535u) {
-            ni[ni_count++] = (uint16_t)a;
-            ni[ni_count++] = (uint16_t)b;
-            ni[ni_count++] = (uint16_t)c;
-        }
-    }
+    pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, remap, src, &ni, &ni_count, out_subs, out_sub_n);
 
     free(tbl);
     free(remap);
@@ -505,17 +618,21 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     /* If clustering collapsed all triangles (tiny mesh), preserve original */
     if (ni_count == 0 && src->vert_count <= 65000u) {
         free(nv);
+        free(nw);
         free(ni);
         *out_v = (FnvPspVertex *)malloc(src->vert_count * sizeof(FnvPspVertex));
-        *out_i = (uint16_t *)malloc(src->idx_count * sizeof(uint16_t));
         memcpy(*out_v, src->verts, src->vert_count * sizeof(FnvPspVertex));
-        for (uint32_t i = 0; i < src->idx_count; i++) (*out_i)[i] = (uint16_t)src->indices[i];
+        if (src->has_weights && src->weights) {
+            *out_w = (FnvPspSkinWeight *)malloc(src->vert_count * sizeof(FnvPspSkinWeight));
+            if (*out_w) memcpy(*out_w, src->weights, src->vert_count * sizeof(FnvPspSkinWeight));
+        }
         *out_vc = src->vert_count;
-        *out_ic = src->idx_count;
+        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src, out_i, out_ic, out_subs, out_sub_n);
         return;
     }
 
     *out_v = nv;
+    *out_w = nw;
     *out_vc = out_count;
     *out_i = ni;
     *out_ic = ni_count;
@@ -885,7 +1002,8 @@ int nif_convert_to_pmdl(const char *nif_path,
     if (!br_u32(&r, &num_groups) || num_groups > 10000u) goto cleanup;
     if (!br_skip(&r, (size_t)num_groups * 4)) goto cleanup;
 
-    /* Pass 1: Index block byte offsets & parse NiNode / NiTriShape / NiTriStrips scene-graph transforms! */
+    /* Pass 1: Index block byte offsets & parse NiNode / NiTriShape / NiTriStrips scene-graph,
+     * per-shape BSShaderTextureSet diffuse paths, and NiSkinInstance/NiSkinData bone weights! */
     size_t *block_offs = (size_t *)calloc(num_blocks, sizeof(size_t));
     NifMat4 *local_xf  = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
     NifMat4 *world_xf  = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
@@ -893,6 +1011,11 @@ int nif_convert_to_pmdl(const char *nif_path,
     uint8_t *blk_skip  = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
     uint8_t *has_parent = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
     int32_t *shape_data_ref = (int32_t *)malloc(num_blocks * sizeof(int32_t));
+    int32_t *data_skin_ref  = (int32_t *)malloc(num_blocks * sizeof(int32_t));
+    int32_t *data_shape_ref = (int32_t *)malloc(num_blocks * sizeof(int32_t));
+    const char **blk_names  = (const char **)calloc(num_blocks, sizeof(const char *));
+    int32_t (*shape_props)[8] = (int32_t (*)[8])malloc(num_blocks * sizeof(*shape_props));
+    uint8_t *shape_nprops     = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
     uint8_t *data_is_skinned = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
     uint8_t *data_has_xform  = (uint8_t *)calloc(num_blocks, sizeof(uint8_t));
     NifMat4 *data_xform      = (NifMat4 *)calloc(num_blocks, sizeof(NifMat4));
@@ -900,11 +1023,13 @@ int nif_convert_to_pmdl(const char *nif_path,
     int32_t **node_children  = (int32_t **)calloc(num_blocks, sizeof(int32_t *));
     uint32_t *node_nchild    = (uint32_t *)calloc(num_blocks, sizeof(uint32_t));
     if (!block_offs || !local_xf || !world_xf || !xf_valid || !blk_skip || !has_parent ||
-        !shape_data_ref || !data_is_skinned || !data_has_xform || !data_xform || !data_excluded ||
+        !shape_data_ref || !data_skin_ref || !data_shape_ref || !blk_names || !shape_props || !shape_nprops ||
+        !data_is_skinned || !data_has_xform || !data_xform || !data_excluded ||
         !node_children || !node_nchild) {
         free(block_offs); free(local_xf); free(world_xf); free(xf_valid); free(blk_skip);
-        free(has_parent); free(shape_data_ref); free(data_is_skinned); free(data_has_xform);
-        free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
+        free(has_parent); free(shape_data_ref); free(data_skin_ref); free(data_shape_ref);
+        free(blk_names); free(shape_props); free(shape_nprops); free(data_is_skinned);
+        free(data_has_xform); free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
         goto cleanup;
     }
     for (uint32_t i = 0; i < num_blocks; i++) {
@@ -912,6 +1037,8 @@ int nif_convert_to_pmdl(const char *nif_path,
         world_xf[i] = nif_mat_identity();
         data_xform[i] = nif_mat_identity();
         shape_data_ref[i] = -1;
+        data_skin_ref[i] = -1;
+        data_shape_ref[i] = -1;
     }
 
     size_t cursor = r.pos;
@@ -929,6 +1056,8 @@ int nif_convert_to_pmdl(const char *nif_path,
             uint32_t name_u = 0, nextra = 0, ctrl_u = 0, nprops = 0, coll_u = 0;
             uint16_t av_flags = 0;
             NifMat4 lm = nif_mat_identity();
+            int32_t saved_props[8];
+            uint8_t saved_np = 0;
             int ok_av = 0;
             if (br_u32(&br, &name_u) && br_u32(&br, &nextra) && nextra <= 64u &&
                 br_skip(&br, (size_t)nextra * 4u) && br_u32(&br, &ctrl_u) && br_u16(&br, &av_flags) &&
@@ -936,19 +1065,26 @@ int nif_convert_to_pmdl(const char *nif_path,
                 br_f32(&br, &lm.r[0][0]) && br_f32(&br, &lm.r[0][1]) && br_f32(&br, &lm.r[0][2]) &&
                 br_f32(&br, &lm.r[1][0]) && br_f32(&br, &lm.r[1][1]) && br_f32(&br, &lm.r[1][2]) &&
                 br_f32(&br, &lm.r[2][0]) && br_f32(&br, &lm.r[2][1]) && br_f32(&br, &lm.r[2][2]) &&
-                br_f32(&br, &lm.s) && br_u32(&br, &nprops) && nprops <= 64u &&
-                br_skip(&br, (size_t)nprops * 4u) && br_u32(&br, &coll_u)) {
-                float r0 = lm.r[0][0] * lm.r[0][0] + lm.r[0][1] * lm.r[0][1] + lm.r[0][2] * lm.r[0][2];
-                if (isfinite(lm.s) && lm.s > 1e-4f && lm.s < 1e4f && r0 > 0.25f && r0 < 4.0f) {
-                    ok_av = 1;
+                br_f32(&br, &lm.s) && br_u32(&br, &nprops) && nprops <= 64u) {
+                int p_ok = 1;
+                for (uint32_t p = 0; p < nprops; p++) {
+                    uint32_t pu = 0;
+                    if (!br_u32(&br, &pu)) { p_ok = 0; break; }
+                    if (saved_np < 8) saved_props[saved_np++] = (int32_t)pu;
+                }
+                if (p_ok && br_u32(&br, &coll_u)) {
+                    float r0 = lm.r[0][0] * lm.r[0][0] + lm.r[0][1] * lm.r[0][1] + lm.r[0][2] * lm.r[0][2];
+                    if (isfinite(lm.s) && lm.s > 1e-4f && lm.s < 1e4f && r0 > 0.25f && r0 < 4.0f) {
+                        ok_av = 1;
+                    }
                 }
             }
             if (ok_av) {
                 local_xf[i] = lm;
                 xf_valid[i] = 1;
-                /* Hidden flag (bit 0) OR excluded submesh name (MeatCap/Gore/PipBoyOn/Shadow/Collision) */
                 int32_t sidx = (int32_t)name_u;
                 const char *bname = (sidx >= 0 && (uint32_t)sidx < num_strs && str_table) ? str_table[sidx] : NULL;
+                blk_names[i] = bname;
                 if ((av_flags & 1u) || nif_name_is_excluded(bname)) {
                     blk_skip[i] = 1;
                 }
@@ -968,13 +1104,19 @@ int nif_convert_to_pmdl(const char *nif_path,
                         }
                     }
                 } else if (is_geom) {
+                    shape_nprops[i] = saved_np;
+                    for (uint8_t p = 0; p < saved_np; p++) shape_props[i][p] = saved_props[p];
                     uint32_t dref_u = 0xFFFFFFFFu, sref_u = 0xFFFFFFFFu;
                     if (br_u32(&br, &dref_u) && br_u32(&br, &sref_u)) {
                         int32_t dref = (int32_t)dref_u;
                         int32_t sref = (int32_t)sref_u;
                         if (dref >= 0 && (uint32_t)dref < num_blocks) {
                             shape_data_ref[i] = dref;
-                            if (sref >= 0 && (uint32_t)sref < num_blocks) data_is_skinned[dref] = 1;
+                            data_shape_ref[dref] = (int32_t)i;
+                            if (sref >= 0 && (uint32_t)sref < num_blocks) {
+                                data_is_skinned[dref] = 1;
+                                data_skin_ref[dref] = sref;
+                            }
                             if (blk_skip[i]) data_excluded[dref] = 1;
                         }
                     }
@@ -1043,9 +1185,24 @@ int nif_convert_to_pmdl(const char *nif_path,
     int src_v = 0, src_t = 0;
     uint32_t shapes_found = 0;
 
+    /* Helper lambda-style logic: resolve per-shape diffuse .ptex from BSShaderPPLightingProperty / BSShaderTextureSet */
+    char default_tex[64];
+    default_tex[0] = '\0';
+    {
+        char embedded_tex[128];
+        if (find_embedded_dds_path(data, (size_t)fsize, embedded_tex, sizeof(embedded_tex))) {
+            const char *tbase = embedded_tex;
+            if (strlen(embedded_tex) >= sizeof(default_tex)) {
+                const char *sl = strrchr(embedded_tex, '/');
+                tbase = sl ? sl + 1 : embedded_tex;
+            }
+            snprintf(default_tex, sizeof(default_tex), "%.63s", tbase);
+        }
+    }
+
     if (is_human_body_nif) {
         /* Parse each submesh independently so stray bone-origin/sub-foot sleeves or meatcaps
-         * are rejected BEFORE merging & decimation (prevents floating shards beneath boots!). */
+         * are rejected BEFORE merging & decimation, while extracting real NiSkinData bone weights! */
         typedef struct SubEntry {
             MeshAccum acc;
             int sv, st;
@@ -1064,7 +1221,87 @@ int nif_convert_to_pmdl(const char *nif_path,
                 if (data_excluded[i]) continue;
                 int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
                 const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
+
+                /* Extract real NiSkinInstance / BSDismemberSkinInstance -> NiSkinData canonical 8-bone weights! */
+                FnvPspSkinWeight *sw = NULL;
+                uint32_t sw_cnt = 0;
+                if (data_skin_ref[i] >= 0 && (uint32_t)data_skin_ref[i] < num_blocks) {
+                    uint32_t si = (uint32_t)data_skin_ref[i];
+                    BufReader sr = { data + block_offs[si], block_sizes[si], 0 };
+                    uint32_t sd_u = 0xFFFFFFFFu, sp_u = 0xFFFFFFFFu, sr_u = 0xFFFFFFFFu, nb = 0;
+                    if (br_u32(&sr, &sd_u) && br_u32(&sr, &sp_u) && br_u32(&sr, &sr_u) &&
+                        br_u32(&sr, &nb) && nb > 0 && nb <= 256u &&
+                        (int32_t)sd_u >= 0 && (uint32_t)sd_u < num_blocks) {
+                        uint8_t bmap[256];
+                        int b_ok = 1;
+                        for (uint32_t bk = 0; bk < nb; bk++) {
+                            uint32_t bn_u = 0;
+                            if (!br_u32(&sr, &bn_u)) { b_ok = 0; break; }
+                            int32_t bni = (int32_t)bn_u;
+                            const char *bnm = (bni >= 0 && (uint32_t)bni < num_blocks) ? blk_names[bni] : NULL;
+                            bmap[bk] = nif_map_bone_name(bnm);
+                        }
+                        if (b_ok && bsz >= 6) {
+                            uint16_t geom_nv = (uint16_t)(data[boff + 4] | (data[boff + 5] << 8));
+                            uint32_t sdi = sd_u;
+                            BufReader sdr = { data + block_offs[sdi], block_sizes[sdi], 0 };
+                            uint32_t sd_nb = 0;
+                            uint8_t has_w = 0;
+                            if (geom_nv > 0 && geom_nv <= 32768u &&
+                                br_skip(&sdr, 52) && br_u32(&sdr, &sd_nb) && br_u8(&sdr, &has_w) &&
+                                has_w && sd_nb == nb) {
+                                float (*wacc)[FNVPSP_SKIN_BONES] = (float (*)[FNVPSP_SKIN_BONES])calloc(geom_nv, sizeof(*wacc));
+                                if (wacc) {
+                                    int any_w = 0;
+                                    for (uint32_t bk = 0; bk < sd_nb; bk++) {
+                                        uint16_t bnv = 0;
+                                        if (!br_skip(&sdr, 52 + 16) || !br_u16(&sdr, &bnv)) break;
+                                        uint8_t cb = bmap[bk];
+                                        for (uint32_t vk = 0; vk < bnv; vk++) {
+                                            uint16_t vi = 0; float wt = 0.0f;
+                                            if (!br_u16(&sdr, &vi) || !br_f32(&sdr, &wt)) break;
+                                            if (vi < geom_nv && wt > 0.001f && isfinite(wt)) {
+                                                wacc[vi][cb] += wt;
+                                                any_w = 1;
+                                            }
+                                        }
+                                    }
+                                    if (any_w) {
+                                        sw = (FnvPspSkinWeight *)calloc(geom_nv, sizeof(FnvPspSkinWeight));
+                                        if (sw) {
+                                            sw_cnt = geom_nv;
+                                            for (uint32_t vi = 0; vi < geom_nv; vi++) {
+                                                uint8_t b0 = 1, b1 = 1;
+                                                float w0 = 0.0f, w1 = 0.0f;
+                                                for (uint8_t cb = 0; cb < FNVPSP_SKIN_BONES; cb++) {
+                                                    float w = wacc[vi][cb];
+                                                    if (w > w0) { w1 = w0; b1 = b0; w0 = w; b0 = cb; }
+                                                    else if (w > w1) { w1 = w; b1 = cb; }
+                                                }
+                                                float tot = w0 + w1;
+                                                if (tot > 1e-4f) {
+                                                    int iw0 = (int)lrintf((w0 / tot) * 255.0f);
+                                                    if (iw0 < 0) iw0 = 0;
+                                                    if (iw0 > 255) iw0 = 255;
+                                                    sw[vi].b0 = b0;
+                                                    sw[vi].b1 = b1;
+                                                    sw[vi].w0 = (uint8_t)iw0;
+                                                    sw[vi].w1 = (uint8_t)(255 - iw0);
+                                                } else {
+                                                    sw[vi] = (FnvPspSkinWeight){ 1, 1, 255, 0 };
+                                                }
+                                            }
+                                        }
+                                    }
+                                    free(wacc);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
+                                         sw, sw_cnt, 0,
                                          &subs[sub_n].acc, &subs[sub_n].sv, &subs[sub_n].st) == 0 &&
                     subs[sub_n].acc.vert_count > 0) {
                     float mny = subs[sub_n].acc.verts[0].y, mxy = mny;
@@ -1078,9 +1315,12 @@ int nif_convert_to_pmdl(const char *nif_path,
                     sub_n++;
                 } else {
                     free(subs[sub_n].acc.verts);
+                    free(subs[sub_n].acc.weights);
                     free(subs[sub_n].acc.indices);
+                    free(subs[sub_n].acc.tri_sub);
                     memset(&subs[sub_n], 0, sizeof(SubEntry));
                 }
+                free(sw);
             }
         }
 
@@ -1094,20 +1334,19 @@ int nif_convert_to_pmdl(const char *nif_path,
         }
         float pri_min_y = (pri >= 0) ? subs[pri].min_y : 0.0f;
         float pri_max_y = (pri >= 0) ? subs[pri].max_y : 100.0f;
-        /* Gamebryo standing humanoid floor is Z=0 (Y=0 in PSP); clamp primary floor if it starts near 0 */
         float floor_guard = (pri_max_y > 45.0f && pri_min_y < -1.5f) ? -0.75f : (pri_min_y - 2.0f);
 
         for (int s = 0; s < sub_n; s++) {
             int keep = 1;
             if (s != pri && pri >= 0) {
-                /* Reject bone-origin / sub-foot secondary fragments dipping below boot soles! */
                 if (subs[s].min_y < floor_guard) keep = 0;
                 if (pri_max_y > 45.0f && subs[s].max_y < 14.0f) keep = 0;
             }
             if (keep) {
                 uint32_t base_v = accum.vert_count;
                 for (uint32_t k = 0; k < subs[s].acc.vert_count; k++) {
-                    accum_add_vert(&accum, &subs[s].acc.verts[k]);
+                    const FnvPspSkinWeight *wp = (subs[s].acc.has_weights && subs[s].acc.weights) ? &subs[s].acc.weights[k] : NULL;
+                    accum_add_vert_w(&accum, &subs[s].acc.verts[k], wp);
                 }
                 for (uint32_t t = 0; t + 2 < subs[s].acc.idx_count; t += 3) {
                     uint32_t a = subs[s].acc.indices[t + 0];
@@ -1119,16 +1358,19 @@ int nif_convert_to_pmdl(const char *nif_path,
                          subs[s].acc.verts[c].y < -0.75f)) {
                         continue;
                     }
-                    accum_add_tri(&accum, base_v + a, base_v + b, base_v + c);
+                    accum_add_tri_sub(&accum, base_v + a, base_v + b, base_v + c, 0);
                 }
                 src_v += subs[s].sv;
                 src_t += subs[s].st;
                 shapes_found++;
             }
             free(subs[s].acc.verts);
+            free(subs[s].acc.weights);
             free(subs[s].acc.indices);
+            free(subs[s].acc.tri_sub);
         }
     } else {
+        /* Multi-material world / building / interior NIF: track per-shape BSShaderTextureSet diffuse texture! */
         for (uint32_t i = 0; i < num_blocks; i++) {
             uint32_t bsz = block_sizes[i];
             size_t boff = block_offs[i];
@@ -1138,8 +1380,47 @@ int nif_convert_to_pmdl(const char *nif_path,
                 if (data_excluded[i]) continue;
                 int is_strips = (strcmp(tname, "NiTriStripsData") == 0);
                 const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
+
+                char sub_tex[64];
+                snprintf(sub_tex, sizeof(sub_tex), "%.63s", default_tex);
+                int32_t sh_blk = data_shape_ref[i];
+                if (sh_blk >= 0 && (uint32_t)sh_blk < num_blocks) {
+                    int found_stex = 0;
+                    for (uint8_t p = 0; p < shape_nprops[sh_blk] && !found_stex; p++) {
+                        int32_t pb = shape_props[sh_blk][p];
+                        if (pb < 0 || (uint32_t)pb >= num_blocks) continue;
+                        char cand_t[128];
+                        if (find_embedded_dds_path(data + block_offs[pb], block_sizes[pb], cand_t, sizeof(cand_t))) {
+                            const char *tb = (strlen(cand_t) >= sizeof(sub_tex)) ? (strrchr(cand_t, '/') ? strrchr(cand_t, '/') + 1 : cand_t) : cand_t;
+                            snprintf(sub_tex, sizeof(sub_tex), "%.63s", tb);
+                            found_stex = 1;
+                            break;
+                        }
+                        /* Follow BSShaderPPLightingProperty -> BSShaderTextureSet ref (any int32 block ref pointing to BSShaderTextureSet) */
+                        const char *ptn = type_names[block_types[pb]];
+                        if (ptn && strstr(ptn, "Shader")) {
+                            size_t pbsz = block_sizes[pb];
+                            const uint8_t *pptr = data + block_offs[pb];
+                            for (size_t off = 0; off + 4 <= pbsz; off += 4) {
+                                int32_t ref_i = (int32_t)((uint32_t)pptr[off] | ((uint32_t)pptr[off + 1] << 8) |
+                                                          ((uint32_t)pptr[off + 2] << 16) | ((uint32_t)pptr[off + 3] << 24));
+                                if (ref_i >= 0 && (uint32_t)ref_i < num_blocks &&
+                                    type_names[block_types[ref_i]] &&
+                                    strcmp(type_names[block_types[ref_i]], "BSShaderTextureSet") == 0) {
+                                    if (find_embedded_dds_path(data + block_offs[ref_i], block_sizes[ref_i], cand_t, sizeof(cand_t))) {
+                                        const char *tb = (strlen(cand_t) >= sizeof(sub_tex)) ? (strrchr(cand_t, '/') ? strrchr(cand_t, '/') + 1 : cand_t) : cand_t;
+                                        snprintf(sub_tex, sizeof(sub_tex), "%.63s", tb);
+                                        found_stex = 1;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                uint8_t sub_id = accum_get_or_add_submesh(&accum, sub_tex);
                 if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
-                                         &accum, &src_v, &src_t) == 0) {
+                                         NULL, 0, sub_id, &accum, &src_v, &src_t) == 0) {
                     shapes_found++;
                 }
             }
@@ -1148,8 +1429,9 @@ int nif_convert_to_pmdl(const char *nif_path,
 
     for (uint32_t i = 0; i < num_blocks; i++) free(node_children[i]);
     free(block_offs); free(local_xf); free(world_xf); free(xf_valid); free(blk_skip);
-    free(has_parent); free(shape_data_ref); free(data_is_skinned); free(data_has_xform);
-    free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
+    free(has_parent); free(shape_data_ref); free(data_skin_ref); free(data_shape_ref);
+    free(blk_names); free(shape_props); free(shape_nprops); free(data_is_skinned);
+    free(data_has_xform); free(data_xform); free(data_excluded); free(node_children); free(node_nchild);
 
     if (out_stats) {
         memset(out_stats, 0, sizeof(*out_stats));
@@ -1166,10 +1448,16 @@ int nif_convert_to_pmdl(const char *nif_path,
 
     if (accum.vert_count > 0 && accum.idx_count >= 3 && pmdl_path) {
         FnvPspVertex *out_v = NULL;
+        FnvPspSkinWeight *out_w = NULL;
         uint16_t *out_i = NULL;
         uint32_t out_vc = 0, out_ic = 0;
+        FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES];
+        uint32_t out_sub_n = 0;
         float center[3] = { 0, 0, 0 }, radius = 1.0f;
-        decimate_mesh(&accum, keep_pct, &out_v, &out_vc, &out_i, &out_ic, center, &radius);
+        /* Keep humanoid body meshes high-resolution (>=88%) to prevent inner-thigh/cuff clustering welds! */
+        int eff_keep = (is_human_body_nif && keep_pct < 88) ? 88 : keep_pct;
+        decimate_mesh(&accum, eff_keep, &out_v, &out_w, &out_vc, &out_i, &out_ic,
+                      out_subs, &out_sub_n, center, &radius);
 
         FnvPspModelHeader mh;
         memset(&mh, 0, sizeof(mh));
@@ -1188,24 +1476,19 @@ int nif_convert_to_pmdl(const char *nif_path,
                        strstr(nif_path, "armor") != NULL || strstr(nif_path, "Armor") != NULL ||
                        strstr(nif_path, "creatures") != NULL || strstr(nif_path, "Creatures") != NULL);
         mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_UVS | FNVPSP_PMDL_FLAG_COLORS |
-                   ((keep_pct < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u) |
+                   ((eff_keep < 99) ? FNVPSP_PMDL_FLAG_DECIMATED : 0u) |
                    (is_char ? FNVPSP_PMDL_FLAG_CHARACTER : 0u) |
-                   (baked_xforms > 0 ? FNVPSP_PMDL_FLAG_TRANSFORMED : 0u);
+                   (baked_xforms > 0 ? FNVPSP_PMDL_FLAG_TRANSFORMED : 0u) |
+                   (out_w ? FNVPSP_PMDL_FLAG_SKINNED : 0u) |
+                   ((out_sub_n > 1u) ? FNVPSP_PMDL_FLAG_MULTIMAT : 0u);
 
-        char embedded_tex[128];
-        if (find_embedded_dds_path(data, (size_t)fsize, embedded_tex, sizeof(embedded_tex))) {
-            /* Store basename or short relative path inside 64-byte header */
-            const char *tbase = embedded_tex;
-            if (strlen(embedded_tex) >= sizeof(mh.texture_name)) {
-                const char *sl = strrchr(embedded_tex, '/');
-                tbase = sl ? sl + 1 : embedded_tex;
-            }
-            snprintf(mh.texture_name, sizeof(mh.texture_name), "%s", tbase);
+        if (default_tex[0]) {
+            snprintf(mh.texture_name, sizeof(mh.texture_name), "%.63s", default_tex);
             if (out_stats) out_stats->tex_paths_found = 1;
         } else {
             const char *slash = strrchr(nif_path, '/');
             const char *base = slash ? slash + 1 : nif_path;
-            snprintf(mh.texture_name, sizeof(mh.texture_name), "%s", base);
+            snprintf(mh.texture_name, sizeof(mh.texture_name), "%.63s", base);
             char *dot = strrchr(mh.texture_name, '.');
             if (dot) snprintf(dot, sizeof(mh.texture_name) - (size_t)(dot - mh.texture_name), ".ptex");
         }
@@ -1215,16 +1498,26 @@ int nif_convert_to_pmdl(const char *nif_path,
             int ok = (fwrite(&mh, 1, sizeof(mh), ofp) == sizeof(mh) &&
                       fwrite(out_v, sizeof(FnvPspVertex), out_vc, ofp) == out_vc &&
                       fwrite(out_i, sizeof(uint16_t), out_ic, ofp) == out_ic);
+            if (ok && out_w) {
+                ok = (fwrite(out_w, sizeof(FnvPspSkinWeight), out_vc, ofp) == out_vc);
+            }
+            if (ok && out_sub_n > 1u) {
+                ok = (fwrite(&out_sub_n, sizeof(uint32_t), 1, ofp) == 1 &&
+                      fwrite(out_subs, sizeof(FnvPspSubmesh), out_sub_n, ofp) == out_sub_n);
+            }
             fclose(ofp);
             if (ok) {
                 rc = 0;
                 if (out_stats) {
                     out_stats->dst_vertices = out_vc;
                     out_stats->dst_triangles = out_ic / 3;
+                    out_stats->skin_weights_baked = out_w ? out_vc : 0u;
+                    out_stats->submeshes_baked = out_sub_n;
                 }
             }
         }
         free(out_v);
+        free(out_w);
         free(out_i);
     } else {
         /* Parsed NIF header cleanly even if no static mesh geometry (e.g. skeleton/collision-only) */
@@ -1232,7 +1525,9 @@ int nif_convert_to_pmdl(const char *nif_path,
     }
 
     free(accum.verts);
+    free(accum.weights);
     free(accum.indices);
+    free(accum.tri_sub);
 cleanup:
     if (str_table) {
         for (uint32_t i = 0; i < num_strs; i++) free(str_table[i]);

@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.13.0")
+                    Text("FNV PSP Builder v0.13.5")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -238,14 +238,14 @@ struct ContentView: View {
                 }
                 Toggle("Optimize WAV/MP3/OGG audio (fast MP3 pass-through + 16-file batched ffmpeg)", isOn: $runner.enableAudioTranscode)
                 HStack {
-                    Picker("Sample Rate", selection: $runner.audioSampleRate) {
-                        Text("11025 Hz").tag(11025)
-                        Text("22050 Hz (Recommended)").tag(22050)
+                    Picker("Sample Rate (PSP ME)", selection: $runner.audioSampleRate) {
+                        Text("32000 Hz (MPEG-1)").tag(32000)
+                        Text("44100 Hz (PSP Media Engine — Rec.)").tag(44100)
                     }
                     Picker("MP3 Bitrate", selection: $runner.audioBitrate) {
-                        Text("48 kbps").tag(48)
                         Text("64 kbps").tag(64)
-                        Text("96 kbps").tag(96)
+                        Text("96 kbps (Rec.)").tag(96)
+                        Text("128 kbps").tag(128)
                     }
                 }
                 Stepper("BSA Extract Cap (0 = all files): \(runner.bsaLimit)", value: $runner.bsaLimit, in: 0...50000, step: 250)
@@ -456,25 +456,23 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.13.0)",
+            SectionCard("Current Implementation Status (v0.13.5)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
-                roadmapRow("3-Layer Below-Foot Player Shard Fix & Character Rig Polish", "Working (v0.13)", .green,
-                           "DSU connected-component pruning + Gamebryo ground-plane clip + 64-bin Y-density floor detector + index compaction (runtime + nif_tool.c) eliminates 100% of below-boot shards; fixes Doc Mitchell floating hair ring, collar neck, forearm Pip-Boy & gun grip.")
-                roadmapRow("Doc Mitchell Full Character Creation (S.P.E.C.I.A.L., Tags & 8 Traits)", "Working (v0.13)", .green,
-                           "Interactive 3-page Vit-o-Matic Vigor Tester: 40-pt S.P.E.C.I.A.L. allocator, 3 Tag Skills (+15 each across all 13 skills) & 2 of 8 mechanical FNV Traits (Wild Wasteland, Built to Destroy, Trigger Discipline, Fast Shot, Good Natured, Four Eyes, Kamikaze, Skilled).")
-                roadmapRow("Lockpicking, RobCo Terminal Hacking & 3 Crafting Stations", "Working (v0.13)", .green,
-                           "Analog bobby-pin angle + R-Trigger torque lockpicking; green RobCo hex CRT hacking with LIKENESS=X/Y & clickable bracket tricks; Campfire (Survival), Workbench (Mods/Repair Kits/Explosives) & Reloading Bench (Ammo) crafting.")
-                roadmapRow("3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime & Disguises", "Working (v0.13)", .green,
-                           "Attachable Scope/Ext.Mag/Silencer mods; parabolic 3D Frag Grenades/Dynamite; Melee/Unarmed V.A.T.S. Special Moves; Karma titles, [STEAL] containers, Pickpocketing (Shady Sands Shuffle live grenade plant!) & Powder Ganger/NCR Faction Disguises; Save v5.")
-                roadmapRow("Rust MIPS2 Core, 28-Hub 1.4km Mojave, 12-Quest System & ESM LAND", "Working (v0.11–12)", .green,
-                           "Audited no_std Rust MIPS2 core, 28 connected hubs, 480m Skyline LODs, subtle fog (52m–250m), 32-seg sky dome, 12 multi-objective branching quests, mojave_land.plnd, .bik MP4 transcode & streamed Radio New Vegas.")
+                roadmapRow("Zero-FPS-Drop PSP 333 MHz Media Engine Audio & Cutscenes (sceMp3 + sceMpeg)", "Working (v0.13.5)", .green,
+                           "Hardware sceMp3 decoding on PSP's 2nd 333 MHz Media Engine for Radio New Vegas, Mojave Music Radio, Inon Zur Ambient Score & retail NPC Voice Acting + RAM-cached retail SFX WAVs + pure-integer LUT mixer (0 libm calls, locked 30 FPS!) + sceMpeg H.264 cutscene decoder.")
+                roadmapRow("VFPU NiSkinInstance 2-Bone Skinning, .kf State Machine & Final Mesh Fixes", "Working (v0.13.5)", .green,
+                           "Parses real NiSkinData bone weights (nif_tool.c) + Allegrex VFPU 4x4 matrix skinning (lv.q/vtfm4.q) + Layer 4 impossible-edge pruner + wrist-locked Pip-Boy 3000 + multi-clip .panm cross-fade state machine (fixes groin split & chicken-wing arms!).")
+                roadmapRow("Multi-Material Retail .pmdl Architecture & Live 4-Layer LAND Terrain", "Working (v0.13.5)", .green,
+                           "Per-submesh BSShaderTextureSet diffuse extraction & multi-material retail .pmdl building rendering + live FalloutNV.esm mojave_land.plnd bilinear elevation blending & 4-layer terrain splatting (Sand, Scrub Dirt, Canyon Rock, Asphalt Highway).")
+                roadmapRow("Core RPG Depth, Minigames & 3-Layer Below-Foot Shard Sanitizer", "Working (v0.13.0)", .green,
+                           "Doc Mitchell 3-page Vigor Tester CharGen (S.P.E.C.I.A.L./Tags/8 Traits), Lockpicking, RobCo Terminal Hacking, Campfire/Workbench/Reloading crafting, 3-Slot Weapon Mods, Explosives/Melee V.A.T.S., Crime/Karma/Pickpocketing & Faction Disguises.")
+                roadmapRow("Rust MIPS2 Core, 28-Hub 1.4km Mojave & 12-Quest Multi-Objective System", "Working (v0.11–12)", .green,
+                           "Audited no_std Rust MIPS2 core, 28 connected hubs, 480m Skyline LODs, subtle fog (52m–250m), 32-seg sky dome, 12 branching FNV quests, 4-Slot Saves (v5) & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.13.5 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.14.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.13.5 — 1:1 Retail Assets, VFPU NiSkinInstance & Media Engine (ME)", "Next (v0.13.5)", .orange,
-                           "Secondary 333 MHz ME hardware sceMpeg H.264 .bik FMV & MP3/AT3 voice/radio/score decode (rust-psp me.rs); VFPU NiSkinInstance bone-weight skinning + .kf state machine; multi-material retail .pmdl buildings/interiors & live LAND 4-layer splat terrain.")
-                roadmapRow("v0.14.0 — 1:1 Companions, Casinos, Caravan & 25+ Side Quests", "Planned (v0.14)", .orange,
+                roadmapRow("v0.14.0 — 1:1 Companions, Casinos, Caravan & 25+ Side Quests", "Next (v0.14.0)", .orange,
                            "All 8 Companions (Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily, Rex) + 8-slice PSP Companion Wheel & personal quests; Blackjack/Roulette/Slots + 3-lane Caravan card game; 25+ flagship Mojave side quests & Vaults 3/11/19/22/34.")
                 roadmapRow("v0.15.0 — 1:1 Living Mojave, Act II–III Campaign & 4 Endings", "Planned (v0.15)", .orange,
                            "24h Day/Night + Wait/Sleep + Flashlight + Weather + Swimming + Radiant AI NPC schedules; complete NCR, Legion, House & Yes Man alliances; Second Battle of Hoover Dam (4 endings) + Ending Slideshow; full Hardcore SLP/weighted ammo/Stimpak HoT.")

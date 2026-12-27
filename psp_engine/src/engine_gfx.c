@@ -224,8 +224,10 @@ static int upload_proc_clut8_128(const char *tag, int kind) {
             r0 = 92;  g0 = 96;  b0 = 72;  r1 = 172; g1 = 166; b1 = 132; break;
         case 14: /* NPC Archetype 4: Powder Ganger faded NCRCF blue denim & straps */
             r0 = 56;  g0 = 70;  b0 = 96;  r1 = 124; g1 = 142; b1 = 174; break;
-        default: /* NPC Archetype 5: Benny crisp black-and-white checkered suit */
+        case 15: /* NPC Archetype 5: Benny crisp black-and-white checkered suit */
             r0 = 38;  g0 = 38;  b0 = 42;  r1 = 232; g1 = 230; b1 = 224; break;
+        default: /* Layer 1 (4-Layer Splat): Warm darker Mojave scrub dirt & gravel wash */
+            r0 = 108; g0 = 84;  b0 = 56;  r1 = 174; g1 = 142; b1 = 100; break;
     }
     for (int i = 0; i < 256; i++) {
         clut[i * 4 + 0] = (uint8_t)(r0 + ((r1 - r0) * i) / 255);
@@ -298,6 +300,12 @@ static int upload_proc_clut8_128(const char *tag, int kind) {
                 /* Crisp Benny black-and-white houndstooth/checkered suit weave */
                 int chk = (((x >> 3) + (y >> 3)) & 1) ? 228 : 34;
                 v = chk + (n / 4);
+            } else if (kind == 16) {
+                /* Mojave dry creek scrub dirt, pebbles & sagebrush soil (4-Layer Terrain Splat!) */
+                float patch = sinf((float)x * 0.11f) * cosf((float)y * 0.13f) * 30.0f;
+                v = 126 + (int)patch + n;
+                if ((h & 63u) < 5u) v -= 55;
+                if ((h & 127u) > 122u) v += 44;
             } else {
                 /* Woven fabric / cloth seams / weathered wasteland garment texture */
                 int weave = (((x ^ y) & 1) ? 12 : -12) + ((x % 16 == 0) ? -16 : 0);
@@ -330,6 +338,7 @@ static int upload_proc_clut8_128(const char *tag, int kind) {
 void engine_gfx_ensure_surface_textures(EngineState *s) {
     if (!s) return;
     if (s->ground_tex_slot  < 0) s->ground_tex_slot  = upload_proc_clut8_128("proc_sand",    0);
+    if (s->dirt_tex_slot    < 0) s->dirt_tex_slot    = upload_proc_clut8_128("proc_dirt",   16);
     if (s->world_tex_slot   < 0) s->world_tex_slot   = upload_proc_clut8_128("proc_wood",    1);
     if (s->plaster_tex_slot < 0) s->plaster_tex_slot = upload_proc_clut8_128("proc_plaster", 2);
     if (s->floor_tex_slot   < 0) s->floor_tex_slot   = upload_proc_clut8_128("proc_floor",   3);
@@ -597,17 +606,17 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
     float rx = cosf(yaw), rz = sinf(yaw);
 
     /* Slim tucked neck connecting seamlessly inside collar (no visible blocky box!) */
-    draw_box_local((Vec3){ pos.x, hy - 0.065f, pos.z }, (Vec3){ 0.064f, 0.070f, 0.064f }, 0.0f, gyaw, mul_color(skin_abgr, 0.88f));
+    draw_box_local((Vec3){ pos.x, hy - 0.055f, pos.z }, (Vec3){ 0.068f, 0.068f, 0.068f }, 0.0f, gyaw, mul_color(skin_abgr, 0.88f));
 
     int used_retail_head = 0;
     if (s->head_model_idx >= 0 && s->head_model_idx < s->model_count &&
         s->models[s->head_model_idx].loaded && !s->models[s->head_model_idx].is_sliver) {
         const LoadedModel *hm = &s->models[s->head_model_idx];
         float h_span = hm->bounds_max[1] - hm->bounds_min[1];
-        float h_norm = (h_span > 0.01f) ? (0.24f / h_span) : 1.0f;
+        float h_norm = (h_span > 0.01f) ? (0.265f / h_span) : 1.0f;
         sceGumMatrixMode(GU_MODEL);
         sceGumLoadIdentity();
-        ScePspFVector3 t = { pos.x, hy - 0.018f, pos.z };
+        ScePspFVector3 t = { pos.x, hy - 0.025f, pos.z };
         ScePspFVector3 sc = { h_norm, h_norm, h_norm };
         ScePspFVector3 piv = { -hm->hdr.bounds_center[0], -hm->bounds_min[1], -hm->hdr.bounds_center[2] };
         sceGumTranslate(&t);
@@ -814,9 +823,11 @@ static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c)
 }
 
 /*
- * Fast retail character renderer (Rust-accelerated limb & de-T-pose skinning!):
- *  - Uses pre-baked static de-T-posed rest_verts for idle or far (>32m) actors (ZERO CPU loop!)
- *  - Calls compiled no_std Rust `fnv_rs_skin_pmdl_verts` for moving/shooting characters!
+ * Hardware VFPU 2-Bone LBS Character Renderer (v0.13.5):
+ *  - Uses pre-baked VFPU rest_verts for idle or far (>32m) actors (ZERO CPU loop!)
+ *  - Uses Sony PSP Allegrex VFPU 2-bone LBS (`anim_build_humanoid_bones` + `anim_vfpu_skin_mesh`)
+ *    for Courier 6 & moving/shooting characters — ZERO groin split, ZERO chicken-wing shoulders!
+ *  - Locks Courier 6's RobCo Pip-Boy 3000 bracer directly to the exact deformed left wrist bone!
  */
 static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose,
                                 const LoadedModel *m, uint32_t tint_abgr, int has_gun,
@@ -828,35 +839,32 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     if (span_y < 1e-4f) span_y = 1.0f;
     float cx = 0.5f * (m->bounds_min[0] + m->bounds_max[0]);
     float cz = 0.5f * (m->bounds_min[2] + m->bounds_max[2]);
-    float half_x = 0.5f * (m->bounds_max[0] - m->bounds_min[0]);
-    if (half_x < 1e-4f) half_x = 0.5f;
 
     int is_robo = actor_is_robot(actor_name);
     int is_crea = actor_is_creature(actor_name);
+    int is_courier = (actor_name && strcmp(actor_name, "COURIER") == 0);
     float target_body_h = (is_robo || is_crea) ? 1.72f : 1.44f;
     float norm = target_body_h / span_y;
     float py = pos.y + pose->pelvis_y;
 
     float d2 = (pos.x - s->player_pos.x) * (pos.x - s->player_pos.x) +
                (pos.z - s->player_pos.z) * (pos.z - s->player_pos.z);
-    int is_moving = (fabsf(pose->l_leg_pitch) > 0.03f || fabsf(pose->r_leg_pitch) > 0.03f ||
-                     pose->gun_kick > 0.02f);
+    int is_moving = (fabsf(pose->l_leg_pitch) > 0.025f || fabsf(pose->r_leg_pitch) > 0.025f ||
+                     fabsf(pose->l_arm_pitch) > 0.025f || pose->gun_kick > 0.02f);
 
     const FnvPspVertex *draw_v = m->rest_verts ? m->rest_verts : m->verts;
     uint32_t vc = m->hdr.vertex_count;
+    Vec3 l_wrist_local = { cx - span_y * 0.19f, min_y + span_y * 0.54f, cz };
+    Vec3 r_wrist_local = { cx + span_y * 0.19f, min_y + span_y * 0.58f, cz - span_y * 0.14f };
 
-    if (!is_robo && !is_crea && is_moving && d2 < 1024.0f && vc <= 4096u) {
-        FnvPspVertex *anim_v = (FnvPspVertex *)sceGuGetMemory(vc * sizeof(FnvPspVertex));
-        float r_pitch = has_gun ? (-0.72f - pose->gun_kick * 0.45f) : (pose->r_arm_pitch * 0.75f);
-        RsSkinParams sp;
-        sp.min_y = min_y; sp.span_y = span_y; sp.cx = cx; sp.cz = cz; sp.half_x = half_x;
-        sp.is_tpose = m->is_tpose;
-        sp.c_ll = cosf(pose->l_leg_pitch); sp.s_ll = sinf(pose->l_leg_pitch);
-        sp.c_rl = cosf(pose->r_leg_pitch); sp.s_rl = sinf(pose->r_leg_pitch);
-        sp.c_la = cosf(pose->l_arm_pitch * 0.75f); sp.s_la = sinf(pose->l_arm_pitch * 0.75f);
-        sp.c_ra = cosf(r_pitch); sp.s_ra = sinf(r_pitch);
-        fnv_rs_skin_pmdl_verts(m->verts, anim_v, vc, &sp);
-        draw_v = anim_v;
+    if (!is_robo && !is_crea && m->skin_weights && vc <= 4096u && (is_courier || (is_moving && d2 < 1024.0f))) {
+        float bms[FNVPSP_SKIN_BONES][16];
+        anim_build_humanoid_bones(m, pose, has_gun, bms, &l_wrist_local, &r_wrist_local);
+        if (is_moving || !m->rest_verts) {
+            FnvPspVertex *anim_v = (FnvPspVertex *)sceGuGetMemory(vc * sizeof(FnvPspVertex));
+            anim_vfpu_skin_mesh(m->verts, m->skin_weights, anim_v, vc, bms);
+            draw_v = anim_v;
+        }
     }
 
     sceGumMatrixMode(GU_MODEL);
@@ -867,7 +875,7 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     sceGumTranslate(&t);
     sceGumRotateY(-yaw);
     if (fabsf(pose->death_tilt + pose->torso_pitch) > 0.002f) {
-        sceGumRotateX(pose->death_tilt + pose->torso_pitch * 0.45f);
+        sceGumRotateX(pose->death_tilt + pose->torso_pitch * 0.35f);
     }
     sceGumScale(&sc);
     sceGumTranslate(&pivot);
@@ -876,7 +884,7 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     sceGuColor(tint_abgr);
     int use_char_tex = m->tex_slot >= 0 ? m->tex_slot : s->char_tex_slot;
     /* Distinct NPC archetype outfits so Doc Mitchell, settlers, NCR & Powder Gangers never look like dark clones! */
-    if (actor_name && strcmp(actor_name, "COURIER") != 0 && !is_robo && !is_crea) {
+    if (!is_courier && actor_name && !is_robo && !is_crea) {
         if (strstr(actor_name, "DOC MITCHELL")) {
             if (s->npc_tex_slots[1] >= 0) use_char_tex = s->npc_tex_slots[1];
         } else if (strstr(actor_name, "BENNY")) {
@@ -900,14 +908,27 @@ static void draw_pmdl_character(const EngineState *s, Vec3 pos, float yaw, const
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 
+    /* Attach Courier 6's RobCo Pip-Boy 3000 cuff directly onto the exact VFPU-transformed left wrist bone! */
+    if (is_courier && pose->death_tilt < 0.3f) {
+        float lx = (l_wrist_local.x - cx) * norm;
+        float ly = (l_wrist_local.y - min_y) * norm;
+        float lz = (l_wrist_local.z - cz) * norm;
+        float c = cosf(-yaw), sn = sinf(-yaw);
+        Vec3 wp = { pos.x + lx * c + lz * sn, py + ly - 0.039f, pos.z - lx * sn + lz * c };
+        float crx = cosf(yaw), crz = sinf(yaw);
+        draw_box_local(wp, (Vec3){ 0.072f, 0.078f, 0.086f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF424A48u);
+        draw_box_local((Vec3){ wp.x - crx * 0.038f, wp.y + 0.018f, wp.z - crz * 0.038f },
+                       (Vec3){ 0.018f, 0.042f, 0.048f }, pose->l_arm_pitch * 0.5f, -yaw, 0xFF42B6FFu);
+    }
+
     if (!is_robo && !is_crea) {
         uint32_t skin = 0xFF9AC2E4u;
         if (tint_abgr == 0xFF5555FFu) skin = 0xFF6060FFu;
         else if (tint_abgr == 0xFF707070u) skin = 0xFF707070u;
-        draw_character_head(s, pos, yaw, py + target_body_h - 0.02f, pose, actor_name, skin);
+        draw_character_head(s, pos, yaw, py + target_body_h - 0.052f, pose, actor_name, skin);
     }
     if (has_gun) {
-        const char *wname = (actor_name && strcmp(actor_name, "COURIER") == 0) ? s->weapon.name :
+        const char *wname = is_courier ? s->weapon.name :
                             ((actor_name && strstr(actor_name, "BOONE")) ? "SNIPER RIFLE" : "9MM PISTOL");
         draw_weapon_in_hand(pos, yaw, py, pose, wname);
     }
@@ -1355,10 +1376,20 @@ static void update_terrain_cache(const EngineState *s) {
         memcpy(g_tcache.h, tmp_h, sizeof(tmp_h));
         memcpy(g_tcache.road, tmp_r, sizeof(tmp_r));
     } else {
-        /* Single zero-FFI-overhead compiled Rust pass fills entire 44x44 height & road cache! */
+        /* Single zero-FFI-overhead compiled Rust pass fills 44x44 height & road cache,
+         * then blends live retail FalloutNV.esm LAND elevation tiles (`mojave_land.plnd`) when present! */
         fnv_rs_eval_terrain_grid(s->open_world_active ? 1 : 0, cx, cz,
                                  TCACHE_TILES, TCACHE_STEP,
                                  &g_tcache.h[0][0], &g_tcache.road[0][0]);
+        if (s->open_world_active && s->land_cells && s->land_cell_count > 0) {
+            for (int gz = 0; gz < TCACHE_VERTS; gz++) {
+                float wz = (float)(cz + gz) * TCACHE_STEP;
+                for (int gx = 0; gx < TCACHE_VERTS; gx++) {
+                    float wx = (float)(cx + gx) * TCACHE_STEP;
+                    g_tcache.h[gz][gx] = world_terrain_height(s, wx, wz);
+                }
+            }
+        }
     }
 
     g_tcache.valid = 1;
@@ -1388,18 +1419,23 @@ static void draw_desert_ground(const EngineState *s) {
     else if (s->current_zone == ZONE_ZION)         sand_tint = 0xFFACC6ECu;
     else if (s->current_zone == ZONE_BIG_MT)       sand_tint = 0xFFA49CA8u;
 
-    /* Three clean passes: inner desert sand + outer distant Mojave skirt, asphalt roads & yellow stripe! */
+    /* 4-Layer Mojave Terrain Splatting (Sand, Scrub Dirt/Wash, Canyon Rock, Asphalt Highway + Centerline!) */
     float fn_ign = 0.0f, ff_ign = 0.0f, terrain_cull = EXT_CULL_DIST;
     gfx_preset_ranges(s->gfx_preset, &fn_ign, &ff_ign, &terrain_cull);
 
-    const int s_max_q = 1040;
-    const int r_max_q = 340;
+    const int s_max_q = 820;
+    const int g_max_q = 420;
+    const int k_max_q = 260;
+    const int r_max_q = 320;
     const int d_max_q = 120;
-    TexVert *sv = (TexVert *)sceGuGetMemory((size_t)s_max_q * 6 * sizeof(TexVert));
-    TexVert *rv = (TexVert *)sceGuGetMemory((size_t)r_max_q * 6 * sizeof(TexVert));
+    TexVert   *sv = (TexVert *)sceGuGetMemory((size_t)s_max_q * 6 * sizeof(TexVert));
+    TexVert   *gv = (TexVert *)sceGuGetMemory((size_t)g_max_q * 6 * sizeof(TexVert));
+    TexVert   *kv = (TexVert *)sceGuGetMemory((size_t)k_max_q * 6 * sizeof(TexVert));
+    TexVert   *rv = (TexVert *)sceGuGetMemory((size_t)r_max_q * 6 * sizeof(TexVert));
     ColorVert *dv = (ColorVert *)sceGuGetMemory((size_t)d_max_q * 6 * sizeof(ColorVert));
-    int si = 0, ri = 0, di = 0;
-    int scap = (s_max_q - 1) * 6, rcap = (r_max_q - 1) * 6, dcap = (d_max_q - 1) * 6;
+    int si = 0, gi = 0, ki = 0, ri = 0, di = 0;
+    int scap = (s_max_q - 1) * 6, gcap = (g_max_q - 1) * 6, kcap = (k_max_q - 1) * 6;
+    int rcap = (r_max_q - 1) * 6, dcap = (d_max_q - 1) * 6;
 
     for (int gz = 0; gz < TCACHE_TILES; gz++) {
         float z0 = (float)(g_tcache.oz_cell + gz) * TCACHE_STEP;
@@ -1412,7 +1448,6 @@ static void draw_desert_ground(const EngineState *s) {
             float cxm = x0 + TCACHE_STEP * 0.5f;
             float dx = cxm - ex;
 
-            /* Frustum cone + fog-distance tile culling! */
             float fwd = dx * fx + dz * fz;
             if (fwd < -3.0f || fwd > terrain_cull + 4.0f) continue;
             float side = dx * rx + dz * rz;
@@ -1422,12 +1457,16 @@ static void draw_desert_ground(const EngineState *s) {
             float y01 = g_tcache.h[gz + 1][gx];
             float y11 = g_tcache.h[gz + 1][gx + 1];
             float y10 = g_tcache.h[gz][gx + 1];
+            float avg_y = 0.25f * (y00 + y01 + y11 + y10);
+            float dy_a = fabsf(y10 - y00), dy_b = fabsf(y01 - y00);
+            float slope = ((dy_a > dy_b) ? dy_a : dy_b) / TCACHE_STEP;
 
             uint8_t road = g_tcache.road[gz][gx];
-            if (road > 0 && ri <= rcap) {
-                uint32_t rc = 0xFFA4A8AEu; /* Crisp weathered dark asphalt (no ugly giant yellow squares!) */
-                float u0 = x0 * 0.25f, u1 = x1 * 0.25f;
-                float v0 = z0 * 0.25f, v1 = z1 * 0.25f;
+            uint8_t layer = world_terrain_splat_layer(s, cxm, czm, avg_y, slope, road);
+
+            if (layer == 3u && ri <= rcap) {
+                uint32_t rc = 0xFFA4A8AEu;
+                float u0 = x0 * 0.25f, u1 = x1 * 0.25f, v0 = z0 * 0.25f, v1 = z1 * 0.25f;
                 rv[ri++] = (TexVert){ u0, v0, rc, x0, y00 + 0.01f, z0 };
                 rv[ri++] = (TexVert){ u0, v1, rc, x0, y01 + 0.01f, z1 };
                 rv[ri++] = (TexVert){ u1, v1, rc, x1, y11 + 0.01f, z1 };
@@ -1435,9 +1474,8 @@ static void draw_desert_ground(const EngineState *s) {
                 rv[ri++] = (TexVert){ u1, v1, rc, x1, y11 + 0.01f, z1 };
                 rv[ri++] = (TexVert){ u1, v0, rc, x1, y10 + 0.01f, z0 };
 
-                /* Narrow 0.30m dashed Mojave amber highway centerline dash on alternating center tiles */
                 if (road == 2 && (((g_tcache.ox_cell + gx + g_tcache.oz_cell + gz) & 1) == 0) && di <= dcap) {
-                    float ym = 0.25f * (y00 + y01 + y11 + y10) + 0.03f;
+                    float ym = avg_y + 0.03f;
                     uint32_t yc = 0xFF56C0F2u;
                     dv[di++] = (ColorVert){ yc, cxm - 0.16f, ym, czm - 0.55f };
                     dv[di++] = (ColorVert){ yc, cxm - 0.16f, ym, czm + 0.55f };
@@ -1446,13 +1484,39 @@ static void draw_desert_ground(const EngineState *s) {
                     dv[di++] = (ColorVert){ yc, cxm + 0.16f, ym, czm + 0.55f };
                     dv[di++] = (ColorVert){ yc, cxm + 0.16f, ym, czm - 0.55f };
                 }
+            } else if (layer == 2u && ki <= kcap) {
+                /* Layer 2: Steep Mojave Canyon Sandstone Cliffs / Ridge Slopes */
+                float shade = 0.90f + avg_y * 0.03f;
+                if (shade < 0.78f) shade = 0.78f;
+                if (shade > 1.12f) shade = 1.12f;
+                uint32_t c = mul_color(0xFFD2D8ECu, shade);
+                float u0 = x0 * 0.24f, u1 = x1 * 0.24f, v0 = z0 * 0.24f, v1 = z1 * 0.24f;
+                kv[ki++] = (TexVert){ u0, v0, c, x0, y00, z0 };
+                kv[ki++] = (TexVert){ u0, v1, c, x0, y01, z1 };
+                kv[ki++] = (TexVert){ u1, v1, c, x1, y11, z1 };
+                kv[ki++] = (TexVert){ u0, v0, c, x0, y00, z0 };
+                kv[ki++] = (TexVert){ u1, v1, c, x1, y11, z1 };
+                kv[ki++] = (TexVert){ u1, v0, c, x1, y10, z0 };
+            } else if (layer == 1u && gi <= gcap) {
+                /* Layer 1: Warm Mojave Scrub Dirt & Dry Gravel Wash */
+                float shade = 0.92f + avg_y * 0.04f;
+                if (shade < 0.80f) shade = 0.80f;
+                if (shade > 1.08f) shade = 1.08f;
+                uint32_t c = mul_color(sand_tint, shade);
+                float u0 = x0 * 0.22f, u1 = x1 * 0.22f, v0 = z0 * 0.22f, v1 = z1 * 0.22f;
+                gv[gi++] = (TexVert){ u0, v0, c, x0, y00, z0 };
+                gv[gi++] = (TexVert){ u0, v1, c, x0, y01, z1 };
+                gv[gi++] = (TexVert){ u1, v1, c, x1, y11, z1 };
+                gv[gi++] = (TexVert){ u0, v0, c, x0, y00, z0 };
+                gv[gi++] = (TexVert){ u1, v1, c, x1, y11, z1 };
+                gv[gi++] = (TexVert){ u1, v0, c, x1, y10, z0 };
             } else if (si <= scap) {
+                /* Layer 0: Sunlit Golden Mojave Sand */
                 float shade = 0.94f + (y00 + y11) * 0.04f;
                 if (shade < 0.82f) shade = 0.82f;
                 if (shade > 1.10f) shade = 1.10f;
                 uint32_t c = mul_color(sand_tint, shade);
-                float u0 = x0 * 0.22f, u1 = x1 * 0.22f;
-                float v0 = z0 * 0.22f, v1 = z1 * 0.22f;
+                float u0 = x0 * 0.22f, u1 = x1 * 0.22f, v0 = z0 * 0.22f, v1 = z1 * 0.22f;
                 sv[si++] = (TexVert){ u0, v0, c, x0, y00, z0 };
                 sv[si++] = (TexVert){ u0, v1, c, x0, y01, z1 };
                 sv[si++] = (TexVert){ u1, v1, c, x1, y11, z1 };
@@ -1503,6 +1567,14 @@ static void draw_desert_ground(const EngineState *s) {
     if (si > 0) {
         bind_tex_slot(s->ground_tex_slot);
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, si, 0, sv);
+    }
+    if (gi > 0) {
+        bind_tex_slot(s->dirt_tex_slot >= 0 ? s->dirt_tex_slot : s->ground_tex_slot);
+        sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, gi, 0, gv);
+    }
+    if (ki > 0) {
+        bind_tex_slot(s->rock_tex_slot >= 0 ? s->rock_tex_slot : s->ground_tex_slot);
+        sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, ki, 0, kv);
     }
     if (ri > 0) {
         bind_tex_slot(s->road_tex_slot >= 0 ? s->road_tex_slot : s->ground_tex_slot);
@@ -1805,15 +1877,31 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     if (!m->loaded || !m->verts || !m->indices) return;
     if (!sphere_in_frustum(s, p->pos, p->scale.x + p->scale.z + 3.0f, EXT_CULL_DIST)) return;
 
-    float target_r = (p->scale.x + p->scale.z) * 0.38f;
-    if (target_r < 0.7f) target_r = 0.7f;
-    if (target_r > 2.1f) target_r = 2.1f;
-    float norm = (m->hdr.bounds_radius > 0.1f) ? (target_r / m->hdr.bounds_radius) : 1.0f;
+    float m_ex = m->bounds_max[0] - m->bounds_min[0];
+    float m_ey = m->bounds_max[1] - m->bounds_min[1];
+    float m_ez = m->bounds_max[2] - m->bounds_min[2];
+    if (m_ex < 1e-3f) m_ex = 1.0f;
+    if (m_ey < 1e-3f) m_ey = 1.0f;
+    if (m_ez < 1e-3f) m_ez = 1.0f;
+
+    float sx = 1.0f, sy = 1.0f, sz = 1.0f;
+    if (p->kind == 0) {
+        /* Multi-material retail FNV architecture .pmdl scaled to match building footprint & height! */
+        float norm_xz = (p->scale.x + p->scale.z) / (m_ex + m_ez);
+        float norm_y  = (p->scale.y * 1.15f) / m_ey;
+        sx = norm_xz; sy = norm_y; sz = norm_xz;
+    } else {
+        float target_r = (p->scale.x + p->scale.z) * 0.38f;
+        if (target_r < 0.7f) target_r = 0.7f;
+        if (target_r > 2.1f) target_r = 2.1f;
+        float norm = (m->hdr.bounds_radius > 0.1f) ? (target_r / m->hdr.bounds_radius) : 1.0f;
+        sx = sy = sz = norm;
+    }
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     ScePspFVector3 t = { p->pos.x, p->pos.y, p->pos.z };
-    ScePspFVector3 sc = { norm, norm, norm };
+    ScePspFVector3 sc = { sx, sy, sz };
     ScePspFVector3 pivot = { -m->hdr.bounds_center[0], -m->bounds_min[1], -m->hdr.bounds_center[2] };
     sceGumTranslate(&t);
     sceGumRotateY(p->yaw);
@@ -1821,15 +1909,30 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     sceGumTranslate(&pivot);
 
     sceGuEnable(GU_LIGHTING);
-    /* Warm sandstone lighting on boulders (no dark red cave lumps!) */
-    int use_slot = (p->kind == 2 && s->rock_tex_slot >= 0) ? s->rock_tex_slot :
-                   (m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
     sceGuColor((p->kind == 2) ? 0xFFF2DEC2u : 0xFFFFFFFFu);
-    bind_tex_slot(use_slot);
-    sceGumDrawArray(GU_TRIANGLES,
-                    GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                    GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                    (int)m->hdr.index_count, m->indices, m->verts);
+
+    if (m->submesh_count > 1 && p->kind != 2) {
+        /* True Multi-Material Retail NIF Rendering: bind each submesh's own diffuse .ptex! */
+        for (uint8_t si = 0; si < m->submesh_count; si++) {
+            const FnvPspSubmesh *sm = &m->submeshes[si];
+            if (sm->idx_count < 3 || sm->first_idx + sm->idx_count > m->hdr.index_count) continue;
+            int slot = (m->submesh_tex[si] >= 0) ? m->submesh_tex[si] :
+                       ((m->tex_slot >= 0) ? m->tex_slot : s->world_tex_slot);
+            bind_tex_slot(slot);
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                            (int)sm->idx_count, m->indices + sm->first_idx, m->verts);
+        }
+    } else {
+        int use_slot = (p->kind == 2 && s->rock_tex_slot >= 0) ? s->rock_tex_slot :
+                       (m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
+        bind_tex_slot(use_slot);
+        sceGumDrawArray(GU_TRIANGLES,
+                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                        (int)m->hdr.index_count, m->indices, m->verts);
+    }
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 }
@@ -1962,10 +2065,10 @@ static void draw_intro_cutscene_3d(const EngineState *s) {
 void engine_gfx_render_frame(const EngineState *s) {
     uint32_t t_start_us = sceKernelGetSystemTimeLow();
     /* Ensure crisp 128x128 multi-surface textures are resident in VRAM on frame 1 */
-    if (s->ground_tex_slot < 0 || s->plaster_tex_slot < 0 || s->floor_tex_slot < 0 ||
-        s->roof_tex_slot < 0 || s->rock_tex_slot < 0 || s->fabric_tex_slot < 0 ||
-        s->metal_tex_slot < 0 || s->road_tex_slot < 0 || s->cactus_tex_slot < 0 ||
-        s->npc_tex_slots[0] < 0) {
+    if (s->ground_tex_slot < 0 || s->dirt_tex_slot < 0 || s->plaster_tex_slot < 0 ||
+        s->floor_tex_slot < 0 || s->roof_tex_slot < 0 || s->rock_tex_slot < 0 ||
+        s->fabric_tex_slot < 0 || s->metal_tex_slot < 0 || s->road_tex_slot < 0 ||
+        s->cactus_tex_slot < 0 || s->npc_tex_slots[0] < 0) {
         engine_gfx_ensure_surface_textures((EngineState *)s);
     }
 
@@ -2058,22 +2161,13 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Render Courier 6 (100% solid opaque! De-T-posed Vault 21 .pmdl + forearm-mounted Pip-Boy 3000!) */
+    /* Render Courier 6 (100% solid opaque! VFPU 2-bone LBS Vault 21 .pmdl + wrist-locked Pip-Boy 3000!) */
     const FnvArmorDef *p_arm = fnv_get_armor(s->player_stats.equipped_armor);
     if (s->player_stats.equipped_armor == 0 &&
         s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
         s->models[s->player_model_idx].loaded && !s->models[s->player_model_idx].is_sliver) {
         draw_pmdl_character(s, s->player_pos, s->player_yaw, &s->player_pose,
                             &s->models[s->player_model_idx], p_arm->tint_abgr, 1, "COURIER");
-        /* RobCo Pip-Boy 3000 bracer snugly fitted onto de-T-posed left forearm (NEVER floating!) */
-        float crx = cosf(s->player_yaw), crz = sinf(s->player_yaw);
-        float cfx = sinf(s->player_yaw), cfz = -cosf(s->player_yaw);
-        float arm_fwd = sinf(s->player_pose.l_arm_pitch) * 0.12f;
-        float py_pb = s->player_pos.y + s->player_pose.pelvis_y + 0.82f;
-        draw_box_local((Vec3){ s->player_pos.x - crx * 0.175f + cfx * arm_fwd, py_pb, s->player_pos.z - crz * 0.175f + cfz * arm_fwd },
-                       (Vec3){ 0.082f, 0.085f, 0.095f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF424A48u);
-        draw_box_local((Vec3){ s->player_pos.x - crx * 0.215f + cfx * arm_fwd, py_pb + 0.015f, s->player_pos.z - crz * 0.215f + cfz * arm_fwd },
-                       (Vec3){ 0.020f, 0.048f, 0.056f }, s->player_pose.l_arm_pitch * 0.6f, -s->player_yaw, 0xFF42B6FFu);
     } else {
         draw_courier_armor_rig(s);
     }

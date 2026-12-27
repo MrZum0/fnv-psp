@@ -65,6 +65,7 @@ jobs:
             psp_engine/src/engine_minigames.c \
             psp_engine/src/engine_save.c \
             psp_engine/src/engine_audio.c \
+            psp_engine/src/engine_media.c \
             psp_rust_core/target/release/libfnv_psp_rs.a \
             -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include \
             -lm -lpthread -ldl -o /tmp/test_fnv_linux

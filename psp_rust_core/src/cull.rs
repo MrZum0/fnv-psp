@@ -123,24 +123,30 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
     }
     let p = unsafe { &*params };
     let inv_span = if p.span_y > 1e-4 { 1.0 / p.span_y } else { 1.0 };
-    let sh_y = p.min_y + p.span_y * 0.80;
-    let hip_y = p.min_y + p.span_y * 0.48;
-    let sh_x = p.half_x * 0.23;
-    let inv_sh_blend = if p.half_x > 1e-4 { 1.0 / (p.half_x * 0.14) } else { 1.0 };
+    let sh_y = p.min_y + p.span_y * 0.845;
+    let hip_y = p.min_y + p.span_y * 0.46;
+    let mut sh_x = p.span_y * 0.165;
+    if p.half_x * 0.29 > sh_x {
+        sh_x = p.half_x * 0.29;
+    }
+    if sh_x > p.half_x * 0.36 {
+        sh_x = p.half_x * 0.36;
+    }
+    let inv_sh_blend = if p.half_x > 1e-4 { 1.0 / (p.half_x * 0.11) } else { 1.0 };
     let foot_floor = p.min_y - 0.001;
+    let groin_pad = p.span_y * 0.055;
 
-    // Precomputed cos/sin of +1.29 rad (+74 deg) & -1.26 rad (-72 deg) for clean arms-down de-T-pose!
-    const C_DTL: f32 = 0.27712;
-    const S_DTL: f32 = 0.96084;
-    const C_DTR: f32 = 0.30582;
-    const S_DTR: f32 = -0.95209;
+    // Precomputed cos/sin of +1.34 rad (+76.8 deg) & -1.32 rad (-75.6 deg) for clean arms-down de-T-pose!
+    const C_DTL: f32 = 0.22875;
+    const S_DTL: f32 = 0.97348;
+    const C_DTR: f32 = 0.24818;
+    const S_DTR: f32 = -0.96871;
 
     let mut i = 0usize;
     let n = count as usize;
     while i < n {
         let mut v = unsafe { *src.add(i) };
         if v.y < foot_floor {
-            // Collapse any stray below-foot dismemberment debris cleanly onto ankle center
             v.x = p.cx;
             v.y = p.min_y;
             v.z = p.cz;
@@ -151,25 +157,25 @@ pub extern "C" fn fnv_rs_skin_pmdl_verts(
         let ny = (v.y - p.min_y) * inv_span;
         let dx = v.x - p.cx;
         let dz = v.z - p.cz;
+        let abs_dx = if dx < 0.0 { -dx } else { dx };
 
-        if ny < 0.48 {
-            let mut w = (0.48 - ny) * (1.0 / 0.14);
-            if w > 1.0 {
-                w = 1.0;
-            }
+        if ny < 0.45 {
+            // Smooth cross-pelvis falloff prevents inner-thigh/groin triangles from ripping apart!
+            let mut wy = (0.45 - ny) * (1.0 / 0.11);
+            if wy > 1.0 { wy = 1.0; }
+            let mut wx = if groin_pad > 1e-4 { abs_dx / groin_pad } else { 1.0 };
+            if wx > 1.0 { wx = 1.0; }
+            let w = wy * wx;
             let dy = v.y - hip_y;
             let (c, sn) = if dx < 0.0 { (p.c_ll, p.s_ll) } else { (p.c_rl, p.s_rl) };
             let ny2 = dy * c - dz * sn;
             let nz2 = dy * sn + dz * c;
             v.y += (hip_y + ny2 - v.y) * w;
             v.z += (p.cz + nz2 - v.z) * w;
-        } else if p.is_tpose != 0 && ny > 0.52 {
-            let abs_dx = if dx < 0.0 { -dx } else { dx };
+        } else if p.is_tpose != 0 && ny > 0.70 {
             if abs_dx > sh_x {
                 let mut w = (abs_dx - sh_x) * inv_sh_blend;
-                if w > 1.0 {
-                    w = 1.0;
-                }
+                if w > 1.0 { w = 1.0; }
                 let is_left = dx < 0.0;
                 let px_sh = if is_left { p.cx - sh_x } else { p.cx + sh_x };
                 let ax = v.x - px_sh;

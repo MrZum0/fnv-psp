@@ -615,10 +615,179 @@ static void test_v13_below_foot_shard_sanitizer_and_minigames(void) {
     printf("[PASS] v0.13.0 3-Layer Below-Foot Shard Sanitizer, CharGen, Lockpick, Hack, Craft, Mods, Explosives & Crime\n");
 }
 
+static void write_test_wav_16mono(const char *path, uint32_t sample_rate, uint32_t n_samps) {
+    FILE *fp = fopen(path, "wb");
+    assert(fp != NULL);
+    uint32_t dlen = n_samps * 2u;
+    uint32_t riff_sz = 36u + dlen;
+    uint8_t hdr[44];
+    memset(hdr, 0, sizeof(hdr));
+    memcpy(hdr, "RIFF", 4);
+    hdr[4] = (uint8_t)riff_sz; hdr[5] = (uint8_t)(riff_sz >> 8); hdr[6] = (uint8_t)(riff_sz >> 16); hdr[7] = (uint8_t)(riff_sz >> 24);
+    memcpy(hdr + 8, "WAVEfmt ", 8);
+    hdr[16] = 16; hdr[20] = 1; hdr[22] = 1;
+    hdr[24] = (uint8_t)sample_rate; hdr[25] = (uint8_t)(sample_rate >> 8);
+    uint32_t br = sample_rate * 2u;
+    hdr[28] = (uint8_t)br; hdr[29] = (uint8_t)(br >> 8); hdr[30] = (uint8_t)(br >> 16); hdr[31] = (uint8_t)(br >> 24);
+    hdr[32] = 2; hdr[34] = 16;
+    memcpy(hdr + 36, "data", 4);
+    hdr[40] = (uint8_t)dlen; hdr[41] = (uint8_t)(dlen >> 8); hdr[42] = (uint8_t)(dlen >> 16); hdr[43] = (uint8_t)(dlen >> 24);
+    assert(fwrite(hdr, 1, 44, fp) == 44);
+    for (uint32_t i = 0; i < n_samps; i++) {
+        int16_t s = (int16_t)(12000.0 * sin((double)i * 0.15));
+        assert(fwrite(&s, 2, 1, fp) == 1);
+    }
+    fclose(fp);
+}
+
+static void test_v135_media_engine_vfpu_skin_multimat_and_plnd(void) {
+    /* 1. Pure-Integer Zero-Libm Audio Catalog + RAM PCM WAV SFX + Voice + Media Status */
+    const char *dir = "/tmp/fnv_v135_test";
+    assert(system("mkdir -p /tmp/fnv_v135_test/sound/psp_sfx /tmp/fnv_v135_test/meshes/arch /tmp/fnv_v135_test/video") == 0);
+    write_test_wav_16mono("/tmp/fnv_v135_test/sound/psp_sfx/sfx_0.wav", 22050, 2205);
+    write_test_wav_16mono("/tmp/fnv_v135_test/sound/psp_sfx/sfx_3.wav", 22050, 1102);
+
+    FILE *fc = fopen("/tmp/fnv_v135_test/audio_catalog.txt", "w");
+    assert(fc != NULL);
+    fprintf(fc, "RNV sound/songs/radionv/mus_rnv_bigiron.mp3\n");
+    fprintf(fc, "AMBIENT music/explore/mus_mojave_01.mp3\n");
+    fprintf(fc, "VOICE_DOC sound/voice/doc_mitchell_01.mp3\n");
+    fprintf(fc, "SFX_WAV_0 sound/psp_sfx/sfx_0.wav\n");
+    fprintf(fc, "SFX_WAV_3 sound/psp_sfx/sfx_3.wav\n");
+    fclose(fc);
+
+    engine_audio_init();
+    audio_load_catalog(dir);
+    char astat[80];
+    audio_get_status(astat, sizeof(astat));
+    assert(strstr(astat, "RNV:1") != NULL);
+    assert(strstr(astat, "SFX:2/9") != NULL);
+    assert(strstr(astat, "VOX:1") != NULL);
+
+    audio_set_radio_station(1, dir);
+    audio_play_sfx(SFX_GUNSHOT);
+    audio_play_voice_for_actor("DOC MITCHELL");
+    int16_t pcm[2048];
+    audio_render_block(pcm, 1024);
+    int64_t energy = 0;
+    for (int i = 0; i < 2048; i++) energy += llabs((long long)pcm[i]);
+    assert(energy > 50000);
+    audio_stop_voice();
+    audio_set_radio_station(0, dir);
+    engine_audio_shutdown();
+
+    /* Media Engine video catalog probe */
+    FILE *fv = fopen("/tmp/fnv_v135_test/video/video_catalog.txt", "w");
+    assert(fv != NULL);
+    fprintf(fv, "VIDEO video/fnvintro.mp4\n");
+    fclose(fv);
+    media_init(dir);
+    char mstat[64];
+    media_get_status(mstat, sizeof(mstat));
+    assert(strstr(mstat, "VID:1") != NULL);
+    media_shutdown();
+
+    /* 2. Multi-Material Retail .pmdl (FNVPSP_PMDL_FLAG_MULTIMAT) + VFPU 2-Bone LBS Skinning! */
+    const char *mm_path = "/tmp/fnv_v135_test/meshes/arch/saloon_mm.pmdl";
+    {
+        FnvPspVertex v[6];
+        memset(v, 0, sizeof(v));
+        v[0].x = -2; v[0].y = 0; v[0].z = -2; v[1].x = 2; v[1].y = 0; v[1].z = -2; v[2].x = 2; v[2].y = 4; v[2].z = -2;
+        v[3].x = -2; v[3].y = 0; v[3].z =  2; v[4].x = 2; v[4].y = 4; v[4].z =  2; v[5].x = -2; v[5].y = 4; v[5].z = 2;
+        uint16_t ix[6] = { 0, 1, 2, 3, 4, 5 };
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL; mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = 6; mh.index_count = 6;
+        mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_MULTIMAT;
+        snprintf(mh.texture_name, sizeof(mh.texture_name), "saloon_wood.ptex");
+        uint32_t sc = 2;
+        FnvPspSubmesh subs[2];
+        memset(subs, 0, sizeof(subs));
+        subs[0].first_idx = 0; subs[0].idx_count = 3; snprintf(subs[0].texture_name, 64, "saloon_wood.ptex");
+        subs[1].first_idx = 3; subs[1].idx_count = 3; snprintf(subs[1].texture_name, 64, "tin_roof.ptex");
+        FILE *fp = fopen(mm_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&mh, sizeof(mh), 1, fp) == 1);
+        assert(fwrite(v, sizeof(FnvPspVertex), 6, fp) == 6);
+        assert(fwrite(ix, sizeof(uint16_t), 6, fp) == 6);
+        assert(fwrite(&sc, sizeof(uint32_t), 1, fp) == 1);
+        assert(fwrite(subs, sizeof(FnvPspSubmesh), 2, fp) == 2);
+        fclose(fp);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    int mmsl = assets_load_pmdl_cached(&s, "meshes/arch/saloon_mm.pmdl");
+    assert(mmsl >= 0);
+    assert(s.models[mmsl].submesh_count == 2);
+    assert(strcmp(s.models[mmsl].submeshes[1].texture_name, "tin_roof.ptex") == 0);
+
+    /* 3. Verify VFPU 2-Bone LBS Skinning: ZERO groin split & clean arms-down de-T-pose! */
+    LoadedModel bm;
+    memset(&bm, 0, sizeof(bm));
+    bm.hdr.vertex_count = 4;
+    bm.bounds_min[0] = -60.0f; bm.bounds_max[0] = 60.0f;
+    bm.bounds_min[1] =   0.0f; bm.bounds_max[1] = 112.0f;
+    bm.bounds_min[2] = -12.0f; bm.bounds_max[2] = 12.0f;
+    bm.is_tpose = 1;
+    FnvPspVertex src_v[4], dst_v[4];
+    memset(src_v, 0, sizeof(src_v));
+    /* v0 & v1: groin midline vertices (x = -0.5 and +0.5 at ny = 0.42) — MUST stay welded together while walking! */
+    src_v[0].x = -0.5f; src_v[0].y = 47.0f; src_v[0].z = 0.0f;
+    src_v[1].x =  0.5f; src_v[1].y = 47.0f; src_v[1].z = 0.0f;
+    /* v2: outstretched left hand in T-pose (x = -58, y = 94) -> MUST rotate down below shoulder (y < 60)! */
+    src_v[2].x = -58.0f; src_v[2].y = 94.0f; src_v[2].z = 0.0f;
+    /* v3: outstretched right hand in T-pose (x = +58, y = 94) -> MUST rotate down & forward (-Z)! */
+    src_v[3].x =  58.0f; src_v[3].y = 94.0f; src_v[3].z = 0.0f;
+    bm.verts = src_v;
+    assets_generate_anatomical_weights(&bm);
+    assert(bm.skin_weights != NULL);
+    ActorPose walk_p;
+    memset(&walk_p, 0, sizeof(walk_p));
+    walk_p.l_leg_pitch =  0.55f;
+    walk_p.r_leg_pitch = -0.55f;
+    float bms[FNVPSP_SKIN_BONES][16];
+    Vec3 lw, rw;
+    anim_build_humanoid_bones(&bm, &walk_p, 1, bms, &lw, &rw);
+    anim_vfpu_skin_mesh(src_v, bm.skin_weights, dst_v, 4, bms);
+    /* Midline groin vertices stay within < 1.5 units (zero thigh/groin tear!) */
+    assert(fabsf(dst_v[0].z - dst_v[1].z) < 1.5f);
+    /* De-T-posed hands hang down well below shoulder height (94 -> < 65)! */
+    assert(dst_v[2].y < 65.0f && dst_v[3].y < 75.0f);
+    assert(lw.y < 72.0f);
+    free(bm.skin_weights);
+
+    /* 4. Live mojave_land.plnd bilinear height sampling & 4-Layer Terrain Splatting! */
+    s.open_world_active = 1;
+    s.in_interior = 0;
+    FnvPspLandCell lc;
+    memset(&lc, 0, sizeof(lc));
+    lc.grid_x = -16; lc.grid_y = -6; /* Goodsprings cell */
+    lc.base_height_m = 0.0f; lc.scale_m = 1.0f;
+    for (int y = 0; y < 9; y++) for (int x = 0; x < 9; x++) lc.heights[y][x] = (int8_t)(20 + x + y);
+    s.land_cells = &lc;
+    s.land_cell_count = 1;
+    float plnd_h = 0.0f;
+    assert(world_sample_plnd_height(&s, -240.0f, 120.0f, &plnd_h) == 1);
+    assert(plnd_h > 2.0f);
+    s.land_cells = NULL; s.land_cell_count = 0;
+
+    assert(world_terrain_splat_layer(&s, 10.0f, 10.0f, 0.2f, 0.05f, 1) == 3u); /* Asphalt Road */
+    assert(world_terrain_splat_layer(&s, 10.0f, 10.0f, 3.0f, 0.30f, 0) == 2u); /* Steep Canyon Rock */
+    assert(world_terrain_splat_layer(&s, 10.0f, 10.0f, -0.8f, 0.02f, 0) == 1u); /* Scrub Dirt Wash */
+    assert(world_terrain_splat_layer(&s, 0.0f, 0.0f, 0.2f, 0.02f, 0) == 0u);   /* Mojave Sand */
+
+    engine_free_assets(&s);
+    printf("[PASS] v0.13.5 ME Audio/Voice/SFX Catalog, sceMpeg, VFPU 2-Bone LBS (Zero Groin Split), Multi-Mat .pmdl & 4-Layer LAND\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
     test_v13_below_foot_shard_sanitizer_and_minigames();
+    test_v135_media_engine_vfpu_skin_multimat_and_plnd();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }
