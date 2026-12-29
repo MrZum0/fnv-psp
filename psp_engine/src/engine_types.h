@@ -14,7 +14,7 @@
 #define MAX_TRACERS       16
 #define MAX_GRENADES      4
 #define MAX_VATS_QUEUE    6
-#define MAX_LOADED_QUESTS 26
+#define MAX_LOADED_QUESTS 32
 #define MAX_WEAPONS       16
 #define MAX_LOADED_MODELS 64
 #define MAX_CELL_REFS     512
@@ -113,6 +113,37 @@ typedef enum InteriorId {
 #define STORY2_COMP_RAUL_Q      (1u << 19)
 #define STORY2_COMP_LILY_Q      (1u << 20)
 #define STORY2_COMP_REX_Q       (1u << 21)
+
+/* v0.16.0 Act III Hoover Dam Finale, 5-DLC Campaigns & GRA Challenges (`story_mask3`) */
+#define STORY3_HOOVER_NCR       (1u << 0)
+#define STORY3_HOOVER_LEGION    (1u << 1)
+#define STORY3_HOOVER_HOUSE     (1u << 2)
+#define STORY3_HOOVER_YESMAN    (1u << 3)
+#define STORY3_DM_SPEAKER_OFF   (1u << 4)
+#define STORY3_DM_VAULT_DONE    (1u << 5)
+#define STORY3_HH_ZION_DONE     (1u << 6)
+#define STORY3_OWB_MOBIUS_DONE  (1u << 7)
+#define STORY3_LR_WARHEAD_DONE  (1u << 8)
+#define STORY3_LR_ULYSSES_DONE  (1u << 9)
+#define STORY3_GRA_CHALL_1      (1u << 10) /* 1-Star: Kill 5 enemies with Guns/Melee */
+#define STORY3_GRA_CHALL_2      (1u << 11) /* 2-Star: Kill a Deathclaw/Super Mutant/Boss */
+#define STORY3_GRA_CHALL_3      (1u << 12) /* 3-Star: Complete a DLC or Hoover Dam finale */
+
+typedef enum WeatherKind {
+    WEATHER_CLEAR        = 0,
+    WEATHER_DUST_STORM   = 1, /* Mojave amber dust storm + wind particles + tighter fog */
+    WEATHER_ZION_RAIN    = 2, /* Honest Hearts dynamic Zion canyon rainstorm */
+    WEATHER_SIERRA_CLOUD = 3  /* Dead Money Sierra Madre crimson toxic cloud */
+} WeatherKind;
+
+typedef struct EndingSlideState {
+    int   active;
+    int   slide_idx;
+    int   slide_count;
+    uint8_t faction; /* 1=NCR, 2=Legion, 3=House, 4=Yes Man */
+    char  titles[6][44];
+    char  bodies[6][132];
+} EndingSlideState;
 
 typedef struct Vec3 {
     float x, y, z;
@@ -380,6 +411,8 @@ typedef struct LoadedModel {
     uint8_t           is_sliver;
     uint8_t           is_tpose;
     uint8_t           has_real_skin;
+    uint8_t           has_alpha;
+    uint8_t           submesh_alpha_mask; /* bit i = submesh i uses NiAlphaProperty cutout/blend */
 } LoadedModel;
 
 typedef struct RetailCatalog {
@@ -615,6 +648,11 @@ typedef struct EngineState {
     uint32_t             perf_props_total;
     uint32_t             perf_actors_visible;
     uint32_t             perf_cpu_us;
+    uint32_t             perf_frame_us_cur;  /* v0.16.0: Frame-time spike telemetry (mojave-ci / FNV-NX) */
+    uint32_t             perf_frame_us_max;
+    uint32_t             perf_culled_props;  /* Props dropped by Rust 6-plane frustum + detailGroup */
+    float                cfg_fov;            /* Runtime fnv_psp.cfg FOV (55..85, default 62) */
+    uint8_t              cfg_detail_dist;    /* 0=SHORT, 1=NORMAL, 2=FAR clutter/flora detailGroup */
     Vec3                 last_stream_pos;
     Vec3                 ext_return_pos;
     float                ext_return_yaw;
@@ -623,6 +661,7 @@ typedef struct EngineState {
     uint32_t             active_cell_id;
     uint32_t             story_mask;       /* STORY_* progression flags */
     uint32_t             story_mask2;      /* STORY2_* v0.14.0 side quests, Vaults & loyalty flags */
+    uint32_t             story_mask3;      /* STORY3_* v0.16.0 Act III Hoover Dam, 5-DLC & GRA flags */
     uint32_t             discovered_mask;  /* Bitmask of discovered ZoneIds */
     int                  has_platinum_chip;
     int                  star_caps;        /* Sunset Sarsaparilla Star Bottle Caps (Legend of the Star!) */
@@ -634,6 +673,17 @@ typedef struct EngineState {
     float                game_hour;        /* 0.0..24.0 Mojave 24-hour solar clock (starts 9.5 = 09:30 AM) */
     int32_t              game_day;         /* Mojave calendar day counter (starts Day 1) */
     int                  flashlight_on;    /* Pip-Boy 3000 warm amber wrist flashlight toggle */
+    WeatherKind          weather;          /* v0.16.0: 4-state Mojave & DLC dynamic weather */
+    float                weather_timer;
+    float                weather_intensity;
+    int32_t              sleep_deprivation;/* Hardcore SLP (0..1000) */
+    float                stimpak_hot_rem;  /* Hardcore delayed Stimpak Heal-over-Time HP remaining */
+    float                stimpak_hot_acc;
+    float                collar_timer;     /* Dead Money Bomb Collar danger timer (0..10s) */
+    int32_t              warheads_detonated; /* Lonesome Road Divide Warheads blown up */
+    int32_t              gold_bars_taken;  /* Dead Money Sierra Madre Vault gold bars */
+    uint8_t              ending_faction;   /* 0=none, 1=NCR, 2=Legion, 3=House, 4=Yes Man */
+    EndingSlideState     ending_ui;
     float                fps_smoothed;
     int                  frame_count;
     uint32_t             sky_abgr;
@@ -663,6 +713,7 @@ typedef struct EngineState {
     int                  stimpaks_used;
     int                  player_model_idx; /* -1 = procedural rig, >=0 = loaded Courier .pmdl */
     int                  head_model_idx;   /* -1 = sculpted head, >=0 = retail headhuman .pmdl */
+    int                  head_old_tex_slot;/* Authentic headhumanold.ptex for Doc Mitchell (Vita FNV lesson) */
     int                  world_tex_slot;   /* -1 = untextured, >=0 = wood/western building .ptex slot */
     int                  plaster_tex_slot; /* Interior plaster/stucco walls & ceiling */
     int                  floor_tex_slot;   /* Interior floorboards / carpet */
@@ -853,6 +904,16 @@ int      world_mem_is_unlocked(const EngineState *s, uint32_t key);
 void     wait_open(EngineState *s);
 int      wait_execute(EngineState *s, int hours);
 void     wait_update(EngineState *s, const InputState *in);
+
+/* v0.16.0 Weather, DLC Hazards, Act III Ending Slideshow & Runtime fnv_psp.cfg */
+const char *world_weather_name(WeatherKind w);
+void        world_cycle_weather(EngineState *s);
+void        world_update_weather_and_hazards(EngineState *s, float dt);
+void        quest_on_story3_beat(EngineState *s, uint32_t story3_bit);
+void        ending_open(EngineState *s, uint8_t faction);
+void        ending_update(EngineState *s, const InputState *in);
+int         cfg_load_runtime(EngineState *s);
+int         cfg_save_runtime(const EngineState *s);
 
 /* RPG / Barter / Level-Up / Reputation (engine_rpg.c) */
 void rpg_open_barter(EngineState *s, const char *vendor_name);

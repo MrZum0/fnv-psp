@@ -4,19 +4,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 #include <zlib.h>
 
 /*
- * Bethesda TES4 / Fallout: New Vegas ESM/ESP binary record parser (v0.3.0).
- * Walks nested GRUP hierarchies, inflates zlib-compressed records (0x00040000),
- * and emits:
- *   - world_index.pidx   (plugins, cells, entities summary)
- *   - strings.ptxt       (indexed UTF-8/ASCII string pool)
- *   - cell_refs.pref     (REFR/ACHR/ACRE placements: base FormID, pos, rot, scale)
- *   - world_assets.pmap  (FormID -> display name + normalized .pmdl path from MODL)
- *   - dialogue.pdlg      (DIAL topics, INFO lines/prompts/skill checks, QUST logs)
+ * Bethesda TES4 / Fallout: New Vegas ESM/ESP binary record parser (v0.16.0).
+ * Cross-hardware port upgrades inspired by fnv_decomp_psvita_port & NVForever:
+ *   - Exact GRUP label/kind hierarchy tracking (World Children=1, Cell Children=6/8/9)
+ *   - Full placed-model Bethesda record coverage (STAT, SCOL, MSTT, ACTI, FURN, TREE,
+ *     LIGH, CONT, DOOR, WEAP, ARMO, MISC, BOOK, ALCH, AMMO, TACT, KEYM, FLOR, NPC_, CREA)
+ *   - Editor-marker exclusion & deleted (0x0020) / initially-disabled (0x0800) REFR filtering
+ *   - Exact finite-float validation & LAND VHGT 33x33->9x9 heightmap extraction
  */
 
+#define TES4_REC_FLAG_DELETED    0x00000020u
+#define TES4_REC_FLAG_DISABLED   0x00000800u
 #define TES4_REC_FLAG_COMPRESSED 0x00040000u
 
 static uint32_t rd_u32(const uint8_t *p) {
@@ -123,6 +125,7 @@ typedef struct IndexBuilder {
     FnvPspLandCell       *lands;
     uint32_t              land_count, land_cap;
     uint32_t              current_world_id;
+    uint32_t              current_cell_form_id;
     int                   current_cell_idx;
     int                   current_topic_idx;
     PipelineStats        *stats;
@@ -239,12 +242,26 @@ static uint32_t dlc_bit_for_name(const char *basename) {
     return 0;
 }
 
+static int modl_is_editor_marker(const char *norm_pmdl) {
+    if (!norm_pmdl || !norm_pmdl[0]) return 0;
+    if (strstr(norm_pmdl, "/markers/") != NULL) return 1;
+    const char *sl = strrchr(norm_pmdl, '/');
+    const char *base = sl ? sl + 1 : norm_pmdl;
+    return (strstr(base, "marker") != NULL) ? 1 : 0;
+}
+
 static void parse_ref_subrecords(IndexBuilder *ib, const char type[4], uint32_t ref_form_id,
                                  uint32_t rec_flags, const uint8_t *buf, size_t len) {
+    /* Cross-hardware port filter (from Vita export_world.py): skip deleted & initially-disabled refs! */
+    if ((rec_flags & (TES4_REC_FLAG_DELETED | TES4_REC_FLAG_DISABLED)) != 0u) return;
+
     FnvPspCellRef cr;
     memset(&cr, 0, sizeof(cr));
-    cr.cell_form_id = (ib->current_cell_idx >= 0 && (uint32_t)ib->current_cell_idx < ib->cell_count)
-                      ? ib->cells[ib->current_cell_idx].form_id : 0u;
+    if (ib->current_cell_form_id != 0u) {
+        cr.cell_form_id = ib->current_cell_form_id;
+    } else if (ib->current_cell_idx >= 0 && (uint32_t)ib->current_cell_idx < ib->cell_count) {
+        cr.cell_form_id = ib->cells[ib->current_cell_idx].form_id;
+    }
     cr.ref_form_id = ref_form_id;
     cr.scale = 1.0f;
     cr.flags = (uint8_t)(rec_flags & 0xFFu);
@@ -279,7 +296,10 @@ static void parse_ref_subrecords(IndexBuilder *ib, const char type[4], uint32_t 
         }
         pos += slen;
     }
-    if (has_name && has_data) {
+    if (has_name && has_data &&
+        isfinite(cr.pos[0]) && isfinite(cr.pos[1]) && isfinite(cr.pos[2]) &&
+        isfinite(cr.rot[0]) && isfinite(cr.rot[1]) && isfinite(cr.rot[2]) &&
+        isfinite(cr.scale) && cr.scale > 0.0f) {
         if (cr.kind == FNVPSP_REF_KIND_DOOR) ib->door_count++;
         ib_add_ref(ib, &cr);
     }
@@ -323,7 +343,9 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
                    slen > 0 && modl_id == UINT32_MAX) {
             char norm[260];
             normalize_modl_to_pmdl((const char *)sd, slen, norm, sizeof(norm));
-            if (norm[0]) modl_id = strpool_add(&ib->strings, norm, strlen(norm));
+            if (norm[0] && !modl_is_editor_marker(norm)) {
+                modl_id = strpool_add(&ib->strings, norm, strlen(norm));
+            }
         } else if (memcmp(type, "CELL", 4) == 0) {
             if (memcmp(st, "XCLC", 4) == 0 && slen >= 8) {
                 gx = (int16_t)rd_i32(sd);
@@ -438,7 +460,10 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
         }
 
         if (modl_id != UINT32_MAX || memcmp(type, "NPC_", 4) == 0 ||
-            memcmp(type, "STAT", 4) == 0 || memcmp(type, "DOOR", 4) == 0) {
+            memcmp(type, "STAT", 4) == 0 || memcmp(type, "SCOL", 4) == 0 ||
+            memcmp(type, "MSTT", 4) == 0 || memcmp(type, "ACTI", 4) == 0 ||
+            memcmp(type, "FURN", 4) == 0 || memcmp(type, "TREE", 4) == 0 ||
+            memcmp(type, "DOOR", 4) == 0) {
             FnvPspAssetMapEntry m;
             memset(&m, 0, sizeof(m));
             m.form_id = form_id;
@@ -452,6 +477,19 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
     }
 }
 
+static int is_placed_model_type(const char type[4]) {
+    /* Full Bethesda FNV MODEL_TYPES set (from fnv_decomp_psvita_port & NVForever) */
+    static const char *const kTypes[] = {
+        "WRLD", "CELL", "NPC_", "CREA", "WEAP", "ARMO", "STAT", "SCOL",
+        "MSTT", "ACTI", "CONT", "DOOR", "FURN", "TREE", "LIGH", "MISC",
+        "BOOK", "ALCH", "AMMO", "TACT", "KEYM", "FLOR", "QUST", "DIAL", "INFO"
+    };
+    for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++) {
+        if (memcmp(type, kTypes[i], 4) == 0) return 1;
+    }
+    return 0;
+}
+
 static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
                          const uint8_t *buf, size_t start, size_t end, int depth) {
     if (depth > 8) return;
@@ -462,7 +500,19 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
         if (memcmp(type, "GRUP", 4) == 0) {
             if (data_size < 24 || pos + data_size > end) break;
             plug->group_count++;
+            /* Track exact Bethesda GRUP label/kind hierarchy (World Children=1, Cell Children=6/8/9)! */
+            uint32_t grp_label = rd_u32(buf + pos + 8);
+            int32_t  grp_kind  = rd_i32(buf + pos + 12);
+            uint32_t prev_world = ib->current_world_id;
+            uint32_t prev_cell  = ib->current_cell_form_id;
+            if (grp_kind == 1) {
+                ib->current_world_id = grp_label;
+            } else if (grp_kind == 6 || grp_kind == 8 || grp_kind == 9) {
+                ib->current_cell_form_id = grp_label;
+            }
             walk_records(ib, plug, buf, pos + 24, pos + data_size, depth + 1);
+            ib->current_world_id = prev_world;
+            ib->current_cell_form_id = prev_cell;
             pos += data_size;
             continue;
         }
@@ -474,12 +524,7 @@ static void walk_records(IndexBuilder *ib, FnvPspPidxPlugin *plug,
 
         int is_ref = (memcmp(type, "REFR", 4) == 0 || memcmp(type, "ACHR", 4) == 0 || memcmp(type, "ACRE", 4) == 0);
         int is_land = (memcmp(type, "LAND", 4) == 0);
-        int want_sub = (memcmp(type, "WRLD", 4) == 0 || memcmp(type, "CELL", 4) == 0 ||
-                        memcmp(type, "NPC_", 4) == 0 || memcmp(type, "CREA", 4) == 0 ||
-                        memcmp(type, "WEAP", 4) == 0 || memcmp(type, "ARMO", 4) == 0 ||
-                        memcmp(type, "STAT", 4) == 0 || memcmp(type, "CONT", 4) == 0 ||
-                        memcmp(type, "DOOR", 4) == 0 || memcmp(type, "QUST", 4) == 0 ||
-                        memcmp(type, "DIAL", 4) == 0 || memcmp(type, "INFO", 4) == 0);
+        int want_sub = is_placed_model_type(type);
 
         if (is_land) {
             if ((rec_flags & TES4_REC_FLAG_COMPRESSED) && data_size >= 4) {
@@ -596,6 +641,7 @@ int esm_build_index(const char * const *esm_paths,
             for (uint8_t b = 0; b < 31; b++) if (bit == (1u << b)) { plug->dlc_bit = b; break; }
         }
         ib.current_world_id = 0;
+        ib.current_cell_form_id = 0;
         ib.current_cell_idx = -1;
         ib.current_topic_idx = -1;
         walk_records(&ib, plug, data, 0, (size_t)fsize, 0);

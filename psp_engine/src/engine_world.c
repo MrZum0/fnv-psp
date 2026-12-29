@@ -259,6 +259,9 @@ int wait_execute(EngineState *s, int hours) {
         s->player_stats.starvation  += hours * 18;
         if (s->player_stats.dehydration > 900) s->player_stats.dehydration = 900;
         if (s->player_stats.starvation  > 900) s->player_stats.starvation  = 900;
+        /* Waiting / resting relieves Hardcore SLP sleep deprivation! */
+        s->sleep_deprivation -= hours * 75;
+        if (s->sleep_deprivation < 0) s->sleep_deprivation = 0;
     }
     for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
         if (s->companions[ci].recruited) s->companions[ci].hp = s->companions[ci].hp_max;
@@ -297,6 +300,96 @@ void wait_update(EngineState *s, const InputState *in) {
     if (in->vats_pressed || in->pause_pressed || in->pipboy_pressed) {
         s->wait_ui.active = 0;
         audio_play_sfx(SFX_UI_TICK);
+    }
+}
+
+/* ============================================================================
+ * v0.16.0 DYNAMIC MOJAVE & DLC WEATHER, RADIATION ZONES & DLC HAZARDS
+ * ============================================================================ */
+
+const char *world_weather_name(WeatherKind w) {
+    switch (w) {
+        case WEATHER_DUST_STORM:   return "DUST STORM";
+        case WEATHER_ZION_RAIN:    return "ZION RAIN";
+        case WEATHER_SIERRA_CLOUD: return "TOXIC CLOUD";
+        default:                   return "CLEAR";
+    }
+}
+
+void world_cycle_weather(EngineState *s) {
+    if (!s) return;
+    s->weather = (WeatherKind)(((int)s->weather + 1) % 4);
+    s->weather_timer = 120.0f;
+    s->weather_intensity = (s->weather == WEATHER_CLEAR) ? 0.0f : 1.0f;
+    audio_play_sfx(SFX_UI_TICK);
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "WEATHER: %s", world_weather_name(s->weather));
+    s->vats.banner_timer = 1.4f;
+}
+
+void world_update_weather_and_hazards(EngineState *s, float dt) {
+    if (!s || s->in_interior) {
+        if (s) s->collar_timer = 0.0f;
+        return;
+    }
+
+    /* Smooth weather intensity transition + natural Mojave storm cycles */
+    float target_int = (s->weather == WEATHER_CLEAR) ? 0.0f : 1.0f;
+    s->weather_intensity += (target_int - s->weather_intensity) * fminf(1.0f, dt * 1.4f);
+    s->weather_timer -= dt;
+    if (s->weather_timer <= 0.0f) {
+        if (s->current_zone == ZONE_SIERRA_MADRE) {
+            s->weather = WEATHER_SIERRA_CLOUD;
+            s->weather_timer = 180.0f;
+        } else if (s->current_zone == ZONE_ZION) {
+            s->weather = (s->weather == WEATHER_ZION_RAIN) ? WEATHER_CLEAR : WEATHER_ZION_RAIN;
+            s->weather_timer = 95.0f;
+        } else if (s->open_world_active) {
+            s->weather = (s->weather == WEATHER_DUST_STORM) ? WEATHER_CLEAR : WEATHER_DUST_STORM;
+            s->weather_timer = (s->weather == WEATHER_DUST_STORM) ? 55.0f : 140.0f;
+        } else {
+            s->weather_timer = 120.0f;
+        }
+    }
+
+    /* Dead Money Bomb Collar Speaker proximity hazard + Toxic Cloud chip damage */
+    if (s->current_zone == ZONE_SIERRA_MADRE) {
+        int near_speaker = 0;
+        if (!(s->story_mask3 & STORY3_DM_SPEAKER_OFF)) {
+            for (int i = 0; i < s->prop_count; i++) {
+                if (s->props[i].station_kind == 6 && engine_dist3(s->player_pos, s->props[i].pos) <= 9.5f) {
+                    near_speaker = 1;
+                    break;
+                }
+            }
+        }
+        if (near_speaker) {
+            float prev = s->collar_timer;
+            s->collar_timer += dt;
+            if ((int)(prev * 2.0f) != (int)(s->collar_timer * 2.0f)) {
+                audio_play_sfx(SFX_UI_TICK);
+            }
+            if (s->collar_timer >= 10.0f) {
+                s->collar_timer = 6.5f;
+                rpg_damage_player(s, 35, FNV_PART_HEAD);
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "COLLAR SURGE! DISABLE SPEAKER!");
+                s->vats.banner_timer = 1.6f;
+            }
+        } else if (s->collar_timer > 0.0f) {
+            s->collar_timer -= dt * 2.0f;
+            if (s->collar_timer < 0.0f) s->collar_timer = 0.0f;
+        }
+        if (s->weather == WEATHER_SIERRA_CLOUD && fmodf(s->time_sec, 3.0f) < dt && s->player_stats.hp > 18) {
+            s->player_stats.hp -= 1;
+        }
+    } else {
+        s->collar_timer = 0.0f;
+    }
+
+    /* Radiation Zones: Camp Searchlight (hub 16) & The Divide (ZONE_DIVIDE) */
+    if ((s->open_world_active && s->active_hub_idx == 16) || s->current_zone == ZONE_DIVIDE) {
+        if (fmodf(s->time_sec, 2.5f) < dt && s->player_stats.rads < 950) {
+            s->player_stats.rads += 6;
+        }
     }
 }
 
@@ -728,14 +821,24 @@ static void build_gun_runners(EngineState *s, float ax, float az) {
 static void build_dlc_zone(EngineState *s, ZoneId zone) {
     float ax = 0.0f, az = 0.0f;
     if (zone == ZONE_SIERRA_MADRE) {
+        s->weather = WEATHER_SIERRA_CLOUD;
+        s->weather_timer = 180.0f;
+        s->weather_intensity = 1.0f;
         add_prop(s, ax, az,  0.0f, 0.0f, -9.0f,  3.5f, 1.4f, 3.5f, 0.0f, 0xFF48384Cu, 0, "VILLA FOUNTAIN");
         add_prop(s, ax, az, -9.5f, 0.0f, -14.0f, 5.0f, 9.5f, 5.0f, 0.0f, 0xFF38283Eu, 1, "SIERRA BELL TOWER");
-        add_prop(s, ax, az,  9.5f, 0.0f, -10.0f, 6.2f, 4.5f, 5.0f, 0.0f, 0xFF402C3Au, 0, "VILLA ARCHADE");
+        add_prop(s, ax, az,  9.5f, 0.0f, -10.0f, 6.2f, 4.5f, 5.0f, 0.0f, 0xFF402C3Au, 0, "VILLA ARCADE");
+        add_prop_styled(s, ax, az, -5.2f, 0.0f, -4.5f, 0.8f, 2.1f, 0.8f, 0.0f, 0xFF3838D8u, 7, 17, INT_NONE, "COLLAR SPEAKER");
+        tag_last_prop(s, 0, 0, 6); /* station_kind=6: Dead Money Bomb Collar Speaker! */
+        add_prop_styled(s, ax, az,  6.5f, 0.0f, -6.0f, 1.6f, 1.2f, 1.2f, 0.0f, 0xFF44D4FFu, 7, 17, INT_NONE, "SIERRA VAULT GOLD");
+        tag_last_prop(s, 0, 0, 7); /* station_kind=7: 37 Gold Bars Vault Stash! */
         add_prop(s, ax, az,  2.5f, 0.0f, -5.0f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "DEAN STASH");
         add_actor(s, ax, az, "GHOST HARVESTER", 1, 0, 0, -4.0f, -11.0f, 110, 5, 0.10f, 6);
         add_actor(s, ax, az, "GHOST TRAPPER",   1, 0, 0,  5.5f, -12.0f, 100, 4, 0.08f, 6);
         add_actor(s, ax, az, "DEAN DOMINO",     0, 0, 0, -3.5f,  3.0f,  150, 5, 0.10f, 6);
     } else if (zone == ZONE_ZION) {
+        s->weather = WEATHER_ZION_RAIN;
+        s->weather_timer = 110.0f;
+        s->weather_intensity = 1.0f;
         add_prop(s, ax, az, -11.0f, 0.0f, -10.0f, 6.5f, 8.5f, 7.0f, 0.2f, 0xFF3A5288u, 2, "ZION RED BUTTE");
         add_prop(s, ax, az,  11.5f, 0.0f, -11.0f, 6.8f, 7.8f, 6.5f,-0.2f, 0xFF3A5288u, 2, "CANYON CLIFF");
         add_prop(s, ax, az,   0.0f, 0.0f, -14.0f, 4.2f, 3.0f, 4.0f, 0.0f, 0xFF5C6B74u, 0, "SORROWS CAMP");
@@ -744,21 +847,29 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         add_actor(s, ax, az, "WHITE LEGS SCOUT",  1, 0, 0, -4.5f, -10.5f, 95, 4, 0.08f, 6);
         add_actor(s, ax, az, "WHITE LEGS HUNTER", 1, 0, 0,  5.0f, -11.5f, 105, 5, 0.10f, 6);
     } else if (zone == ZONE_BIG_MT) {
+        s->weather = WEATHER_CLEAR;
+        s->weather_timer = 160.0f;
         add_prop(s, ax, az,  0.0f, 0.0f, -14.5f,  9.0f, 6.5f, 7.5f, 0.0f, 0xFF6A5648u, 0, "THE THINK TANK DOME");
         add_prop(s, ax, az, -10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
         add_prop(s, ax, az,  10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
         add_prop(s, ax, az,  3.0f, 0.0f, -4.5f,   1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "BIG MT FOOTLOCKER");
         add_actor(s, ax, az, "DR. KLEIN",      0, 0, 0, -2.5f,  3.2f, 200, 10, 0.18f, 8);
         add_actor(s, ax, az, "LOBOTOMITE",     1, 0, 0, -4.5f, -9.5f, 105, 5, 0.10f, 6);
-        add_actor(s, ax, az, "ROBOSCORPION",   1, 0, 0,  5.2f, -10.5f, 120, 8, 0.15f, 7);
+        add_actor(s, ax, az, "X-42 ROBOSCORP", 1, 0, 0,  5.2f, -10.5f, 180, 12, 0.18f, 9);
     } else {
+        s->weather = WEATHER_DUST_STORM;
+        s->weather_timer = 140.0f;
+        s->weather_intensity = 1.0f;
         add_prop(s, ax, az,  0.0f, 0.0f, -15.0f,  5.5f, 11.0f, 5.5f, 0.0f, 0xFF424852u, 1, "HOPEVILLE SILO");
         add_prop(s, ax, az, -9.5f, 0.0f, -8.5f,   6.0f, 3.2f, 5.0f, 0.15f, 0xFF3B404Au, 2, "COLLAPSED OVERPASS");
         add_prop(s, ax, az,  9.5f, 0.0f, -9.0f,   5.8f, 3.6f, 4.8f,-0.15f, 0xFF3B404Au, 2, "RUINED BUNKER");
+        add_prop_styled(s, ax, az, 4.2f, 0.0f, -5.5f, 1.1f, 2.4f, 1.1f, 0.0f, 0xFF3850B8u, 7, 17, INT_NONE, "DIVIDE WARHEAD");
+        tag_last_prop(s, 0, 0, 8); /* station_kind=8: Lonesome Road Nuclear Warhead! */
         add_prop(s, ax, az, -2.8f, 0.0f, -5.0f,   1.1f, 0.9f, 1.1f, 0.0f,  0xFF3C5C7Du, 5, "COMMISSARY CACHE");
         add_actor(s, ax, az, "ED-E (DIVIDE)",   0, 0, 0, -2.2f,  3.5f, 190, 10, 0.15f, 7);
-        add_actor(s, ax, az, "MARKED TROOPER",  1, 0, 0, -4.2f, -10.0f, 120, 7, 0.12f, 7);
-        add_actor(s, ax, az, "MARKED SCOUT",    1, 0, 0,  5.0f, -11.5f, 110, 6, 0.10f, 7);
+        add_actor(s, ax, az, "ULYSSES",         0, 0, 0,  0.5f, -9.0f, 260, 16, 0.22f, 10);
+        add_actor(s, ax, az, "MARKED TROOPER",  1, 0, 0, -5.2f, -10.5f, 120, 7, 0.12f, 7);
+        add_actor(s, ax, az, "MARKED SCOUT",    1, 0, 0,  6.0f, -11.5f, 110, 6, 0.10f, 7);
     }
 }
 
@@ -873,8 +984,9 @@ static void build_hoover_dam(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  8.5f, 0.0f, -12.5f,  3.2f, 14.5f, 3.2f, 0.0f, 0xFF88949Cu, 1, "INTAKE TOWER E");
     add_prop(s, ax, az,  0.0f, 0.0f,  -4.5f,  1.2f,  0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "DAM SECURITY LOCKER");
     add_actor(s, ax, az, "RANGER GRANT",       0, 0, 0, -5.0f,  1.5f, 210, 16, 0.20f, 9);
+    add_actor(s, ax, az, "LEGATE LANIUS",      0, 0, 0,  0.0f, -9.2f, 360, 22, 0.26f, 12);
     add_actor(s, ax, az, "NCR HEAVY TROOPER",  0, 0, 0,  5.5f,  1.0f, 220, 20, 0.22f, 9);
-    add_actor(s, ax, az, "LEGION ASSASSIN",    1, 0, 0,  2.0f, -8.5f, 175, 14, 0.18f, 9);
+    add_actor(s, ax, az, "LEGION ASSASSIN",    1, 0, 0,  3.5f, -7.5f, 175, 14, 0.18f, 9);
 }
 
 static void build_the_fort(EngineState *s, float ax, float az) {
@@ -1378,6 +1490,7 @@ void engine_init_defaults(EngineState *s) {
     s->enemy_prompt_idx = -1;
     s->player_model_idx = -1;
     s->head_model_idx = -1;
+    s->head_old_tex_slot = -1;
     s->world_tex_slot = -1;
     s->plaster_tex_slot = -1;
     s->floor_tex_slot = -1;
@@ -1518,12 +1631,17 @@ void engine_init_defaults(EngineState *s) {
 
     s->cam_pitch = 0.12f;
     s->cam_dist = 3.65f;
+    s->cfg_fov = 62.0f;
+    s->cfg_detail_dist = 1; /* NORMAL detailGroup culling */
     s->game_hour = 9.5f;   /* 09:30 AM Mojave morning */
     s->game_day = 1;
     s->flashlight_on = 0;
+    s->weather = WEATHER_CLEAR;
+    s->weather_timer = 140.0f;
     s->gfx_preset = 1;     /* BALANCED (82m atmospheric fog + 920m Skyline LODs) */
     s->perf_monitor = 0;
     s->ammo_subtype = FNV_AMMO_STD;
+    cfg_load_runtime(s);
 
     snprintf(s->manifest.active_world, sizeof(s->manifest.active_world), "Mojave Wasteland");
     s->current_zone = ZONE_GOODSPRINGS;
@@ -1659,11 +1777,17 @@ int engine_use_stimpak(EngineState *s) {
     fnv_inv_consume(&s->inventory, idx, 1);
     int heal = fnv_calc_stimpak_heal(&s->player_stats);
     if (companion_has_perk(s, COMP_ARCADE)) heal = (heal * 120) / 100; /* Arcade Gannon Better Healing! */
-    s->player_stats.hp += heal;
-    if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
     s->stimpaks_used++;
     audio_play_sfx(SFX_STIMPAK);
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "STIMPAK +%d HP", heal);
+    if (s->player_stats.hardcore) {
+        /* Authentic Fallout: New Vegas Hardcore Mode: Stimpaks heal over time instead of instantly! */
+        s->stimpak_hot_rem += (float)heal;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "STIMPAK +%d HP OVER TIME (HC)", heal);
+    } else {
+        s->player_stats.hp += heal;
+        if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "STIMPAK +%d HP", heal);
+    }
     s->vats.banner_timer = 1.0f;
     return 1;
 }
@@ -1752,6 +1876,29 @@ int engine_try_interact(EngineState *s) {
             }
             if (p->station_kind >= 3 && p->station_kind <= 5) {
                 craft_open(s, (int)p->station_kind);
+                return 1;
+            }
+            if (p->station_kind == 6) {
+                /* Dead Money: Disable Bomb Collar Radio Speaker! */
+                p->looted = 1;
+                quest_on_story3_beat(s, STORY3_DM_SPEAKER_OFF);
+                audio_play_sfx(SFX_HIT);
+                return 1;
+            }
+            if (p->station_kind == 7) {
+                /* Dead Money: Breach Sierra Madre Vault & haul 37 Gold Bars! */
+                p->looted = 1;
+                quest_on_story3_beat(s, STORY3_DM_VAULT_DONE);
+                audio_play_sfx(SFX_LEVELUP);
+                return 1;
+            }
+            if (p->station_kind == 8 && !p->looted) {
+                /* Lonesome Road: Laser Detonator -> Detonate Divide Nuclear Warhead! */
+                p->looted = 1;
+                p->scale.y = 0.35f;
+                p->color = 0xFF282828u;
+                quest_on_story3_beat(s, STORY3_LR_WARHEAD_DONE);
+                audio_play_sfx(SFX_GUNSHOT);
                 return 1;
             }
         }
@@ -2394,6 +2541,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         return;
     }
 
+    if (s->ending_ui.active)  { ending_update(s, in);       return; }
     if (s->chargen.active)    { chargen_update(s, in);      goto update_camera; }
     if (s->lockpick.active)   { lockpick_update(s, in, dt); goto update_camera; }
     if (s->hack.active)       { hack_update(s, in);         goto update_camera; }
@@ -2441,8 +2589,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             return;
         }
 
-        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 11; audio_play_sfx(SFX_UI_TICK); }
-        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 10) % 11; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 14; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 13) % 14; audio_play_sfx(SFX_UI_TICK); }
         if (in->fire_pressed || in->interact_pressed) {
             if (s->pause_cursor == 0) {
                 s->paused = 0;
@@ -2468,18 +2616,33 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
                 s->save_slot_cursor = 0;
             } else if (s->pause_cursor == 6) {
                 s->gfx_preset = (uint8_t)((s->gfx_preset + 1) % 4);
+                cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 7) {
-                s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
+                s->cfg_detail_dist = (uint8_t)((s->cfg_detail_dist + 1) % 3);
+                cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 8) {
-                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                s->cfg_fov = (s->cfg_fov < 60.0f) ? 62.0f : ((s->cfg_fov < 68.0f) ? 70.0f : ((s->cfg_fov < 76.0f) ? 78.0f : 56.0f));
+                cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 9) {
+                world_cycle_weather(s);
+            } else if (s->pause_cursor == 10) {
+                s->perf_monitor = (uint8_t)(1 - s->perf_monitor);
+                cfg_save_runtime(s);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pause_cursor == 11) {
+                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                cfg_save_runtime(s);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pause_cursor == 12) {
                 s->player_stats.hardcore = (uint8_t)(1 - s->player_stats.hardcore);
+                cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else {
                 save_autosave(s);
+                cfg_save_runtime(s);
                 s->paused = 0;
                 s->mode = MODE_TITLE;
             }
@@ -2564,18 +2727,33 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         s->game_day++;
     }
 
-    /* Hardcore Mode H2O Dehydration & FOD Starvation simulation */
+    /* Hardcore Mode H2O Dehydration, FOD Starvation, SLP Sleep Deprivation & Stimpak HoT */
+    if (s->stimpak_hot_rem > 0.0f) {
+        float heal_step = dt * 14.0f;
+        if (heal_step > s->stimpak_hot_rem) heal_step = s->stimpak_hot_rem;
+        s->stimpak_hot_rem -= heal_step;
+        s->stimpak_hot_acc += heal_step;
+        if (s->stimpak_hot_acc >= 1.0f) {
+            int add = (int)s->stimpak_hot_acc;
+            s->stimpak_hot_acc -= (float)add;
+            s->player_stats.hp += add;
+            if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
+        }
+    }
     if (s->player_stats.hardcore) {
         s->hardcore_tick_acc += dt;
         if (s->hardcore_tick_acc >= 2.0f) {
             s->hardcore_tick_acc -= 2.0f;
             if (s->player_stats.dehydration < 1000) s->player_stats.dehydration += 6;
             if (s->player_stats.starvation < 1000)  s->player_stats.starvation += 4;
-            if (s->player_stats.dehydration >= 850 || s->player_stats.starvation >= 850) {
+            if (s->sleep_deprivation < 1000)        s->sleep_deprivation += 3;
+            if (s->player_stats.dehydration >= 850 || s->player_stats.starvation >= 850 ||
+                s->sleep_deprivation >= 900) {
                 if (s->player_stats.hp > 10) s->player_stats.hp -= 2;
             }
         }
     }
+    world_update_weather_and_hazards(s, dt);
 
     if (in->vats_pressed) engine_vats_toggle(s);
 
@@ -2744,6 +2922,9 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (p->station_kind == 0 || engine_dist3(s->player_pos, p->pos) > 2.8f) continue;
             if (p->station_kind == 1) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "USE: VIGOR TESTER (CHARGEN)");
             else if (p->station_kind == 2) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "HACKED: %.18s" : "HACK: %.20s", p->label);
+            else if (p->station_kind == 6) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "SPEAKER DISABLED" : "DISABLE: COLLAR SPEAKER");
+            else if (p->station_kind == 7) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CLAIM: SIERRA VAULT GOLD");
+            else if (p->station_kind == 8) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "WARHEAD DETONATED" : "DETONATE: DIVIDE WARHEAD");
             else snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CRAFT: %.20s", p->label);
             break;
         }

@@ -9,7 +9,7 @@
 #include <psputility_avmodules.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 15);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 16);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048); /* Leave 2 MB headroom for PSP Media Engine AV PRX modules (62 MB user heap!) */
 
@@ -80,6 +80,10 @@ int main(void) {
         g_state.frame_count++;
 
         uint64_t frame_us = sceKernelGetSystemTimeWide() - now_us;
+        g_state.perf_frame_us_cur = (uint32_t)frame_us;
+        if ((uint32_t)frame_us > g_state.perf_frame_us_max) {
+            g_state.perf_frame_us_max = (uint32_t)frame_us;
+        }
         if (frame_us < target_us) {
             sceKernelDelayThread((SceUInt)(target_us - frame_us));
         }

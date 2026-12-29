@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates docs/FNV_PSP_Controls_Guide.pdf — a 4-page illustrated US Letter
-vector PDF player & controls guide for Fallout: New Vegas PSP (v0.15.0).
+vector PDF player & controls guide for Fallout: New Vegas PSP (v0.16.0).
 Pure Python 3 standard library (zero external dependencies).
 """
 
@@ -210,7 +210,7 @@ def draw_page_chrome(cv: Canvas, page_num: int, total_pages: int, subtitle: str)
     cv.rect(0, PAGE_H - 79, PAGE_W, 3, fill=C_AMBER_L)
     cv.text(44, PAGE_H - 36, "FALLOUT: NEW VEGAS  --  SONY PSP EDITION", size=16.5, font="F2", color=C_AMBER_L)
     cv.text(44, PAGE_H - 56, subtitle, size=10.0, font="F1", color=(0.86, 0.87, 0.89))
-    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.15.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
+    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.16.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
 
     # Bottom footer
     cv.line(44, 40, PAGE_W - 44, 40, stroke=C_BORDER, lw=0.8)
@@ -530,11 +530,11 @@ def build_page_3() -> Canvas:
             size=8.6, font="F2", color=C_AMBER_L)
 
     tabs = [
-        ("1. STATS",  C_GREEN, "3 Subtabs ([D-Pad Up/Down]): (a) CND / 6 Limbs / RADs ([Up]=Stimpak, [Reload]=Doctor's Bag), (b) S.P.E.C.I.A.L. & 6 Skills, (c) 7 Factions & Active Perks."),
-        ("2. ITEMS",  C_AMBER, "Inspect Carry Weight, Weapon CND & Inventory. [Up]=Stimpak / Sarsaparilla, [Down/Triangle]=Swap Weapon, [Reload]=Repair (15 Caps), [R]=RadAway."),
-        ("3. DATA",   C_BLUE,  "View Star Caps, Caravan Wins & all 26 Mojave quests (Main, Side, Vaults & Loyalty). [Up/Down] scroll & [R/Interact] track active quest on HUD & Map."),
-        ("4. MAP",    C_AMBER, "Interactive 2D Mojave Wasteland tactical map (28 hubs, I-15 / US-95 routes, [Q] quest target) + Mojave & 5 DLC Fast Travel list. [Up/Down] pick, [R] Travel."),
-        ("5. RADIO",  C_DARK,  "4 Stations: Ambient Score, Radio New Vegas, Mojave Music & Black Mountain Radio ([Up/Down/R]). Press [Triangle] to skip song! Zero-FPS-drop 333 MHz ME hardware decode."),
+        ("1. STATS",  C_GREEN, "3 Subtabs ([D-Pad Up/Down]): (a) CND / 6 Limbs / Weather / Hardcore H2O/FOD/SLP/HoT ([Up]=Stimpak, [Act]=Wait, [L]=Light), (b) S.P.E.C.I.A.L. & 13 Skills, (c) Factions & Perks."),
+        ("2. ITEMS",  C_AMBER, "Inspect Carry Weight, Weapon CND, Mods & Armor. [Up]=Stimpak, [Down]=Swap Weapon, [Tri]=Mod, [L]=Armor, [Crouch]=Helm, [Reload]=Repair, [R]=Food/Water."),
+        ("3. DATA",   C_BLUE,  "View Star Caps, Caravan Wins & all 32 quests (Act I-III Hoover Dam, 14 Side/Vaults, all 5 DLCs & GRA). [Up/Down] scroll & [R/Act] track active quest."),
+        ("4. MAP",    C_AMBER, "Interactive 2D 2.4km Mojave tactical map (32 hubs, I-15/US-95 routes, [Q] target) + Sierra Madre, Zion, Big MT & Divide Fast Travel. [Up/Down] pick, [R] Travel."),
+        ("5. RADIO",  C_DARK,  "4 Stations: Ambient Score, Radio New Vegas, Mojave Music & Black Mountain Radio ([Up/Down/R]). Press [Triangle] to skip song! Zero-FPS-drop 333 MHz ME decode."),
     ]
     ty_p = py + ph - 44
     for tname, tcol, tdesc in tabs:
@@ -548,10 +548,10 @@ def build_page_3() -> Canvas:
         ("SKILLS",      "Spend (10 + INT/2) points (+2 Educated) across 6 FNV skills."),
         ("PERKS",       "Every 2 levels, pick 1 of 8 Perks (Toughness, Action Boy, Commando)."),
     ])
-    draw_box(rx, 56, col_w, 152, "COMPANIONS, CASINOS & SAVES", C_DARK, C_WHITE, [
-        ("COMPANIONS",  "Recruit 8 icons (Boone, ED-E, Rex, etc.). Interact or Pause -> Companion Wheel!"),
-        ("GAMBLING",    "Play Blackjack, Roulette & Slots in Vikki/Tops, or 3-Lane Caravan with Ringo/Nash!"),
-        ("4-SLOT SAVE", "START -> Save/Load (AutoSave + Slots 1-3) on ms0:/PSP/SAVEDATA/FNVPSP000/."),
+    draw_box(rx, 56, col_w, 152, "PAUSE, WEATHER, CONFIG & SAVES", C_DARK, C_WHITE, [
+        ("RUNTIME CFG", "START -> Graphics, Detail Dist, FOV (56-78), Weather & Perf (saved to fnv_psp.cfg)."),
+        ("5 DLCS+END",  "Play Dead Money, Zion, Big MT, Divide & Hoover Dam -> 6-slide Ending Slideshow!"),
+        ("SAVE V8",     "START -> Save/Load (AutoSave + Slots 1-3) on ms0:/PSP/SAVEDATA/FNVPSP000/."),
     ])
 
     return cv
@@ -722,7 +722,7 @@ def write_pdf(pages, out_path: Path):
     )
     catalog_id = add_obj(f"<< /Type /Catalog /Pages {pages_placeholder_idx} 0 R >>".encode("ascii"))
     info_id = add_obj(
-        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.15.0) "
+        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.16.0) "
         b"/Author (fnv-psp Open Source Project) "
         b"/Creator (make_controls_guide_pdf.py) >>"
     )

@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 7u
+#define FNV_SAVE_VERSION 8u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -42,6 +42,7 @@ typedef struct FnvSaveSnapshot {
     int32_t       radio_station;
     uint32_t        story_mask;
     uint32_t        story_mask2;
+    uint32_t        story_mask3;
     uint32_t        discovered_mask;
     int32_t         has_platinum_chip;
     int32_t         star_caps;
@@ -53,6 +54,15 @@ typedef struct FnvSaveSnapshot {
     float           game_hour;
     int32_t         game_day;
     int32_t         flashlight_on;
+    int32_t         weather;
+    int32_t         sleep_deprivation;
+    float           stimpak_hot_rem;
+    int32_t         warheads_detonated;
+    int32_t         gold_bars_taken;
+    uint8_t         ending_faction;
+    uint8_t         cfg_detail_dist;
+    uint16_t        pad_v8;
+    float           cfg_fov;
     WorldMemory     world_mem;
     char          active_world[40];
     FnvActorStats player_stats;
@@ -172,6 +182,7 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.radio_station = s->radio_station;
     snap.story_mask = s->story_mask;
     snap.story_mask2 = s->story_mask2;
+    snap.story_mask3 = s->story_mask3;
     snap.discovered_mask = s->discovered_mask;
     snap.has_platinum_chip = s->has_platinum_chip;
     snap.star_caps = s->star_caps;
@@ -183,6 +194,14 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.game_hour = s->game_hour;
     snap.game_day = s->game_day;
     snap.flashlight_on = s->flashlight_on;
+    snap.weather = (int32_t)s->weather;
+    snap.sleep_deprivation = s->sleep_deprivation;
+    snap.stimpak_hot_rem = s->stimpak_hot_rem;
+    snap.warheads_detonated = s->warheads_detonated;
+    snap.gold_bars_taken = s->gold_bars_taken;
+    snap.ending_faction = s->ending_faction;
+    snap.cfg_detail_dist = s->cfg_detail_dist;
+    snap.cfg_fov = s->cfg_fov;
     snap.world_mem = s->world_mem;
     snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
@@ -214,6 +233,7 @@ int save_read_slot(EngineState *s, const char *save_path) {
 
     s->story_mask = snap.story_mask;
     s->story_mask2 = snap.story_mask2;
+    s->story_mask3 = snap.story_mask3;
     s->discovered_mask = snap.discovered_mask;
     s->has_platinum_chip = snap.has_platinum_chip;
     s->star_caps = snap.star_caps;
@@ -223,10 +243,18 @@ int save_read_slot(EngineState *s, const char *save_path) {
     memcpy(s->companions, snap.companions, sizeof(snap.companions));
     s->playtime_sec = (float)snap.hdr.playtime_sec;
     memcpy(s->zone_kills, snap.zone_kills, sizeof(snap.zone_kills));
-    /* Restore 24h solar clock & persistent RAM/AutoSave world memory BEFORE streaming the cell! */
+    /* Restore 24h solar clock, weather, Hardcore SLP & persistent world memory BEFORE streaming! */
     s->game_hour = (snap.game_hour >= 0.0f && snap.game_hour < 24.0f) ? snap.game_hour : 9.5f;
     s->game_day = (snap.game_day >= 1) ? snap.game_day : 1;
     s->flashlight_on = snap.flashlight_on ? 1 : 0;
+    s->weather = (snap.weather >= 0 && snap.weather <= 3) ? (WeatherKind)snap.weather : WEATHER_CLEAR;
+    s->sleep_deprivation = snap.sleep_deprivation;
+    s->stimpak_hot_rem = (snap.stimpak_hot_rem >= 0.0f && snap.stimpak_hot_rem <= 500.0f) ? snap.stimpak_hot_rem : 0.0f;
+    s->warheads_detonated = snap.warheads_detonated;
+    s->gold_bars_taken = snap.gold_bars_taken;
+    s->ending_faction = snap.ending_faction;
+    if (snap.cfg_fov >= 50.0f && snap.cfg_fov <= 90.0f) s->cfg_fov = snap.cfg_fov;
+    if (snap.cfg_detail_dist <= 2) s->cfg_detail_dist = snap.cfg_detail_dist;
     s->world_mem = snap.world_mem;
     s->world_mem.dirty_ops = 0;
     s->cam_inited = 0;
@@ -317,4 +345,57 @@ int save_load_latest(EngineState *s) {
     }
     if (best >= 0) return save_read_index(s, best);
     return save_read_slot(s, s->save_path);
+}
+
+/* v0.16.0 Runtime Settings File (`fnv_psp.cfg`, inspired by FNV-NX fnv.toml & NVForever):
+ * Persists FOV, detailGroup distance, fog preset, perf monitor & HUD preferences cleanly
+ * beside Memory Stick saves without touching retail game data. */
+static void runtime_cfg_path(const EngineState *s, char *out, size_t out_sz) {
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s", (s && s->save_path[0]) ? s->save_path : "ms0:/PSP/SAVEDATA/FNVPSP000/slot0.fnvsav");
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = '\0';
+    else snprintf(dir, sizeof(dir), ".");
+    snprintf(out, out_sz, "%s/fnv_psp.cfg", dir);
+}
+
+int cfg_save_runtime(const EngineState *s) {
+    if (!s) return -1;
+    char p[300];
+    runtime_cfg_path(s, p, sizeof(p));
+    mkdir_p_parent(p);
+    FILE *fp = fopen(p, "w");
+    if (!fp) return -1;
+    fprintf(fp, "# Fallout: New Vegas PSP v0.16.0 Runtime Settings\n");
+    fprintf(fp, "fov=%.1f\n", (double)(s->cfg_fov >= 50.0f ? s->cfg_fov : 62.0f));
+    fprintf(fp, "gfx_preset=%u\n", (unsigned)s->gfx_preset);
+    fprintf(fp, "detail_dist=%u\n", (unsigned)s->cfg_detail_dist);
+    fprintf(fp, "perf_monitor=%u\n", (unsigned)s->perf_monitor);
+    fprintf(fp, "hud_theme=%d\n", s->cfg.hud_theme);
+    fprintf(fp, "difficulty=%u\n", (unsigned)s->player_stats.difficulty);
+    fprintf(fp, "hardcore=%u\n", (unsigned)s->player_stats.hardcore);
+    fclose(fp);
+    return 0;
+}
+
+int cfg_load_runtime(EngineState *s) {
+    if (!s) return -1;
+    char p[300];
+    runtime_cfg_path(s, p, sizeof(p));
+    FILE *fp = fopen(p, "r");
+    if (!fp) return -1;
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
+        float fv = 0.0f;
+        int iv = 0;
+        if (sscanf(line, "fov=%f", &fv) == 1 && fv >= 50.0f && fv <= 90.0f) s->cfg_fov = fv;
+        else if (sscanf(line, "gfx_preset=%d", &iv) == 1 && iv >= 0 && iv <= 3) s->gfx_preset = (uint8_t)iv;
+        else if (sscanf(line, "detail_dist=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->cfg_detail_dist = (uint8_t)iv;
+        else if (sscanf(line, "perf_monitor=%d", &iv) == 1) s->perf_monitor = iv ? 1 : 0;
+        else if (sscanf(line, "hud_theme=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->cfg.hud_theme = iv;
+        else if (sscanf(line, "difficulty=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->player_stats.difficulty = (uint8_t)iv;
+        else if (sscanf(line, "hardcore=%d", &iv) == 1) s->player_stats.hardcore = iv ? 1 : 0;
+    }
+    fclose(fp);
+    return 0;
 }

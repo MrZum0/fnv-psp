@@ -85,7 +85,7 @@ static void init_q(FnvQuestState *q, uint32_t form_id, const char *title,
 }
 
 void quest_init_defaults(EngineState *s) {
-    s->quest_count = 26;
+    s->quest_count = 32;
     s->active_quest_idx = 0;
 
     /* [0] Ain't That a Kick in the Head (Hub 0: Goodsprings) */
@@ -254,6 +254,46 @@ void quest_init_defaults(EngineState *s) {
            "Help Craig Boone confront Bitter Springs & Legion forces to earn his loyalty.", 7, 10, 2, 0);
     q_add_obj(&s->quests[25], "Recruit Craig Boone in Novac", 1, 0);
     q_add_obj(&s->quests[25], "Complete Boone's loyalty quest via Wheel", 1, 0);
+
+    /* === v0.16.0 Act III Hoover Dam Finale + All 5 Major DLC Campaigns ([26..31]) === */
+
+    /* [26] Eureka! / Second Battle of Hoover Dam (Hub 20: Hoover Dam) */
+    init_q(&s->quests[26], 0x00136167u, "Second Battle of Hoover Dam",
+           "The battle for New Vegas begins! Confront Legate Lanius & decide the Mojave's fate!", 20, 10, 2, 0);
+    q_add_obj(&s->quests[26], "March on Hoover Dam & face Legate Lanius", 1, 0);
+    q_add_obj(&s->quests[26], "Claim New Vegas (NCR/Legion/House/Yes Man)", 1, 0);
+
+    /* [27] Dead Money: Heist of the Centuries (Sierra Madre) */
+    init_q(&s->quests[27], 0x01001010u, "Dead Money: Sierra Madre",
+           "Disable the Bomb Collar radio speaker, survive the Toxic Cloud & breach the Vault!", 0, 10, 3, 0);
+    q_add_obj(&s->quests[27], "Disable Sierra Madre Bomb Collar Speaker", 1, 0);
+    q_add_obj(&s->quests[27], "Eliminate Ghost People in Villa Piazza", 1, 0);
+    q_add_obj(&s->quests[27], "Breach Sierra Madre Vault (37 Gold Bars)", 1, 0);
+
+    /* [28] Honest Hearts: Chaos in Zion (Zion Canyon) */
+    init_q(&s->quests[28], 0x02001010u, "Honest Hearts: Zion Canyon",
+           "Aid Joshua Graham & the Sorrows against the White Legs amidst Zion canyon storms.", 0, 10, 2, 0);
+    q_add_obj(&s->quests[28], "Speak with Joshua Graham in Sorrows Camp", 1, 0);
+    q_add_obj(&s->quests[28], "Defeat White Legs & claim Survivalist Rifle", 1, 0);
+
+    /* [29] Old World Blues: Think Tank (Big MT) */
+    init_q(&s->quests[29], 0x03001010u, "Old World Blues: Big MT",
+           "Activate the Sink AIs, confront Dr. Mobius's X-42 Robo-Scorpion & recover your brain!", 0, 10, 2, 0);
+    q_add_obj(&s->quests[29], "Speak with Dr. Klein at The Think Tank", 1, 0);
+    q_add_obj(&s->quests[29], "Defeat X-42 Robo-Scorpion & earn Stealth Suit", 1, 0);
+
+    /* [30] Lonesome Road: The Divide (Hopeville) */
+    init_q(&s->quests[30], 0x04001010u, "Lonesome Road: The Divide",
+           "Detonate Divide nuclear warheads with the Laser Detonator & confront Ulysses!", 0, 10, 2, 0);
+    q_add_obj(&s->quests[30], "Detonate Divide Warhead (Laser Detonator)", 1, 0);
+    q_add_obj(&s->quests[30], "Confront Ulysses at Hopeville Silo", 1, 0);
+
+    /* [31] Gun Runners' Arsenal: GRA Challenges (Hub 12: Gun Runners) */
+    init_q(&s->quests[31], 0x05001010u, "GRA: Arsenal Challenges",
+           "Complete 1-Star, 2-Star & 3-Star Gun Runners' Arsenal Mojave combat challenges!", 12, 10, 3, 0);
+    q_add_obj(&s->quests[31], "1-Star: Eliminate 5 Mojave hostiles", 1, 0);
+    q_add_obj(&s->quests[31], "2-Star: Slay a Deathclaw/Super Mutant/Boss", 1, 0);
+    q_add_obj(&s->quests[31], "3-Star: Complete a DLC or Hoover Dam", 1, 0);
 
     quest_sync_active(s);
 }
@@ -734,6 +774,172 @@ void quest_on_story2_beat(EngineState *s, uint32_t story2_bit) {
     if (newly_set) save_autosave(s);
 }
 
+void ending_open(EngineState *s, uint8_t faction) {
+    if (!s) return;
+    EndingSlideState *e = &s->ending_ui;
+    memset(e, 0, sizeof(*e));
+    e->active = 1;
+    e->slide_idx = 0;
+    e->faction = (faction >= 1 && faction <= 4) ? faction : 4;
+    s->ending_faction = e->faction;
+
+    /* Slide 0: War Never Changes + Chosen Mojave Faction */
+    snprintf(e->titles[0], sizeof(e->titles[0]), "WAR. WAR NEVER CHANGES.");
+    if (e->faction == 1) {
+        snprintf(e->bodies[0], sizeof(e->bodies[0]),
+                 "The New California Republic held Hoover Dam. Under the Two-Headed Bear, the Mojave entered a new era of law and expansion.");
+    } else if (e->faction == 2) {
+        snprintf(e->bodies[0], sizeof(e->bodies[0]),
+                 "Caesar's Legion swept across Hoover Dam. The Bull claimed New Vegas as its new Rome, remaking the Mojave in iron discipline.");
+    } else if (e->faction == 3) {
+        snprintf(e->bodies[0], sizeof(e->bodies[0]),
+                 "Mr. House's Securitron Mk II army secured Hoover Dam. High-tech autocracy rebuilt the Strip into humanity's launchpad to the stars.");
+    } else {
+        snprintf(e->bodies[0], sizeof(e->bodies[0]),
+                 "With Yes Man and the Securitrons at your command, New Vegas stood fiercely independent - no gods, no masters over the Mojave.");
+    }
+
+    /* Slide 1: Goodsprings & Karma Epilogue */
+    snprintf(e->titles[1], sizeof(e->titles[1]), "GOODSPRINGS & THE COURIER");
+    if (s->player_stats.karma >= 200) {
+        snprintf(e->bodies[1], sizeof(e->bodies[1]),
+                 "Remembered as a Mojave legend of good karma (%d), the Courier's defense of Goodsprings made the quiet town prosper for decades.",
+                 (int)s->player_stats.karma);
+    } else if (s->player_stats.karma <= -200) {
+        snprintf(e->bodies[1], sizeof(e->bodies[1]),
+                 "Feared across every highway (%d Karma), the Courier left a trail of broken gangs and whispered warnings from Primm to the Strip.",
+                 (int)s->player_stats.karma);
+    } else {
+        snprintf(e->bodies[1], sizeof(e->bodies[1]),
+                 "Doc Mitchell's patient walked out of a shallow grave and reshaped the Mojave Wasteland on their own neutral terms.");
+    }
+
+    /* Slide 2: Mojave Factions, Nellis & Brotherhood Epilogue */
+    snprintf(e->titles[2], sizeof(e->titles[2]), "THE MOJAVE FACTIONS");
+    snprintf(e->bodies[2], sizeof(e->bodies[2]),
+             "From Nellis Air Force Base and Hidden Valley's Brotherhood bunker to Freeside and Novac, every Mojave faction remembered your choices.");
+
+    /* Slide 3: Companions Epilogue */
+    snprintf(e->titles[3], sizeof(e->titles[3]), "COMPANIONS OF THE ROAD");
+    int loyal_cnt = 0;
+    for (int ci = 0; ci < MAX_COMPANIONS; ci++) if (s->companions[ci].loyalty_stage >= 2) loyal_cnt++;
+    snprintf(e->bodies[3], sizeof(e->bodies[3]),
+             loyal_cnt > 0
+             ? "Boone, ED-E, Veronica, Cass, Arcade, Raul, Lily and Rex forged lasting legacies (%d loyalty quests fulfilled) beside Courier Six."
+             : "Through gunfire and desert nights, the allies met along I-15 and US-95 remembered the Courier who changed their fates.",
+             loyal_cnt);
+
+    /* Slide 4: 5-DLC Epilogue (Sierra Madre, Zion, Big MT, The Divide, GRA) */
+    snprintf(e->titles[4], sizeof(e->titles[4]), "BEYOND THE MOJAVE (5 DLCS)");
+    snprintf(e->bodies[4], sizeof(e->bodies[4]),
+             "Sierra Madre (%d gold bars), Zion Canyon, Big MT's Think Tank, and The Divide (%d warheads) echoed with the Courier's footprints.",
+             (int)s->gold_bars_taken, (int)s->warheads_detonated);
+
+    /* Slide 5: Final Title Card */
+    snprintf(e->titles[5], sizeof(e->titles[5]), "AND SO THE COURIER'S ROAD ENDED...");
+    snprintf(e->bodies[5], sizeof(e->bodies[5]),
+             "Level %d | %d Caps | %d Kills | Day %d. Press [R] or [ACT] to continue exploring the Mojave in Free Roam!",
+             (int)s->player_stats.level, (int)s->player_stats.caps, s->score_kills, (int)s->game_day);
+    e->slide_count = 6;
+    audio_play_sfx(SFX_LEVELUP);
+}
+
+void ending_update(EngineState *s, const InputState *in) {
+    if (!s || !s->ending_ui.active) return;
+    if (in->interact_pressed || in->fire_pressed || in->part_next) {
+        s->ending_ui.slide_idx++;
+        audio_play_sfx(SFX_UI_TICK);
+        if (s->ending_ui.slide_idx >= s->ending_ui.slide_count) {
+            s->ending_ui.active = 0;
+            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "FREE ROAM UNLOCKED — MOJAVE LEGEND!");
+            s->vats.banner_timer = 2.4f;
+        }
+    } else if (in->part_prev && s->ending_ui.slide_idx > 0) {
+        s->ending_ui.slide_idx--;
+        audio_play_sfx(SFX_UI_TICK);
+    } else if (in->vats_pressed || in->pause_pressed) {
+        s->ending_ui.active = 0;
+    }
+}
+
+void quest_on_story3_beat(EngineState *s, uint32_t story3_bit) {
+    if (!s || story3_bit == 0) return;
+    int newly_set = ((s->story_mask3 & story3_bit) == 0);
+    s->story_mask3 |= story3_bit;
+    int leveled = 0;
+
+    /* [26] Act III: Second Battle of Hoover Dam -> Ending Slideshow! */
+    if ((story3_bit & (STORY3_HOOVER_NCR | STORY3_HOOVER_LEGION | STORY3_HOOVER_HOUSE | STORY3_HOOVER_YESMAN)) != 0) {
+        uint8_t fac = (story3_bit == STORY3_HOOVER_NCR) ? 1 :
+                      (story3_bit == STORY3_HOOVER_LEGION) ? 2 :
+                      (story3_bit == STORY3_HOOVER_HOUSE) ? 3 : 4;
+        if (!s->quests[26].completed) {
+            complete_side_q(s, 26, "Battle of Hoover Dam Decided!", 1000, 1000, &leveled);
+        }
+        s->story_mask3 |= STORY3_GRA_CHALL_3;
+        if (s->quest_count > 31) s->quests[31].objectives[2].status = 2;
+        ending_open(s, fac);
+    }
+
+    /* [27] Dead Money: Sierra Madre */
+    if (story3_bit == STORY3_DM_SPEAKER_OFF && newly_set) {
+        s->collar_timer = 0.0f;
+        if (s->quest_count > 27) s->quests[27].objectives[0].status = 2;
+        leveled |= fnv_award_xp(&s->player_stats, 160);
+        show_quest_toast(s, "OBJECTIVE COMPLETE", "Sierra Madre Collar Speaker Disabled!");
+    }
+    if (story3_bit == STORY3_DM_VAULT_DONE && newly_set) {
+        s->gold_bars_taken = 37;
+        complete_side_q(s, 27, "Sierra Madre Vault Breached! (+37 Gold)", 650, 1850, &leveled);
+        engine_unlock_weapon(s, 0x01009901u, "HOLORIFLE (DM)", "MICROFUSION CELL", 58, 22, 4, 54.0f, 0.44f, 22);
+        s->story_mask3 |= STORY3_GRA_CHALL_3;
+    }
+
+    /* [28] Honest Hearts: Zion Canyon */
+    if (story3_bit == STORY3_HH_ZION_DONE && newly_set) {
+        complete_side_q(s, 28, "Zion Canyon Secured w/ Joshua Graham!", 600, 500, &leveled);
+        engine_unlock_weapon(s, 0x02009901u, "SURVIVALIST RIFLE", "5.56MM ROUNDS", 48, 20, 10, 56.0f, 0.24f, 18);
+        s->story_mask3 |= STORY3_GRA_CHALL_3;
+    }
+
+    /* [29] Old World Blues: Big MT */
+    if (story3_bit == STORY3_OWB_MOBIUS_DONE && newly_set) {
+        complete_side_q(s, 29, "Big MT Think Tank & Stealth Suit Mk II!", 650, 600, &leveled);
+        engine_unlock_weapon(s, 0x03009901u, "LAER (BIG MT)", "MICROFUSION CELL", 62, 20, 20, 58.0f, 0.28f, 20);
+        s->story_mask3 |= STORY3_GRA_CHALL_3;
+    }
+
+    /* [30] Lonesome Road: The Divide */
+    if (story3_bit == STORY3_LR_WARHEAD_DONE) {
+        s->warheads_detonated++;
+        if (s->quest_count > 30) s->quests[30].objectives[0].status = 2;
+        leveled |= fnv_award_xp(&s->player_stats, 180);
+        s->player_stats.caps += 150;
+        show_quest_toast(s, "WARHEAD DETONATED", "Divide Missile Silo Cleared (+150C)");
+    }
+    if (story3_bit == STORY3_LR_ULYSSES_DONE && newly_set) {
+        complete_side_q(s, 30, "Ulysses Confronted in The Divide!", 750, 750, &leveled);
+        engine_unlock_weapon(s, 0x04009901u, "RED GLARE (DIVIDE)", "FRAG GRENADE", 78, 28, 13, 62.0f, 0.42f, 15);
+        s->story_mask3 |= STORY3_GRA_CHALL_3;
+    }
+
+    /* [31] Gun Runners' Arsenal 1-Star / 2-Star / 3-Star Combat Challenges */
+    if (s->quest_count > 31) {
+        if (s->story_mask3 & STORY3_GRA_CHALL_1) s->quests[31].objectives[0].status = 2;
+        if (s->story_mask3 & STORY3_GRA_CHALL_2) s->quests[31].objectives[1].status = 2;
+        if (s->story_mask3 & STORY3_GRA_CHALL_3) s->quests[31].objectives[2].status = 2;
+        uint32_t all_gra = STORY3_GRA_CHALL_1 | STORY3_GRA_CHALL_2 | STORY3_GRA_CHALL_3;
+        if ((s->story_mask3 & all_gra) == all_gra && !s->quests[31].completed) {
+            complete_side_q(s, 31, "All 3 GRA Challenges Mastered!", 600, 800, &leveled);
+            engine_unlock_weapon(s, 0x05009901u, "MEDICINE STICK (GRA)", "5.56MM ROUNDS", 74, 22, 8, 60.0f, 0.36f, 24);
+        }
+    }
+
+    quest_sync_active(s);
+    check_levelup_banner(s, leveled);
+    if (newly_set) save_autosave(s);
+}
+
 void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     int leveled = fnv_award_xp(&s->player_stats, 75);
     ZoneId z = s->current_zone;
@@ -761,6 +967,37 @@ void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     if (enemy_name && strstr(enemy_name, "COOK-COOK"))    { quest_on_story2_beat(s, STORY2_BOUNTY_COOK); return; }
     if (enemy_name && strstr(enemy_name, "MOTOR-RUNNER")) { quest_on_story2_beat(s, STORY2_VAULT3_DONE); return; }
     if (enemy_name && strstr(enemy_name, "SPORE"))        { quest_on_story2_beat(s, STORY2_VAULT22_DONE); return; }
+
+    /* v0.16.0 GRA Combat Challenges + Act III & DLC Boss Triggers */
+    if (s->score_kills >= 5 && !(s->story_mask3 & STORY3_GRA_CHALL_1)) {
+        quest_on_story3_beat(s, STORY3_GRA_CHALL_1);
+    }
+    if (enemy_name && (strstr(enemy_name, "DEATHCLAW") || strstr(enemy_name, "SUPER MUTANT") ||
+                       strstr(enemy_name, "LANIUS") || strstr(enemy_name, "X-42") ||
+                       strstr(enemy_name, "ULYSSES"))) {
+        if (!(s->story_mask3 & STORY3_GRA_CHALL_2)) quest_on_story3_beat(s, STORY3_GRA_CHALL_2);
+    }
+    if (enemy_name && strstr(enemy_name, "LANIUS")) {
+        uint32_t win = (s->story_mask & STORY_HOUSE_CHIP) ? STORY3_HOOVER_HOUSE :
+                       (s->story_mask & STORY_YESMAN_CHIP) ? STORY3_HOOVER_YESMAN : STORY3_HOOVER_NCR;
+        quest_on_story3_beat(s, win);
+        return;
+    }
+    if (enemy_name && strstr(enemy_name, "GHOST")) {
+        if (s->quest_count > 27) s->quests[27].objectives[1].status = 2;
+    }
+    if (enemy_name && strstr(enemy_name, "X-42")) {
+        quest_on_story3_beat(s, STORY3_OWB_MOBIUS_DONE);
+        return;
+    }
+    if (enemy_name && strstr(enemy_name, "ULYSSES")) {
+        quest_on_story3_beat(s, STORY3_LR_ULYSSES_DONE);
+        return;
+    }
+    if (z == ZONE_ZION && enemy_name && strstr(enemy_name, "WHITE LEGS") && s->zone_kills[ZONE_ZION] >= 2) {
+        quest_on_story3_beat(s, STORY3_HH_ZION_DONE);
+        return;
+    }
 
     if (z == ZONE_GOODSPRINGS) {
         rpg_add_faction_rep(s, FNV_FAC_GOODSPRINGS, 20, 0);

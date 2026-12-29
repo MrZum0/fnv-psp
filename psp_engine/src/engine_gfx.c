@@ -412,9 +412,10 @@ void engine_gfx_ensure_surface_textures(EngineState *s) {
     }
 }
 
-static void bind_tex_slot(int slot) {
+static void bind_tex_slot_ex(int slot, int alpha_cutout) {
     if (slot < 0 || slot >= MAX_TEX_SLOTS || !g_tex_slots[slot].used) {
         sceGuDisable(GU_TEXTURE_2D);
+        sceGuDisable(GU_ALPHA_TEST);
         return;
     }
     VramTexSlot *t = &g_tex_slots[slot];
@@ -428,11 +429,22 @@ static void bind_tex_slot(int slot) {
     for (int l = 0; l < t->mip_levels; l++) {
         sceGuTexImage(l, t->mip_w[l], t->mip_h[l], t->mip_w[l], t->mip_ptrs[l]);
     }
-    /* CRITICAL FIX: Use GU_TCC_RGB (opaque RGB!) so specular/mask alpha channels in retail FNV DDS
-     * NEVER make Courier 6 or building siding invisible/transparent! */
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
+    if (alpha_cutout) {
+        /* v0.16.0 NiAlphaProperty cutout path (Vita FNV lesson): crisp transparent foliage/fences/windows! */
+        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+        sceGuAlphaFunc(GU_GEQUAL, 0x60, 0xFF);
+        sceGuEnable(GU_ALPHA_TEST);
+    } else {
+        /* Opaque RGB path: specular/mask alpha channels in retail FNV DDS NEVER make armor/walls invisible! */
+        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
+        sceGuDisable(GU_ALPHA_TEST);
+    }
     sceGuTexFilter((t->mip_levels > 1) ? GU_LINEAR_MIPMAP_LINEAR : GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
+}
+
+static void bind_tex_slot(int slot) {
+    bind_tex_slot_ex(slot, 0);
 }
 
 static uint32_t mul_color(uint32_t abgr, float shade) {
@@ -828,7 +840,10 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
 
         sceGuEnable(GU_LIGHTING);
         sceGuColor(skin_abgr);
-        bind_tex_slot(hm->tex_slot >= 0 ? hm->tex_slot : s->char_tex_slot);
+        int htex = (actor_name && strstr(actor_name, "DOC MITCHELL") && s->head_old_tex_slot >= 0)
+                   ? s->head_old_tex_slot
+                   : (hm->tex_slot >= 0 ? hm->tex_slot : s->char_tex_slot);
+        bind_tex_slot(htex);
         sceGumDrawArray(GU_TRIANGLES,
                         GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                         GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
@@ -1305,14 +1320,62 @@ static void draw_courier_armor_rig(const EngineState *s) {
 
 static uint32_t get_exterior_fog_color(const EngineState *s) {
     if (s->vats.active) return 0xFF3E6340u;
-    if (s->current_zone == ZONE_SIERRA_MADRE) return 0xFF342466u;
-    if (s->current_zone == ZONE_BIG_MT)       return 0xFF562C1Eu;
-    if (s->current_zone == ZONE_DIVIDE)       return 0xFF424A56u;
+    if (s->weather == WEATHER_SIERRA_CLOUD || s->current_zone == ZONE_SIERRA_MADRE) return 0xFF322266u;
+    if (s->weather == WEATHER_ZION_RAIN)  return 0xFF8C8272u;
+    if (s->weather == WEATHER_DUST_STORM) return 0xFF5684B8u;
+    if (s->current_zone == ZONE_BIG_MT)   return 0xFF562C1Eu;
+    if (s->current_zone == ZONE_DIVIDE)   return 0xFF424A56u;
     MojaveDayLight dl;
     eval_mojave_daylight(s, &dl);
     if (s->current_zone == ZONE_STRIP) return mul_color(dl.horiz, 0.58f);
     if (s->current_zone == ZONE_ZION)  return lerp_abgr(dl.horiz, 0xFFC8A078u, 0.45f);
     return dl.horiz;
+}
+
+/* v0.16.0 Animated 3D Mojave Dust Storm, Honest Hearts Zion Rain & Sierra Madre Toxic Cloud! */
+static void draw_weather_particles(const EngineState *s) {
+    if (s->in_interior || s->weather == WEATHER_CLEAR || s->weather_intensity <= 0.05f) return;
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadIdentity();
+
+    const int n = 48;
+    ColorVert *lv = (ColorVert *)sceGuGetMemory((size_t)(n * 2) * sizeof(ColorVert));
+    float t = s->time_sec;
+    uint32_t col = (s->weather == WEATHER_ZION_RAIN) ? 0xCCD8D0C4u :
+                   ((s->weather == WEATHER_SIERRA_CLOUD) ? 0xBB4438B8u : 0xBB6EA4D4u);
+
+    for (int i = 0; i < n; i++) {
+        uint32_t h = hash2i(i * 17 + 3, i * 31 + 7);
+        float ox = ((float)(h & 255u) / 255.0f - 0.5f) * 24.0f;
+        float oz = ((float)((h >> 8) & 255u) / 255.0f - 0.5f) * 24.0f;
+        float phase = (float)((h >> 16) & 255u) / 255.0f;
+
+        if (s->weather == WEATHER_ZION_RAIN) {
+            float y = 11.5f - fmodf(t * 14.0f + phase * 12.0f, 12.0f);
+            float x = s->player_pos.x + ox;
+            float z = s->player_pos.z + oz;
+            lv[i * 2 + 0] = (ColorVert){ col, x,        s->player_pos.y + y,        z };
+            lv[i * 2 + 1] = (ColorVert){ col, x + 0.14f, s->player_pos.y + y - 0.85f, z + 0.08f };
+        } else if (s->weather == WEATHER_DUST_STORM) {
+            float wx = fmodf(t * 9.5f + phase * 24.0f, 24.0f) - 12.0f;
+            float y = 0.4f + (float)((h >> 24) & 63u) * 0.12f;
+            float x = s->player_pos.x + wx;
+            float z = s->player_pos.z + oz;
+            lv[i * 2 + 0] = (ColorVert){ col, x,        s->player_pos.y + y, z };
+            lv[i * 2 + 1] = (ColorVert){ col, x + 1.1f, s->player_pos.y + y + 0.06f, z + 0.25f };
+        } else {
+            /* Sierra Madre drifting crimson toxic cloud wisps */
+            float wx = fmodf(t * 2.2f + phase * 20.0f, 20.0f) - 10.0f;
+            float y = 0.5f + 2.2f * fabsf(sinf(t * 0.7f + phase * 6.28f));
+            float x = s->player_pos.x + wx;
+            float z = s->player_pos.z + oz;
+            lv[i * 2 + 0] = (ColorVert){ col, x,        s->player_pos.y + y, z };
+            lv[i * 2 + 1] = (ColorVert){ col, x + 0.65f, s->player_pos.y + y + 0.12f, z - 0.18f };
+        }
+    }
+    sceGumDrawArray(GU_LINES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, n * 2, 0, lv);
 }
 
 static void draw_mojave_sky(const EngineState *s) {
@@ -2180,13 +2243,14 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     sceGuColor((p->kind == 2) ? 0xFFF2DEC2u : 0xFFFFFFFFu);
 
     if (m->submesh_count > 1 && p->kind != 2) {
-        /* True Multi-Material Retail NIF Rendering: bind each submesh's own diffuse .ptex! */
+        /* True Multi-Material Retail NIF Rendering w/ NiAlphaProperty Cutout Support (v0.16.0)! */
         for (uint8_t si = 0; si < m->submesh_count; si++) {
             const FnvPspSubmesh *sm = &m->submeshes[si];
             if (sm->idx_count < 3 || sm->first_idx + sm->idx_count > m->hdr.index_count) continue;
             int slot = (m->submesh_tex[si] >= 0) ? m->submesh_tex[si] :
                        ((m->tex_slot >= 0) ? m->tex_slot : s->world_tex_slot);
-            bind_tex_slot(slot);
+            int use_alpha = (m->submesh_alpha_mask & (1u << si)) ? 1 : 0;
+            bind_tex_slot_ex(slot, use_alpha);
             sceGumDrawArray(GU_TRIANGLES,
                             GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                             GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
@@ -2195,12 +2259,13 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     } else {
         int use_slot = (p->kind == 2 && s->rock_tex_slot >= 0) ? s->rock_tex_slot :
                        (m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
-        bind_tex_slot(use_slot);
+        bind_tex_slot_ex(use_slot, (p->kind != 2 && m->has_alpha) ? 1 : 0);
         sceGumDrawArray(GU_TRIANGLES,
                         GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                         GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
                         (int)m->hdr.index_count, m->indices, m->verts);
     }
+    sceGuDisable(GU_ALPHA_TEST);
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 }
@@ -2352,6 +2417,12 @@ void engine_gfx_render_frame(const EngineState *s) {
 
     float ext_fog_n = EXT_FOG_NEAR, ext_fog_f = EXT_FOG_FAR, ext_cull = EXT_CULL_DIST;
     gfx_preset_ranges(s->gfx_preset, &ext_fog_n, &ext_fog_f, &ext_cull);
+    /* Weather dynamically tightens Mojave atmospheric visibility (Dust Storm / Zion Rain / Toxic Cloud) */
+    if (!s->in_interior) {
+        if (s->weather == WEATHER_SIERRA_CLOUD)     { ext_fog_n *= 0.45f; ext_fog_f *= 0.55f; }
+        else if (s->weather == WEATHER_DUST_STORM)  { ext_fog_n *= 0.55f; ext_fog_f *= 0.62f; }
+        else if (s->weather == WEATHER_ZION_RAIN)   { ext_fog_n *= 0.68f; ext_fog_f *= 0.76f; }
+    }
 
     uint32_t fog_c = s->in_interior ? (s->fog_abgr ? s->fog_abgr : 0xFF28343Eu) : get_exterior_fog_color(s);
     float fog_near = s->in_interior ? 11.0f : ext_fog_n;
@@ -2361,9 +2432,12 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuClearDepth(0);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 
+    float fov_deg = (s->cfg_fov >= 50.0f && s->cfg_fov <= 90.0f) ? s->cfg_fov : 62.0f;
+    ScePspFMatrix4 m_proj, m_view, m_vp;
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    sceGumPerspective(58.0f, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 32.0f : 185.0f);
+    sceGumPerspective(fov_deg, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 32.0f : 185.0f);
+    sceGumStoreMatrix(&m_proj);
 
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
@@ -2371,6 +2445,8 @@ void engine_gfx_render_frame(const EngineState *s) {
     ScePspFVector3 ctr = { s->cam_look.x, s->cam_look.y, s->cam_look.z };
     ScePspFVector3 up  = { 0.0f, 1.0f, 0.0f };
     sceGumLookAt(&eye, &ctr, &up);
+    sceGumStoreMatrix(&m_view);
+    gumMultMatrix(&m_vp, &m_proj, &m_view);
 
     /* Dynamic 24-Hour Day/Night Directional Sun/Moon Light + Pip-Boy 3000 Wrist Flashlight (GU_LIGHT1)! */
     {
@@ -2416,23 +2492,44 @@ void engine_gfx_render_frame(const EngineState *s) {
 
     draw_desert_ground(s);
 
-    /* Batch-cull ALL props & actors in ONE compiled Rust pass (fnv_rs_cull_spheres_batch)! */
+    /* v0.16.0 Exact 6-Plane Homogeneous AABB Frustum + 3-Tier detailGroup Rust Batch Culler!
+     * (Learned from fnv_decomp_psvita_port frustum_clip.h & world_streaming.h -> drops off-screen &
+     * distant clutter/flora BEFORE submitting geometry to Sony PSP GE!) */
     float prop_cull_d = s->in_interior ? 28.0f : ext_cull;
+    float detail_mult = (s->cfg_detail_dist == 0) ? 0.65f : ((s->cfg_detail_dist == 2) ? 1.35f : 1.0f);
+    RsFrustum6 fr6;
+    fr6.planes[0][0] = m_vp.x.w + m_vp.x.x; fr6.planes[0][1] = m_vp.y.w + m_vp.y.x; fr6.planes[0][2] = m_vp.z.w + m_vp.z.x; fr6.planes[0][3] = m_vp.w.w + m_vp.w.x;
+    fr6.planes[1][0] = m_vp.x.w - m_vp.x.x; fr6.planes[1][1] = m_vp.y.w - m_vp.y.x; fr6.planes[1][2] = m_vp.z.w - m_vp.z.x; fr6.planes[1][3] = m_vp.w.w - m_vp.w.x;
+    fr6.planes[2][0] = m_vp.x.w + m_vp.x.y; fr6.planes[2][1] = m_vp.y.w + m_vp.y.y; fr6.planes[2][2] = m_vp.z.w + m_vp.z.y; fr6.planes[2][3] = m_vp.w.w + m_vp.w.y;
+    fr6.planes[3][0] = m_vp.x.w - m_vp.x.y; fr6.planes[3][1] = m_vp.y.w - m_vp.y.y; fr6.planes[3][2] = m_vp.z.w - m_vp.z.y; fr6.planes[3][3] = m_vp.w.w - m_vp.w.y;
+    fr6.planes[4][0] = m_vp.x.w + m_vp.x.z; fr6.planes[4][1] = m_vp.y.w + m_vp.y.z; fr6.planes[4][2] = m_vp.z.w + m_vp.z.z; fr6.planes[4][3] = m_vp.w.w + m_vp.w.z;
+    fr6.planes[5][0] = m_vp.x.w - m_vp.x.z; fr6.planes[5][1] = m_vp.y.w - m_vp.y.z; fr6.planes[5][2] = m_vp.z.w - m_vp.z.z; fr6.planes[5][3] = m_vp.w.w - m_vp.w.z;
+    fr6.eye_x = s->cam_eye.x; fr6.eye_y = s->cam_eye.y; fr6.eye_z = s->cam_eye.z;
+    fr6.detail_dist[0] = prop_cull_d;
+    fr6.detail_dist[1] = s->in_interior ? 28.0f : fminf(prop_cull_d, 46.0f * detail_mult);
+    fr6.detail_dist[2] = s->in_interior ? 28.0f : fminf(prop_cull_d, 64.0f * detail_mult);
+
     RsCullFrustum cf;
     cf.eye_x = s->cam_eye.x; cf.eye_z = s->cam_eye.z;
     cf.fwd_x = sinf(s->cam_yaw); cf.fwd_z = -cosf(s->cam_yaw);
     cf.right_x = cosf(s->cam_yaw); cf.right_z = sinf(s->cam_yaw);
-    cf.fov_tan_pad = 1.18f;
+    cf.fov_tan_pad = 1.24f;
     cf.max_dist = prop_cull_d;
 
-    static RsSphere prop_sph[MAX_PROPS];
-    static uint8_t  prop_vis[MAX_PROPS];
+    static RsAabbItem prop_boxes[MAX_PROPS];
+    static uint8_t    prop_vis[MAX_PROPS];
     for (int i = 0; i < s->prop_count; i++) {
         const WorldProp *p = &s->props[i];
-        float br = (p->scale.x > p->scale.z ? p->scale.x : p->scale.z) * 0.75f + 2.0f;
-        prop_sph[i].x = p->pos.x; prop_sph[i].y = p->pos.y; prop_sph[i].z = p->pos.z; prop_sph[i].r = br;
+        float hx = (p->scale.x > p->scale.z ? p->scale.x : p->scale.z) * 0.72f + 1.2f;
+        float hy = (p->scale.y > 0.5f ? p->scale.y : 1.0f) + 1.0f;
+        prop_boxes[i].min_x = p->pos.x - hx; prop_boxes[i].max_x = p->pos.x + hx;
+        prop_boxes[i].min_y = p->pos.y - 0.5f; prop_boxes[i].max_y = p->pos.y + hy;
+        prop_boxes[i].min_z = p->pos.z - hx; prop_boxes[i].max_z = p->pos.z + hx;
+        prop_boxes[i].detail_group = (p->kind == 3) ? 2u :
+                                     ((p->kind == 5 || (p->kind == 7 && p->style == 0)) ? 1u : 0u);
+        prop_boxes[i].pad[0] = prop_boxes[i].pad[1] = prop_boxes[i].pad[2] = 0;
     }
-    uint32_t vis_props = fnv_rs_cull_spheres_batch(&cf, prop_sph, prop_vis, (uint32_t)s->prop_count);
+    uint32_t vis_props = fnv_rs_cull_aabbs_frustum_batch(&fr6, prop_boxes, prop_vis, (uint32_t)s->prop_count);
 
     for (int i = 0; i < s->prop_count; i++) {
         if (!prop_vis[i]) continue;
@@ -2545,11 +2642,15 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Record ReSA-PSP-DX live performance telemetry before drawing 2D HUD */
+    /* Record ReSA-PSP-DX / FNV-NX / mojave-ci live performance & culling telemetry before 2D HUD */
     ((EngineState *)s)->perf_props_visible  = vis_props;
     ((EngineState *)s)->perf_props_total    = (uint32_t)s->prop_count;
+    ((EngineState *)s)->perf_culled_props   = ((uint32_t)s->prop_count >= vis_props) ? ((uint32_t)s->prop_count - vis_props) : 0u;
     ((EngineState *)s)->perf_actors_visible = vis_actors;
     ((EngineState *)s)->perf_cpu_us         = sceKernelGetSystemTimeLow() - t_start_us;
+
+    /* Render 3D Weather Particles (Dust Storm / Zion Rain / Sierra Madre Toxic Cloud)! */
+    draw_weather_particles(s);
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();

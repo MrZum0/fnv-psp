@@ -74,6 +74,122 @@ pub extern "C" fn fnv_rs_cull_spheres_batch(
     visible
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RsAabbItem {
+    pub min_x: f32,
+    pub min_y: f32,
+    pub min_z: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub max_z: f32,
+    pub detail_group: u8,
+    pub pad: [u8; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RsFrustum6 {
+    pub planes: [[f32; 4]; 6],
+    pub eye_x: f32,
+    pub eye_y: f32,
+    pub eye_z: f32,
+    pub detail_dist: [f32; 3],
+}
+
+#[inline(always)]
+fn abs_f32(v: f32) -> f32 {
+    if v < 0.0 { -v } else { v }
+}
+
+/// Exact 6-plane homogeneous AABB frustum + 3-tier `detailGroup` distance batch culler.
+/// Uses conservative floating-point cancellation error epsilon (learned from Vita FNV
+/// `frustum_clip.h`) so large Mojave coordinates never flicker at frustum edges.
+/// Writes `0` = culled, `1` = fully inside, `2` = intersects frustum planes.
+#[cfg_attr(target_os = "psp", export_name = "__fnv_rs_o32_cull_aabbs_frustum_batch")]
+#[cfg_attr(not(target_os = "psp"), export_name = "fnv_rs_cull_aabbs_frustum_batch")]
+pub extern "C" fn fnv_rs_cull_aabbs_frustum_batch(
+    frustum: *const RsFrustum6,
+    items: *const RsAabbItem,
+    out_vis: *mut u8,
+    count: u32,
+) -> u32 {
+    if frustum.is_null() || items.is_null() || out_vis.is_null() || count == 0 {
+        return 0;
+    }
+    let f = unsafe { &*frustum };
+    let mut visible = 0u32;
+    let ex = f.eye_x;
+    let ey = f.eye_y;
+    let ez = f.eye_z;
+    let d2_0 = f.detail_dist[0] * f.detail_dist[0];
+    let d2_1 = f.detail_dist[1] * f.detail_dist[1];
+    let d2_2 = f.detail_dist[2] * f.detail_dist[2];
+
+    let mut i = 0usize;
+    let n = count as usize;
+    while i < n {
+        let b = unsafe { *items.add(i) };
+        let cx = 0.5 * (b.min_x + b.max_x);
+        let cy = 0.5 * (b.min_y + b.max_y);
+        let cz = 0.5 * (b.min_z + b.max_z);
+        let dx = cx - ex;
+        let dy = cy - ey;
+        let dz = cz - ez;
+        let dist2 = dx * dx + dy * dy + dz * dz;
+        let max_d2 = match b.detail_group {
+            1 => d2_1,
+            2 => d2_2,
+            _ => d2_0,
+        };
+        let mut status = 0u8;
+        if dist2 <= max_d2 {
+            let mut outside = false;
+            let mut partial = false;
+            let mut p = 0usize;
+            while p < 6 {
+                let pl = f.planes[p];
+                let a = pl[0];
+                let bb = pl[1];
+                let c = pl[2];
+                let d = pl[3];
+                let lx = if a >= 0.0 { b.min_x } else { b.max_x };
+                let ux = if a >= 0.0 { b.max_x } else { b.min_x };
+                let ly = if bb >= 0.0 { b.min_y } else { b.max_y };
+                let uy = if bb >= 0.0 { b.max_y } else { b.min_y };
+                let lz = if c >= 0.0 { b.min_z } else { b.max_z };
+                let uz = if c >= 0.0 { b.max_z } else { b.min_z };
+
+                let lower = a * lx + bb * ly + c * lz + d;
+                let upper = a * ux + bb * uy + c * uz + d;
+
+                let mx = if abs_f32(b.min_x) > abs_f32(b.max_x) { abs_f32(b.min_x) } else { abs_f32(b.max_x) };
+                let my = if abs_f32(b.min_y) > abs_f32(b.max_y) { abs_f32(b.min_y) } else { abs_f32(b.max_y) };
+                let mz = if abs_f32(b.min_z) > abs_f32(b.max_z) { abs_f32(b.min_z) } else { abs_f32(b.max_z) };
+                let err = (abs_f32(d) + abs_f32(a) * mx + abs_f32(bb) * my + abs_f32(c) * mz) * 0.00002 + 0.0001;
+
+                if upper < -err {
+                    outside = true;
+                    break;
+                }
+                if lower <= err {
+                    partial = true;
+                }
+                p += 1;
+            }
+            if !outside {
+                status = if partial { 2u8 } else { 1u8 };
+                visible += 1;
+            }
+        }
+        unsafe {
+            *out_vis.add(i) = status;
+        }
+        i += 1;
+    }
+    visible
+}
+
 /// Exact binary layout of `FnvPspVertex` from `common/fnvpsp_formats.h` (28 bytes).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -218,5 +334,38 @@ mod tests {
         let n = fnv_rs_cull_spheres_batch(&fr, sphs.as_ptr(), vis.as_mut_ptr(), 4);
         assert_eq!(n, 1);
         assert_eq!(vis, [1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn frustum6_culls_behind_vertical_and_detail_group_distance() {
+        // Simple camera at origin looking along -Z with 90-deg frustum, near=0.5, far=100
+        let fr = RsFrustum6 {
+            planes: [
+                [ 1.0,  0.0, -1.0,  0.0], // Left:  x - z >= 0  (z <= 0 -> x >= z)
+                [-1.0,  0.0, -1.0,  0.0], // Right: -x - z >= 0 (z <= 0 -> x <= -z)
+                [ 0.0,  1.0, -1.0,  0.0], // Bottom
+                [ 0.0, -1.0, -1.0,  0.0], // Top
+                [ 0.0,  0.0, -1.0, -0.5], // Near: -z - 0.5 >= 0 => z <= -0.5
+                [ 0.0,  0.0,  1.0, 100.0], // Far: z + 100 >= 0 => z >= -100
+            ],
+            eye_x: 0.0, eye_y: 0.0, eye_z: 0.0,
+            detail_dist: [90.0, 32.0, 52.0],
+        };
+        let items = [
+            // [0] Arch right in front at z=-20 -> fully inside (1)
+            RsAabbItem { min_x: -2.0, min_y: -2.0, min_z: -22.0, max_x: 2.0, max_y: 2.0, max_z: -18.0, detail_group: 0, pad: [0; 3] },
+            // [1] Clutter at z=-45 (beyond detail_dist[1]=32) -> culled (0)
+            RsAabbItem { min_x: -1.0, min_y: -1.0, min_z: -46.0, max_x: 1.0, max_y: 1.0, max_z: -44.0, detail_group: 1, pad: [0; 3] },
+            // [2] Flora at z=-45 (inside detail_dist[2]=52) -> visible (1)
+            RsAabbItem { min_x: -1.0, min_y: -1.0, min_z: -46.0, max_x: 1.0, max_y: 1.0, max_z: -44.0, detail_group: 2, pad: [0; 3] },
+            // [3] High above top frustum plane -> culled (0)
+            RsAabbItem { min_x: -1.0, min_y: 40.0, min_z: -12.0, max_x: 1.0, max_y: 44.0, max_z: -10.0, detail_group: 0, pad: [0; 3] },
+            // [4] Straddling left frustum plane -> partial (2)
+            RsAabbItem { min_x: -24.0, min_y: -1.0, min_z: -21.0, max_x: -16.0, max_y: 1.0, max_z: -19.0, detail_group: 0, pad: [0; 3] },
+        ];
+        let mut vis = [0u8; 5];
+        let n = fnv_rs_cull_aabbs_frustum_batch(&fr, items.as_ptr(), vis.as_mut_ptr(), 5);
+        assert_eq!(n, 3);
+        assert_eq!(vis, [1, 0, 1, 0, 2]);
     }
 }

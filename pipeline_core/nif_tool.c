@@ -94,6 +94,7 @@ typedef struct MeshAccum {
     uint32_t          idx_cap;
     int               has_weights;
     FnvPspSubmesh     submeshes[FNVPSP_MAX_SUBMESHES];
+    uint8_t           submesh_alpha[FNVPSP_MAX_SUBMESHES]; /* 1 = NiAlphaProperty alpha-test/blend */
     uint32_t          submesh_count;
 } MeshAccum;
 
@@ -140,15 +141,19 @@ static int accum_add_tri_sub(MeshAccum *m, uint32_t i0, uint32_t i1, uint32_t i2
     return 0;
 }
 
-static uint8_t accum_get_or_add_submesh(MeshAccum *m, const char *tex_name) {
+static uint8_t accum_get_or_add_submesh(MeshAccum *m, const char *tex_name, uint8_t is_alpha) {
     const char *tn = (tex_name && tex_name[0]) ? tex_name : "";
     for (uint32_t i = 0; i < m->submesh_count; i++) {
-        if (strcasecmp(m->submeshes[i].texture_name, tn) == 0) return (uint8_t)i;
+        if (strcasecmp(m->submeshes[i].texture_name, tn) == 0 &&
+            m->submesh_alpha[i] == is_alpha) {
+            return (uint8_t)i;
+        }
     }
     if (m->submesh_count >= FNVPSP_MAX_SUBMESHES) return (uint8_t)(FNVPSP_MAX_SUBMESHES - 1);
     uint8_t id = (uint8_t)m->submesh_count++;
     memset(&m->submeshes[id], 0, sizeof(FnvPspSubmesh));
     snprintf(m->submeshes[id].texture_name, sizeof(m->submeshes[id].texture_name), "%.63s", tn);
+    m->submesh_alpha[id] = is_alpha;
     return id;
 }
 
@@ -189,11 +194,20 @@ static int8_t clamp_s8(float f) {
     return (int8_t)lrintf(v);
 }
 
+static float sanitize_color_ch(float f) {
+    /* Some shipped FNV meshes (e.g. WoodSteps01NV) contain NaN/uninitialized vertex color
+     * channels; replace non-finite channels with opaque 1.0 instead of UB black! */
+    if (!isfinite(f)) return 1.0f;
+    if (f < 0.0f) return 0.0f;
+    if (f > 1.0f) return 1.0f;
+    return f;
+}
+
 static uint32_t pack_abgr(float r, float g, float b, float a) {
-    int ri = (int)(r * 255.0f + 0.5f); if (ri < 0) ri = 0; if (ri > 255) ri = 255;
-    int gi = (int)(g * 255.0f + 0.5f); if (gi < 0) gi = 0; if (gi > 255) gi = 255;
-    int bi = (int)(b * 255.0f + 0.5f); if (bi < 0) bi = 0; if (bi > 255) bi = 255;
-    int ai = (int)(a * 255.0f + 0.5f); if (ai < 0) ai = 0; if (ai > 255) ai = 255;
+    int ri = (int)(sanitize_color_ch(r) * 255.0f + 0.5f);
+    int gi = (int)(sanitize_color_ch(g) * 255.0f + 0.5f);
+    int bi = (int)(sanitize_color_ch(b) * 255.0f + 0.5f);
+    int ai = (int)(sanitize_color_ch(a) * 255.0f + 0.5f);
     return (uint32_t)ri | ((uint32_t)gi << 8) | ((uint32_t)bi << 16) | ((uint32_t)ai << 24);
 }
 
@@ -285,6 +299,9 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
         if (!br_f32(&r, &pos[i * 3 + 0]) ||
             !br_f32(&r, &pos[i * 3 + 1]) ||
             !br_f32(&r, &pos[i * 3 + 2])) goto fail;
+        if (!isfinite(pos[i * 3 + 0]) || !isfinite(pos[i * 3 + 1]) || !isfinite(pos[i * 3 + 2])) {
+            goto fail;
+        }
     }
 
     uint16_t bs_vec_flags = 0;
@@ -319,7 +336,7 @@ static int parse_geometry_block(const uint8_t *blk, size_t blk_size,
         for (uint32_t i = 0; i < num_verts; i++) {
             float cr, cg, cb, ca;
             if (!br_f32(&r, &cr) || !br_f32(&r, &cg) || !br_f32(&r, &cb) || !br_f32(&r, &ca)) goto fail;
-            col[i] = pack_abgr(cr, cg, cb, 1.0f);
+            col[i] = pack_abgr(cr, cg, cb, ca);
         }
     }
 
@@ -431,6 +448,9 @@ fail:
 
 typedef struct ClusterBucket {
     int32_t  gx, gy, gz;
+    int32_t  uv_u, uv_v;
+    int8_t   norm_dir; /* Dominant normal axis + sign (0..5): preserves sharp 90-deg building corners! */
+    uint8_t  sub_id;   /* Submesh ID: keeps material boundaries crisp! */
     uint32_t out_idx;
     uint32_t count;
     double   sx, sy, sz;
@@ -441,20 +461,34 @@ typedef struct ClusterBucket {
     int      occupied;
 } ClusterBucket;
 
-static uint32_t hash_cell(int32_t gx, int32_t gy, int32_t gz) {
+static uint32_t hash_cell_ex(int32_t gx, int32_t gy, int32_t gz,
+                             int32_t uvu, int32_t uvv, int8_t ndir, uint8_t sub_id) {
     uint32_t h = (uint32_t)gx * 73856093u ^ (uint32_t)gy * 19349663u ^ (uint32_t)gz * 83492791u;
+    h ^= (uint32_t)uvu * 2654435761u ^ (uint32_t)uvv * 2246822519u;
+    h ^= ((uint32_t)(uint8_t)ndir * 3266489917u) ^ ((uint32_t)sub_id * 668265263u);
     return h;
+}
+
+static int8_t dominant_normal_dir(int8_t nx, int8_t ny, int8_t nz) {
+    int ax = nx < 0 ? -nx : nx;
+    int ay = ny < 0 ? -ny : ny;
+    int az = nz < 0 ? -nz : nz;
+    if (ax >= ay && ax >= az) return (nx < 0) ? 1 : 0;
+    if (ay >= az)             return (ny < 0) ? 3 : 2;
+    return (nz < 0) ? 5 : 4;
 }
 
 static void pack_submesh_indices(const uint32_t *src_idx, const uint8_t *src_tri_sub,
                                  uint32_t src_ic, const uint32_t *remap,
                                  const MeshAccum *src,
                                  uint16_t **out_i, uint32_t *out_ic,
-                                 FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES], uint32_t *out_sub_n) {
+                                 FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES], uint32_t *out_sub_n,
+                                 uint32_t *out_alpha_mask) {
     uint16_t *ni = (uint16_t *)malloc((src_ic ? src_ic : 3) * sizeof(uint16_t));
     uint32_t ni_count = 0;
     uint32_t sc = (src->submesh_count > 1 && src_tri_sub) ? src->submesh_count : 1u;
     uint32_t osub = 0;
+    uint32_t amask = 0;
 
     if (sc <= 1u) {
         for (uint32_t i = 0; i + 2 < src_ic; i += 3) {
@@ -466,6 +500,9 @@ static void pack_submesh_indices(const uint32_t *src_idx, const uint8_t *src_tri
                 ni[ni_count++] = (uint16_t)b;
                 ni[ni_count++] = (uint16_t)c;
             }
+        }
+        if (src->submesh_count > 0 && src->submesh_alpha[0]) {
+            amask |= FNVPSP_PMDL_FLAG_SUB_ALPHA(0) | FNVPSP_PMDL_FLAG_HAS_ALPHA;
         }
     } else {
         /* Bucket surviving triangles contiguously by submesh so multi-material drawing is 1 pass/material! */
@@ -486,6 +523,9 @@ static void pack_submesh_indices(const uint32_t *src_idx, const uint8_t *src_tri
                 out_subs[osub] = src->submeshes[s];
                 out_subs[osub].first_idx = first;
                 out_subs[osub].idx_count = ni_count - first;
+                if (src->submesh_alpha[s]) {
+                    amask |= FNVPSP_PMDL_FLAG_SUB_ALPHA(osub) | FNVPSP_PMDL_FLAG_HAS_ALPHA;
+                }
                 osub++;
             }
         }
@@ -493,17 +533,20 @@ static void pack_submesh_indices(const uint32_t *src_idx, const uint8_t *src_tri
     *out_i = ni;
     *out_ic = ni_count;
     *out_sub_n = osub;
+    if (out_alpha_mask) *out_alpha_mask = amask;
 }
 
 static void decimate_mesh(const MeshAccum *src, int keep_pct,
                           FnvPspVertex **out_v, FnvPspSkinWeight **out_w, uint32_t *out_vc,
                           uint16_t **out_i, uint32_t *out_ic,
                           FnvPspSubmesh out_subs[FNVPSP_MAX_SUBMESHES], uint32_t *out_sub_n,
+                          uint32_t *out_alpha_mask,
                           float bounds_center[3], float *bounds_radius) {
     if (keep_pct < 15) keep_pct = 15;
     if (keep_pct > 100) keep_pct = 100;
     *out_w = NULL;
     *out_sub_n = 0;
+    if (out_alpha_mask) *out_alpha_mask = 0;
 
     float minp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
     float maxp[3] = { src->verts[0].x, src->verts[0].y, src->verts[0].z };
@@ -542,7 +585,8 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
             if (*out_w) memcpy(*out_w, src->weights, src->vert_count * sizeof(FnvPspSkinWeight));
         }
         *out_vc = src->vert_count;
-        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src, out_i, out_ic, out_subs, out_sub_n);
+        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src,
+                             out_i, out_ic, out_subs, out_sub_n, out_alpha_mask);
         return;
     }
 
@@ -556,6 +600,17 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     if (grid_res < 3.0f) grid_res = 3.0f;
     float cell = ext / grid_res;
 
+    /* Determine primary submesh ownership per vertex so clustering NEVER welds across materials! */
+    uint8_t *vert_sub = (uint8_t *)calloc(src->vert_count, 1);
+    if (vert_sub && src->tri_sub && src->submesh_count > 1u) {
+        for (uint32_t i = 0; i + 2 < src->idx_count; i += 3) {
+            uint8_t sid = src->tri_sub[i / 3u];
+            if (src->indices[i + 0] < src->vert_count) vert_sub[src->indices[i + 0]] = sid;
+            if (src->indices[i + 1] < src->vert_count) vert_sub[src->indices[i + 1]] = sid;
+            if (src->indices[i + 2] < src->vert_count) vert_sub[src->indices[i + 2]] = sid;
+        }
+    }
+
     uint32_t tbl_cap = 1;
     while (tbl_cap < src->vert_count * 2u) tbl_cap <<= 1;
     if (tbl_cap < 64) tbl_cap = 64;
@@ -563,19 +618,29 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
     uint32_t *remap = (uint32_t *)malloc(src->vert_count * sizeof(uint32_t));
     uint32_t out_count = 0;
 
+    /* v0.16.0 UV + Normal-Axis + Material-Preserving Spatial Clustering (learned from Vita FNV mesh_lod.h):
+     * Keeps sharp 90-degree corners, UV islands, and submesh boundaries intact! */
     for (uint32_t i = 0; i < src->vert_count; i++) {
         const FnvPspVertex *v = &src->verts[i];
         int32_t gx = (int32_t)floorf((v->x - minp[0]) / cell);
         int32_t gy = (int32_t)floorf((v->y - minp[1]) / cell);
         int32_t gz = (int32_t)floorf((v->z - minp[2]) / cell);
-        uint32_t slot = hash_cell(gx, gy, gz) & (tbl_cap - 1);
+        int32_t uvu = isfinite(v->u) ? (int32_t)floorf(v->u * 2.0f) : 0;
+        int32_t uvv = isfinite(v->v) ? (int32_t)floorf(v->v * 2.0f) : 0;
+        int8_t  ndir = dominant_normal_dir(v->nx, v->ny, v->nz);
+        uint8_t sid  = vert_sub ? vert_sub[i] : 0u;
+        uint32_t slot = hash_cell_ex(gx, gy, gz, uvu, uvv, ndir, sid) & (tbl_cap - 1);
         while (tbl[slot].occupied &&
-               (tbl[slot].gx != gx || tbl[slot].gy != gy || tbl[slot].gz != gz)) {
+               (tbl[slot].gx != gx || tbl[slot].gy != gy || tbl[slot].gz != gz ||
+                tbl[slot].uv_u != uvu || tbl[slot].uv_v != uvv ||
+                tbl[slot].norm_dir != ndir || tbl[slot].sub_id != sid)) {
             slot = (slot + 1) & (tbl_cap - 1);
         }
         if (!tbl[slot].occupied) {
             tbl[slot].occupied = 1;
             tbl[slot].gx = gx; tbl[slot].gy = gy; tbl[slot].gz = gz;
+            tbl[slot].uv_u = uvu; tbl[slot].uv_v = uvv;
+            tbl[slot].norm_dir = ndir; tbl[slot].sub_id = sid;
             tbl[slot].out_idx = out_count++;
             tbl[slot].color = v->color;
             tbl[slot].weight = (src->has_weights && src->weights) ? src->weights[i] : (FnvPspSkinWeight){ 1, 1, 255, 0 };
@@ -586,6 +651,7 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
         tbl[slot].nx += v->nx; tbl[slot].ny += v->ny; tbl[slot].nz += v->nz;
         remap[i] = tbl[slot].out_idx;
     }
+    free(vert_sub);
 
     FnvPspVertex *nv = (FnvPspVertex *)calloc(out_count ? out_count : 1, sizeof(FnvPspVertex));
     FnvPspSkinWeight *nw = src->has_weights ? (FnvPspSkinWeight *)calloc(out_count ? out_count : 1, sizeof(FnvPspSkinWeight)) : NULL;
@@ -612,7 +678,8 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
 
     uint16_t *ni = NULL;
     uint32_t ni_count = 0;
-    pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, remap, src, &ni, &ni_count, out_subs, out_sub_n);
+    pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, remap, src,
+                         &ni, &ni_count, out_subs, out_sub_n, out_alpha_mask);
 
     free(tbl);
     free(remap);
@@ -629,7 +696,8 @@ static void decimate_mesh(const MeshAccum *src, int keep_pct,
             if (*out_w) memcpy(*out_w, src->weights, src->vert_count * sizeof(FnvPspSkinWeight));
         }
         *out_vc = src->vert_count;
-        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src, out_i, out_ic, out_subs, out_sub_n);
+        pack_submesh_indices(src->indices, src->tri_sub, src->idx_count, NULL, src,
+                             out_i, out_ic, out_subs, out_sub_n, out_alpha_mask);
         return;
     }
 
@@ -1051,7 +1119,8 @@ int nif_convert_to_pmdl(const char *nif_path,
         const char *tname = type_names[block_types[i]];
         int is_node = (tname && (strcmp(tname, "NiNode") == 0 || strcmp(tname, "BSFadeNode") == 0 ||
                                  strcmp(tname, "BSOrderedNode") == 0 || strcmp(tname, "BSMultiBoundNode") == 0 ||
-                                 strcmp(tname, "NiBillboardNode") == 0 || strcmp(tname, "NiSwitchNode") == 0));
+                                 strcmp(tname, "NiBillboardNode") == 0 || strcmp(tname, "NiSwitchNode") == 0 ||
+                                 strcmp(tname, "NiLODNode") == 0 || strcmp(tname, "BSLeafAnimNode") == 0));
         int is_geom = (tname && (strcmp(tname, "NiTriShape") == 0 || strcmp(tname, "NiTriStrips") == 0));
         if (is_node || is_geom) {
             BufReader br = { data + cursor, bsz, 0 };
@@ -1384,22 +1453,36 @@ int nif_convert_to_pmdl(const char *nif_path,
                 const NifMat4 *xfp = data_has_xform[i] ? &data_xform[i] : NULL;
 
                 char sub_tex[64];
+                uint8_t sub_is_alpha = 0;
                 snprintf(sub_tex, sizeof(sub_tex), "%.63s", default_tex);
                 int32_t sh_blk = data_shape_ref[i];
                 if (sh_blk >= 0 && (uint32_t)sh_blk < num_blocks) {
                     int found_stex = 0;
-                    for (uint8_t p = 0; p < shape_nprops[sh_blk] && !found_stex; p++) {
+                    for (uint8_t p = 0; p < shape_nprops[sh_blk]; p++) {
                         int32_t pb = shape_props[sh_blk][p];
                         if (pb < 0 || (uint32_t)pb >= num_blocks) continue;
+                        const char *ptn = type_names[block_types[pb]];
+                        /* Parse NiAlphaProperty flags (v0.16.0: bit 0=alpha blend, bit 9=alpha test) */
+                        if (ptn && strcmp(ptn, "NiAlphaProperty") == 0) {
+                            BufReader ar = { data + block_offs[pb], block_sizes[pb], 0 };
+                            uint32_t anm = 0, aext = 0, actrl = 0;
+                            uint16_t aflags = 0;
+                            if (br_u32(&ar, &anm) && br_u32(&ar, &aext) && aext <= 32u &&
+                                br_skip(&ar, (size_t)aext * 4u) && br_u32(&ar, &actrl) &&
+                                br_u16(&ar, &aflags)) {
+                                if ((aflags & 0x0201u) != 0u) sub_is_alpha = 1;
+                            }
+                            continue;
+                        }
+                        if (found_stex) continue;
                         char cand_t[128];
                         if (find_embedded_dds_path(data + block_offs[pb], block_sizes[pb], cand_t, sizeof(cand_t))) {
                             const char *tb = (strlen(cand_t) >= sizeof(sub_tex)) ? (strrchr(cand_t, '/') ? strrchr(cand_t, '/') + 1 : cand_t) : cand_t;
                             snprintf(sub_tex, sizeof(sub_tex), "%.63s", tb);
                             found_stex = 1;
-                            break;
+                            continue;
                         }
-                        /* Follow BSShaderPPLightingProperty -> BSShaderTextureSet ref (any int32 block ref pointing to BSShaderTextureSet) */
-                        const char *ptn = type_names[block_types[pb]];
+                        /* Follow BSShaderPPLightingProperty -> BSShaderTextureSet ref */
                         if (ptn && strstr(ptn, "Shader")) {
                             size_t pbsz = block_sizes[pb];
                             const uint8_t *pptr = data + block_offs[pb];
@@ -1420,7 +1503,7 @@ int nif_convert_to_pmdl(const char *nif_path,
                         }
                     }
                 }
-                uint8_t sub_id = accum_get_or_add_submesh(&accum, sub_tex);
+                uint8_t sub_id = accum_get_or_add_submesh(&accum, sub_tex, sub_is_alpha);
                 if (parse_geometry_block(data + boff, bsz, is_strips, version, user_ver, xfp,
                                          NULL, 0, sub_id, &accum, &src_v, &src_t) == 0) {
                     shapes_found++;
@@ -1463,8 +1546,9 @@ int nif_convert_to_pmdl(const char *nif_path,
                               strstr(nif_path, "head") || strstr(nif_path, "Head"))) {
             eff_keep = 95;
         }
+        uint32_t alpha_mask = 0;
         decimate_mesh(&accum, eff_keep, &out_v, &out_w, &out_vc, &out_i, &out_ic,
-                      out_subs, &out_sub_n, center, &radius);
+                      out_subs, &out_sub_n, &alpha_mask, center, &radius);
 
         FnvPspModelHeader mh;
         memset(&mh, 0, sizeof(mh));
@@ -1487,7 +1571,8 @@ int nif_convert_to_pmdl(const char *nif_path,
                    (is_char ? FNVPSP_PMDL_FLAG_CHARACTER : 0u) |
                    (baked_xforms > 0 ? FNVPSP_PMDL_FLAG_TRANSFORMED : 0u) |
                    (out_w ? FNVPSP_PMDL_FLAG_SKINNED : 0u) |
-                   ((out_sub_n > 1u) ? FNVPSP_PMDL_FLAG_MULTIMAT : 0u);
+                   ((out_sub_n > 1u) ? FNVPSP_PMDL_FLAG_MULTIMAT : 0u) |
+                   alpha_mask;
 
         if (default_tex[0]) {
             snprintf(mh.texture_name, sizeof(mh.texture_name), "%.63s", default_tex);

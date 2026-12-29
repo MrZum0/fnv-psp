@@ -600,6 +600,7 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                     bucket = 1; tag = "CREA";
                 } else if (!is_bad_part &&
                            (strstr(rel_pmdl, "outfitm") || strstr(rel_pmdl, "vault21") ||
+                            strstr(rel_pmdl, "republican_02") || strstr(rel_pmdl, "republicans/") ||
                             strstr(rel_pmdl, "courier_") || strstr(rel_pmdl, "raider_ganger") ||
                             strstr(rel_pmdl, "benny_suit") || strstr(rel_pmdl, "upperbody") ||
                             (strstr(rel_pmdl, "armor/") && strstr(rel_pmdl, "m.pmdl")))) {

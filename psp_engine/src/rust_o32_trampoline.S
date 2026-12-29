@@ -63,6 +63,7 @@ __fnv_call_rust_o32:
     FNV_RUST_THUNK fnv_rs_calc_combat_damage,   __fnv_rs_o32_calc_combat_damage
     FNV_RUST_THUNK fnv_rs_calc_vats_hit_req,    __fnv_rs_o32_calc_vats_hit_req
     FNV_RUST_THUNK fnv_rs_cull_spheres_batch,   __fnv_rs_o32_cull_spheres_batch
+    FNV_RUST_THUNK fnv_rs_cull_aabbs_frustum_batch, __fnv_rs_o32_cull_aabbs_frustum_batch
     FNV_RUST_THUNK fnv_rs_skin_pmdl_verts,      __fnv_rs_o32_skin_pmdl_verts
     FNV_RUST_THUNK fnv_rs_eval_point_req,       __fnv_rs_o32_eval_point_req
     FNV_RUST_THUNK fnv_rs_eval_terrain_grid_req,__fnv_rs_o32_eval_terrain_grid_req

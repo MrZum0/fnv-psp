@@ -556,24 +556,60 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     } else if (strstr(a->name, "RANGER GRANT") || strstr(a->name, "CENTURION")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  strstr(a->name, "GRANT")
-                 ? "Courier Six! Hoover Dam is on high alert. Are you ready to pledge your support to the NCR?"
-                 : "Ave, Courier. Caesar watches your movements across the Mojave. Will you aid the Legion?");
-        add_opt(d, "Pledge support for the Battle of Hoover Dam!",
-                "Your alliance is noted! Take these war-chest caps and report when the battle begins!", 0, 0, 1, 4, 23);
+                 ? "Courier Six! Legate Lanius is massing across Hoover Dam. Ready to decide the fate of New Vegas?"
+                 : "Ave, Courier. Caesar commands the final assault on Hoover Dam. Will you claim Vegas for the Legion?");
+        add_opt(d, "Launch Act III: Second Battle of Hoover Dam! (NCR / House)",
+                "All units to the Dam Crest! History is written today, Courier!", 0, 0, 1, 11,
+                (s->story_mask & STORY_HOUSE_CHIP) ? 2 : ((s->story_mask & STORY_YESMAN_CHIP) ? 3 : 0));
+        add_opt(d, "Claim Hoover Dam for Caesar's Legion! (Veni, Vidi, Vici)",
+                "True to Caesar! The Bull marches across Hoover Dam!", 0, 0, 1, 11, 1);
+        add_opt(d, "Pledge Act II war-chest alliance first.",
+                "Your alliance is noted! Take these war-chest caps and stand ready!", 0, 0, 1, 4, 23);
         add_opt(d, "I'm still weighing my options.", "Choose wisely, Courier.", 0, 0, 1, 0, 0);
+        return;
+    } else if (strstr(a->name, "LANIUS")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "I am Legate Lanius, Monster of the East. Speak your piece before the Dam runs red, Courier.");
+        add_opt(d, "[SPEECH 75] The East cannot hold the West. Retreat & spare your men!",
+                "Hmph... Your words carry the weight of logistics, Courier. The Legion withdraws to the East.", 1, 75, 1, 11,
+                (s->story_mask & STORY_HOUSE_CHIP) ? 2 : ((s->story_mask & STORY_YESMAN_CHIP) ? 3 : 0));
+        add_opt(d, "Draw your blade, Lanius! This ends on Hoover Dam!",
+                "Then witness the wrath of Mars!", 0, 0, 1, 5, 0);
         return;
     } else if (strstr(a->name, "BARTON")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Geckos took over Goodsprings Source! Clear them out and grab the prospector stash by the spring.");
     } else if (strstr(a->name, "JOSHUA")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "I survived because the fire inside burned brighter than the fire around me. Welcome to Zion.");
+                 "I survived because the fire inside burned brighter than the fire around me. Help us stop the White Legs in Zion.");
+        add_opt(d, "Drive back the White Legs & claim the Survivalist's Rifle!",
+                "May Zion know peace under these canyon rains. Take the Survivalist's Rifle!", 0, 0, 1, 11, 6);
+        add_opt(d, "Stay vigilant, Joshua.", "We cannot expect God to do all the work.", 0, 0, 1, 0, 0);
+        return;
     } else if (strstr(a->name, "KLEIN")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "AHA! A LOBOTOMITE WITH FUNCTIONING HAND-PENISES! WELCOME TO THE BIG EMPTY!");
+                 "AHA! A LOBOTOMITE! Defeat Dr. Mobius's X-42 Robo-Scorpion or calibrate the Sink AIs to reclaim your brain!");
+        add_opt(d, "[SCIENCE 40] Calibrate Big MT Sink AIs & claim LAER + Stealth Suit!",
+                "MAGNIFICENT SCIENCE! Your brain is restored and the LAER is yours!", 5, 40, 1, 11, 7);
+        add_opt(d, "I'll dismantle that Robo-Scorpion myself.", "FOR SCIENCE!", 0, 0, 1, 0, 0);
+        return;
     } else if (strstr(a->name, "DEAN")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
-                 "Finding the Sierra Madre isn't the hard part, partner. It's letting go.");
+                 "Finding the Sierra Madre isn't the hard part, partner. It's letting go. Disable the Collar Speaker first!");
+        add_opt(d, "Disable Bomb Collar Radio Speaker (Stop Collar Beeping!)",
+                "Quiet at last! Now breach the Sierra Madre Vault with me, partner!", 0, 0, 0, 11, 4);
+        add_opt(d, "Breach Sierra Madre Vault & haul out the 37 Gold Bars!",
+                "Jackpot! 37 Gold Bars and the Holorifle are yours! Let's get out of this Cloud!", 0, 0, 1, 11, 5);
+        add_opt(d, "Watch the Toxic Cloud, Dean.", "Always do, partner.", 0, 0, 1, 0, 0);
+        return;
+    } else if (strstr(a->name, "ULYSSES")) {
+        snprintf(d->subtitle, sizeof(d->subtitle),
+                 "Courier Six. You walked the Divide and bore the Bear and Bull. Speak before the missiles wake.");
+        add_opt(d, "[SPEECH 60] Stand down, Ulysses. Let ED-E disarm the Divide missiles.",
+                "Maybe the Old World can stay buried after all... Take Red Glare, Courier.", 1, 60, 1, 11, 9);
+        add_opt(d, "Then we fight beneath the Silo, Ulysses!",
+                "History remembers who walks away from the Divide!", 0, 0, 1, 5, 0);
+        return;
     } else {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Patrolling the Mojave almost makes you wish for a nuclear winter.");
@@ -667,6 +703,9 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         } else if (opt.action == 9) {
             uint32_t bit2 = (1u << opt.story_beat);
             quest_on_story2_beat(s, bit2);
+        } else if (opt.action == 11) {
+            uint32_t bit3 = (1u << opt.story_beat);
+            quest_on_story3_beat(s, bit3);
         } else if (opt.action == 3 && !d->has_spoken_intro) {
             d->has_spoken_intro = 1;
             fnv_award_xp(&s->player_stats, 40);

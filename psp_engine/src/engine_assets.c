@@ -388,6 +388,8 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     m->indices = idx;
     m->skin_weights = sw;
     m->has_real_skin = (sw != NULL) ? 1 : 0;
+    m->has_alpha = (mh.flags & FNVPSP_PMDL_FLAG_HAS_ALPHA) ? 1 : 0;
+    m->submesh_alpha_mask = (uint8_t)((mh.flags >> 9u) & 0xFFu);
     m->tex_slot = -1;
     m->submesh_count = (uint8_t)sub_cnt;
     for (uint32_t si = 0; si < sub_cnt; si++) {
@@ -1303,25 +1305,27 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
         world_mojave_zone_anchor(s->current_zone, &anchor_x, &anchor_z);
     }
 
-    double cx = 0.0, cz = 0.0;
+    double cx = 0.0, cy = 0.0;
     float max_abs = 0.0f;
     for (int i = 0; i < match_n; i++) {
+        /* v0.16.0 Cross-port fix (from Vita FNV gxm_renderer.cpp):
+         * Gamebryo REFR.DATA is Z-up (X=east, Y=north, Z=up)! Horizontal plane is (pos[0], pos[1]) -> PSP (x, -z)! */
         cx += local_refs[i].pos[0];
-        cz += local_refs[i].pos[2];
-        float ax = fabsf(local_refs[i].pos[0]), az = fabsf(local_refs[i].pos[2]);
+        cy += local_refs[i].pos[1];
+        float ax = fabsf(local_refs[i].pos[0]), ay = fabsf(local_refs[i].pos[1]);
         if (ax > max_abs) max_abs = ax;
-        if (az > max_abs) max_abs = az;
+        if (ay > max_abs) max_abs = ay;
     }
     float unit_scale = (max_abs > 120.0f) ? (1.0f / 64.0f) : 1.0f;
     float ox = (max_abs > 120.0f) ? (float)(cx / match_n) : 0.0f;
-    float oz = (max_abs > 120.0f) ? (float)(cz / match_n) : 0.0f;
+    float oy = (max_abs > 120.0f) ? (float)(cy / match_n) : 0.0f;
 
     int bound = 0;
     int extra_statics = 0;
     for (int i = 0; i < match_n; i++) {
         const FnvPspCellRef *cr = &local_refs[i];
-        float lx = (cr->pos[0] - ox) * unit_scale;
-        float lz = (cr->pos[2] - oz) * unit_scale;
+        float lx =  (cr->pos[0] - ox) * unit_scale;
+        float lz = -(cr->pos[1] - oy) * unit_scale;
         if (lx < -28.0f) lx = -28.0f;
         if (lx >  28.0f) lx =  28.0f;
         if (lz < -28.0f) lz = -28.0f;
@@ -1337,7 +1341,7 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
 
         if (cr->kind == FNVPSP_REF_KIND_STATIC) {
             int mslot = am_mdl[0] ? assets_load_pmdl_cached(s, am_mdl) : -1;
-            if (mslot >= 0 && !s->models[mslot].is_sliver && extra_statics < 4 && s->prop_count < MAX_PROPS) {
+            if (mslot >= 0 && !s->models[mslot].is_sliver && extra_statics < 6 && s->prop_count < MAX_PROPS) {
                 /* Keep central street clear: push retail detail statics smoothly to perimeter if near center */
                 float d2 = lx * lx + lz * lz;
                 if (d2 < 196.0f) {
@@ -1351,7 +1355,8 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
                 p->pos.x = px; p->pos.y = py; p->pos.z = pz;
                 float sc = (cr->scale > 0.35f && cr->scale < 2.2f) ? cr->scale : 1.0f;
                 p->scale.x = 2.6f * sc; p->scale.y = 2.4f * sc; p->scale.z = 2.6f * sc;
-                p->yaw = cr->rot[1];
+                /* Gamebryo intrinsic ZXY Euler yaw is -rot[2] in CCW Y-up space! */
+                p->yaw = -cr->rot[2];
                 p->color = 0xFF6A7D92u;
                 p->kind = 2;
                 p->model_idx = mslot;
@@ -1462,6 +1467,13 @@ void assets_preload_core_models(EngineState *s) {
             if (hs >= 0 && !s->models[hs].is_sliver) s->head_model_idx = hs;
         }
     }
+    /* Authentic Doc Mitchell elder face skin from retail BSA (learned from Vita FNV npc_system.cpp!) */
+    if (s->head_old_tex_slot < 0) {
+        s->head_old_tex_slot = upload_ptex_rel(s, "textures/characters/male/headhumanold.ptex", "headhumanold");
+        if (s->head_old_tex_slot < 0) {
+            s->head_old_tex_slot = upload_ptex_rel(s, "textures/characters/male/headhuman.ptex", "headhuman");
+        }
+    }
 
     static const char *const kCourierPaths[] = {
         "meshes/armor/vault21/vault21m.pmdl",
@@ -1502,6 +1514,7 @@ void assets_preload_core_models(EngineState *s) {
         "meshes/characters/benny_suit.pmdl"
     };
     static const char *const kDoctorPaths[] = {
+        "meshes/armor/republicans/republican_02.pmdl", /* Authentic Doc Mitchell Field Hand Outfit (Vita FNV!) */
         "meshes/armor/wastelanddoctor/outfitm.pmdl",
         "meshes/armor/wastelandmerchant/outfitm.pmdl",
         "meshes/armor/prewar/relaxedwearm.pmdl",
@@ -1519,7 +1532,7 @@ void assets_preload_core_models(EngineState *s) {
         "meshes/armor/combatarmor/outfitm.pmdl"
     };
     static const char *const kCourierKw[] = { "vault21", "vaultsuit", "courier", "outfitm", "wasteland" };
-    static const char *const kDocKw[]     = { "doctor", "merchant", "scientist", "prewar", "relaxed" };
+    static const char *const kDocKw[]     = { "republican_02", "doctor", "merchant", "scientist", "prewar", "relaxed" };
     static const char *const kSetKw[]     = { "settler", "wasteland", "farmer", "prospect", "cowboy" };
     static const char *const kNcrKw[]     = { "ncr", "trooper", "ranger", "combat" };
     static const char *const kRaiderKw[]  = { "powder", "raider", "leather", "prisoner", "khan", "mercenary" };
@@ -1539,8 +1552,8 @@ void assets_preload_core_models(EngineState *s) {
     /* Never blindly pick unverified random catalog slots for Doc Mitchell / Settlers / NCR / Benny!
      * Only accept verified keyword matches that pass the strict chest/shoulder width test;
      * otherwise cleanly inherit the verified full-body Courier humanoid textured per NPC archetype! */
-    int m_doc = try_load_valid_body_pmdl(s, kDoctorPaths, 4);
-    if (m_doc < 0) m_doc = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kDocKw, 5, -1, 1);
+    int m_doc = try_load_valid_body_pmdl(s, kDoctorPaths, 5);
+    if (m_doc < 0) m_doc = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kDocKw, 6, -1, 1);
     int m_set = try_load_valid_body_pmdl(s, kSettlerPaths, 4);
     if (m_set < 0) m_set = load_catalog_match(s, s->catalog.char_models, s->catalog.char_count, kSetKw, 5, -1, 1);
     int m_ncr = try_load_valid_body_pmdl(s, kNcrPaths, 3);

@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 15
+#define FNVPSP_VERSION_MINOR 16
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -101,6 +101,9 @@ typedef struct FnvPspVertex {
 #define FNVPSP_PMDL_FLAG_TRANSFORMED (1u << 6) /* NiNode scene-graph world transforms baked */
 #define FNVPSP_PMDL_FLAG_SKINNED     (1u << 7) /* Trailing FnvPspSkinWeight[vertex_count] after indices[] */
 #define FNVPSP_PMDL_FLAG_MULTIMAT    (1u << 8) /* Trailing uint32 submesh_count + FnvPspSubmesh[] */
+/* Bits 9..16: per-submesh NiAlphaProperty cutout/blend mask (100% backwards-compatible!) */
+#define FNVPSP_PMDL_FLAG_SUB_ALPHA(i) (1u << (9u + ((uint32_t)(i) & 7u)))
+#define FNVPSP_PMDL_FLAG_HAS_ALPHA   (1u << 17) /* At least one submesh or single-mat mesh uses NiAlphaProperty */
 
 /* Canonical 8-bone humanoid skin palette for PSP Allegrex VFPU 2-bone LBS skinning:
  * 0=Pelvis, 1=Torso/Spine, 2=L_Leg, 3=R_Leg, 4=L_UpperArm, 5=R_UpperArm, 6=L_Forearm, 7=R_Forearm */

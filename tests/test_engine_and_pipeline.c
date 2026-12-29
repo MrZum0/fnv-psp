@@ -168,7 +168,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
 
     assert(s.in_interior == 1);
     assert(s.current_interior == INT_DOC_MITCHELL);
-    assert(s.quest_count == 26);
+    assert(s.quest_count == 32);
     assert(FNV_SKILL_COUNT == 13);
     assert(FNV_ARMOR_COUNT == 8);
     assert(FNV_HELM_COUNT == 5);
@@ -895,8 +895,8 @@ static void test_v140_rigging_radio_companions_casino_and_26quests(void) {
     assert(s.casino.kind == CASINO_CARAVAN && s.casino.p_hand_cnt == 5);
     assert(casino_caravan_play_card(&s, 0, 0) == 0);
 
-    /* 4. All 26 Quests (12 Main + 14 Flagship Side Quests / Vaults) + Save v6 Round-Trip! */
-    assert(s.quest_count == 26);
+    /* 4. All 32 Quests (12 Main + 14 Side/Vaults + Act III & 5 DLCs) + Save Round-Trip! */
+    assert(s.quest_count == 32);
     quest_on_story2_beat(&s, STORY2_VOLARE_DONE);
     quest_on_story2_beat(&s, STORY2_STILL_DARK_DONE);
     quest_on_story2_beat(&s, STORY2_VAULT34_DONE);
@@ -914,7 +914,7 @@ static void test_v140_rigging_radio_companions_casino_and_26quests(void) {
     EngineState s2;
     engine_init_defaults(&s2);
     assert(save_read_slot(&s2, sv6) == 0);
-    assert(s2.quest_count == 26);
+    assert(s2.quest_count == 32);
     assert(s2.quests[12].completed == 1 && s2.quests[18].completed == 1);
     assert(s2.star_caps >= 5);
     assert(companion_is_active(&s2, COMP_VERONICA) && companion_is_active(&s2, COMP_REX));
@@ -1101,6 +1101,237 @@ static void test_v150_world_scale_daynight_wait_persist_and_camera(void) {
     printf("[PASS] v0.15.0 2.4km 32-Hub Mojave, Cone-Sliver Reject, 24h Day/Night, Wait, RAM+Save v7 World Memory & 3rd-Person Camera\n");
 }
 
+static void test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg(void) {
+    const char *dir = "/tmp/fnv_v160_test";
+    assert(system("mkdir -p /tmp/fnv_v160_test/meshes/flora") == 0);
+
+    /* 1. NiAlphaProperty submesh cutout flags (FNVPSP_PMDL_FLAG_SUB_ALPHA + HAS_ALPHA) */
+    const char *alpha_path = "/tmp/fnv_v160_test/meshes/flora/joshua_leaf.pmdl";
+    {
+        FnvPspVertex v[6];
+        memset(v, 0, sizeof(v));
+        v[0].x = -1; v[0].y = 0; v[0].z = 0; v[1].x = 1; v[1].y = 0; v[1].z = 0; v[2].x = 0; v[2].y = 2; v[2].z = 0;
+        v[3].x = -1; v[3].y = 0; v[3].z = 1; v[4].x = 1; v[4].y = 0; v[4].z = 1; v[5].x = 0; v[5].y = 2; v[5].z = 1;
+        uint16_t ix[6] = { 0, 1, 2, 3, 4, 5 };
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL; mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = 6; mh.index_count = 6;
+        mh.flags = FNVPSP_PMDL_FLAG_NORMALS | FNVPSP_PMDL_FLAG_MULTIMAT |
+                   FNVPSP_PMDL_FLAG_SUB_ALPHA(0) | FNVPSP_PMDL_FLAG_HAS_ALPHA;
+        uint32_t sc = 2;
+        FnvPspSubmesh subs[2];
+        memset(subs, 0, sizeof(subs));
+        subs[0].first_idx = 0; subs[0].idx_count = 3; snprintf(subs[0].texture_name, 64, "leaf_alpha.ptex");
+        subs[1].first_idx = 3; subs[1].idx_count = 3; snprintf(subs[1].texture_name, 64, "bark_solid.ptex");
+        FILE *fp = fopen(alpha_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&mh, sizeof(mh), 1, fp) == 1);
+        assert(fwrite(v, sizeof(FnvPspVertex), 6, fp) == 6);
+        assert(fwrite(ix, sizeof(uint16_t), 6, fp) == 6);
+        assert(fwrite(&sc, sizeof(uint32_t), 1, fp) == 1);
+        assert(fwrite(subs, sizeof(FnvPspSubmesh), 2, fp) == 2);
+        fclose(fp);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", dir);
+    s.mode = MODE_PLAY;
+
+    int asl = assets_load_pmdl_cached(&s, "meshes/flora/joshua_leaf.pmdl");
+    assert(asl >= 0);
+    assert(s.models[asl].has_alpha == 1);
+    assert((s.models[asl].submesh_alpha_mask & 1u) != 0);
+    assert((s.models[asl].submesh_alpha_mask & 2u) == 0);
+
+    /* 2. Gamebryo Z-up -> PSP Y-up REFR coordinate & yaw conversion (Vita FNV lesson!) */
+    engine_exit_to_exterior(&s);
+    float anchor_x = 0.0f, anchor_z = 0.0f;
+    world_mojave_zone_anchor(s.current_zone, &anchor_x, &anchor_z);
+    s.asset_map_count = 1;
+    memset(&s.asset_map[0], 0, sizeof(s.asset_map[0]));
+    s.asset_map[0].form_id = 0x00099901u;
+    snprintf(s.asset_map[0].name, sizeof(s.asset_map[0].name), "ZUP TEST TREE");
+    snprintf(s.asset_map[0].model_path, sizeof(s.asset_map[0].model_path), "meshes/flora/joshua_leaf.pmdl");
+    s.cell_ref_count = 1;
+    memset(&s.cell_refs[0], 0, sizeof(s.cell_refs[0]));
+    s.cell_refs[0].cell_form_id = 0x00088801u;
+    s.cell_refs[0].base_form_id = 0x00099901u;
+    s.cell_refs[0].kind = FNVPSP_REF_KIND_STATIC;
+    s.cell_refs[0].pos[0] = 20.0f;  /* Gamebryo X (East)  -> PSP +X = +20.0 */
+    s.cell_refs[0].pos[1] = -15.0f; /* Gamebryo Y (North) -> PSP -Z = +15.0 */
+    s.cell_refs[0].pos[2] = 99.0f;  /* Gamebryo Z (Up)    -> MUST NOT leak into PSP Z! */
+    s.cell_refs[0].rot[2] = 0.75f;  /* Gamebryo Z-rot     -> PSP yaw = -0.75 */
+    s.cell_refs[0].scale = 1.0f;
+    int before_props = s.prop_count;
+    assert(assets_populate_cell_from_pref(&s, 0x00088801u) == 1);
+    assert(s.prop_count == before_props + 1);
+    const WorldProp *zp = &s.props[before_props];
+    assert(fabsf((zp->pos.x - anchor_x) - 20.0f) < 0.05f);
+    assert(fabsf((zp->pos.z - anchor_z) - 15.0f) < 0.05f);
+    assert(fabsf(zp->yaw - (-0.75f)) < 0.01f);
+
+    /* 3. Rust 6-Plane Homogeneous AABB Frustum + 3-Tier detailGroup Batch Culling */
+    RsFrustum6 f6;
+    memset(&f6, 0, sizeof(f6));
+    f6.planes[0][0] =  1.0f; f6.planes[0][2] = -1.0f;
+    f6.planes[1][0] = -1.0f; f6.planes[1][2] = -1.0f;
+    f6.planes[2][1] =  1.0f; f6.planes[2][2] = -1.0f;
+    f6.planes[3][1] = -1.0f; f6.planes[3][2] = -1.0f;
+    f6.planes[4][2] = -1.0f; f6.planes[4][3] = -1.0f;
+    f6.planes[5][2] =  1.0f; f6.planes[5][3] = 100.0f;
+    f6.eye_x = 0.0f; f6.eye_y = 0.0f; f6.eye_z = 0.0f;
+    f6.detail_dist[0] = 90.0f;
+    f6.detail_dist[1] = 40.0f;
+    f6.detail_dist[2] = 25.0f;
+    RsAabbItem boxes[4] = {
+        { -1, -1, -15,  1,  1, -13, 0, {0,0,0} },
+        { -1, -1,  10,  1,  1,  12, 0, {0,0,0} },
+        { -1, -1, -50,  1,  1, -48, 1, {0,0,0} },
+        { -1, -1, -30,  1,  1, -28, 2, {0,0,0} }
+    };
+    uint8_t vis6[4] = { 0, 0, 0, 0 };
+    assert(fnv_rs_cull_aabbs_frustum_batch(&f6, boxes, vis6, 4) == 1u);
+    assert(vis6[0] == 1 && vis6[1] == 0 && vis6[2] == 0 && vis6[3] == 0);
+
+    /* 4. Dynamic Weather, Hardcore SLP + Stimpak HoT, Wait Sleep Recovery & DLC Hazards */
+    assert(s.weather == WEATHER_CLEAR);
+    world_cycle_weather(&s);
+    assert(s.weather == WEATHER_DUST_STORM);
+    assert(strcmp(world_weather_name(s.weather), "DUST STORM") == 0);
+
+    s.player_stats.hardcore = 1;
+    s.player_stats.hp = 100;
+    s.sleep_deprivation = 320;
+    s.stimpak_hot_rem = 0.0f;
+    assert(engine_use_stimpak(&s) == 1);
+    assert(s.stimpak_hot_rem > 20.0f);
+    InputState in;
+    memset(&in, 0, sizeof(in));
+    int hp_start = s.player_stats.hp;
+    for (int k = 0; k < 20; k++) engine_step_simulation(&s, &in, 0.1f);
+    assert(s.player_stats.hp > hp_start);
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    int slp_before = s.sleep_deprivation;
+    assert(wait_execute(&s, 8) == 0);
+    assert(s.sleep_deprivation < slp_before);
+
+    int i_sl = find_travel_cell_by_substr(&s, "Searchlight");
+    assert(i_sl >= 0 && engine_travel_to_cell(&s, i_sl) == 0);
+    int rads_before = s.player_stats.rads;
+    memset(&in, 0, sizeof(in));
+    for (int k = 0; k < 30; k++) engine_step_simulation(&s, &in, 0.1f);
+    assert(s.player_stats.rads > rads_before);
+
+    /* 5. All 5 Playable DLC Campaigns + Act III Hoover Dam + 6-Slide Ending Slideshow (32 Quests!) */
+    assert(s.quest_count == 32);
+
+    int i_dm = find_travel_cell_by_substr(&s, "Villa Piazza");
+    assert(i_dm >= 0 && engine_travel_to_cell(&s, i_dm) == 0);
+    assert(s.weather == WEATHER_SIERRA_CLOUD);
+    int spk_idx = -1;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].station_kind == 6) { spk_idx = i; break; }
+    }
+    assert(spk_idx >= 0);
+    s.player_pos = s.props[spk_idx].pos;
+    world_update_weather_and_hazards(&s, 1.5f);
+    assert(s.collar_timer > 1.0f);
+    int dean = find_actor_by_substr(&s, "DEAN");
+    assert(dean >= 0);
+    dialogue_open_for_actor(&s, dean);
+    dialogue_select_option(&s, 0);
+    dialogue_open_for_actor(&s, dean);
+    dialogue_select_option(&s, 1);
+    s.dialogue.active = 0;
+    assert((s.story_mask3 & STORY3_DM_VAULT_DONE) != 0 && s.quests[27].completed == 1);
+    assert(s.gold_bars_taken == 37);
+
+    int i_hh = find_travel_cell_by_substr(&s, "Sorrows Camp");
+    assert(i_hh >= 0 && engine_travel_to_cell(&s, i_hh) == 0);
+    assert(s.weather == WEATHER_ZION_RAIN);
+    int josh = find_actor_by_substr(&s, "JOSHUA");
+    assert(josh >= 0);
+    dialogue_open_for_actor(&s, josh);
+    dialogue_select_option(&s, 0);
+    s.dialogue.active = 0;
+    assert(s.quests[28].completed == 1);
+
+    int i_owb = find_travel_cell_by_substr(&s, "The Think Tank");
+    assert(i_owb >= 0 && engine_travel_to_cell(&s, i_owb) == 0);
+    assert(find_actor_by_substr(&s, "X-42") >= 0);
+    s.player_stats.science_skill = 55;
+    int klein = find_actor_by_substr(&s, "KLEIN");
+    assert(klein >= 0);
+    dialogue_open_for_actor(&s, klein);
+    dialogue_select_option(&s, 0);
+    s.dialogue.active = 0;
+    assert(s.quests[29].completed == 1);
+
+    int i_lr = find_travel_cell_by_substr(&s, "Hopeville Silo");
+    assert(i_lr >= 0 && engine_travel_to_cell(&s, i_lr) == 0);
+    s.player_stats.speech_skill = 80;
+    quest_on_story3_beat(&s, STORY3_LR_WARHEAD_DONE);
+    s.warheads_detonated = 2;
+    int uly = find_actor_by_substr(&s, "ULYSSES");
+    assert(uly >= 0);
+    dialogue_open_for_actor(&s, uly);
+    dialogue_select_option(&s, 0);
+    s.dialogue.active = 0;
+    assert(s.quests[30].completed == 1);
+
+    int i_dam = find_travel_cell_by_substr(&s, "Hoover Dam");
+    assert(i_dam >= 0 && engine_travel_to_cell(&s, i_dam) == 0);
+    int lanius = find_actor_by_substr(&s, "LANIUS");
+    assert(lanius >= 0);
+    dialogue_open_for_actor(&s, lanius);
+    dialogue_select_option(&s, 0);
+    s.dialogue.active = 0;
+    assert(s.quests[26].completed == 1);
+    assert(s.ending_faction == 1);
+    assert(s.ending_ui.active == 1 && s.ending_ui.slide_count == 6 && s.ending_ui.slide_idx == 0);
+    memset(&in, 0, sizeof(in));
+    in.fire_pressed = 1;
+    for (int sl_step = 0; sl_step < 6; sl_step++) ending_update(&s, &in);
+    assert(s.ending_ui.active == 0);
+    assert((s.story_mask3 & STORY3_GRA_CHALL_3) != 0);
+
+    /* 6. Runtime fnv_psp.cfg Save/Load Round-Trip + Save v8 Round-Trip! */
+    s.cfg_fov = 78.0f;
+    s.cfg_detail_dist = 2;
+    s.gfx_preset = 3;
+    s.perf_monitor = 1;
+    assert(cfg_save_runtime(&s) == 0);
+
+    EngineState s_cfg;
+    engine_init_defaults(&s_cfg);
+    snprintf(s_cfg.save_path, sizeof(s_cfg.save_path), "%s/slot0.fnvsav", dir);
+    assert(cfg_load_runtime(&s_cfg) == 0);
+    assert(fabsf(s_cfg.cfg_fov - 78.0f) < 0.1f);
+    assert(s_cfg.cfg_detail_dist == 2 && s_cfg.gfx_preset == 3 && s_cfg.perf_monitor == 1);
+
+    const char *sv8 = "/tmp/fnv_v160_test/slot_v8.fnvsav";
+    s.weather = WEATHER_DUST_STORM;
+    assert(save_write_slot(&s, sv8) == 0);
+    EngineState s_v8;
+    engine_init_defaults(&s_v8);
+    snprintf(s_v8.save_path, sizeof(s_v8.save_path), "%s/slot0.fnvsav", dir);
+    assert(save_read_slot(&s_v8, sv8) == 0);
+    assert(s_v8.quest_count == 32);
+    assert(s_v8.quests[26].completed == 1 && s_v8.quests[27].completed == 1 && s_v8.quests[30].completed == 1);
+    assert(s_v8.weather == WEATHER_DUST_STORM);
+    assert(s_v8.gold_bars_taken == 37 && s_v8.warheads_detonated == 2);
+    assert(s_v8.ending_faction == 1);
+    assert(fabsf(s_v8.cfg_fov - 78.0f) < 0.1f && s_v8.cfg_detail_dist == 2);
+
+    engine_free_assets(&s);
+    engine_free_assets(&s_cfg);
+    engine_free_assets(&s_v8);
+    printf("[PASS] v0.16.0 Cross-Port Alpha Cutouts, Z-Up REFR, 6-Plane Rust Culler, Weather/Hazards, Hardcore SLP/HoT, Act III + 5 DLCs (32 Quests), Ending Slideshow, fnv_psp.cfg & Save v8\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -1108,6 +1339,7 @@ int main(int argc, char **argv) {
     test_v135_media_engine_vfpu_skin_multimat_and_plnd();
     test_v140_rigging_radio_companions_casino_and_26quests();
     test_v150_world_scale_daynight_wait_persist_and_camera();
+    test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

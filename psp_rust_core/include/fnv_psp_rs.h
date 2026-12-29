@@ -73,6 +73,21 @@ typedef struct RsCullFrustum {
     float max_dist;
 } RsCullFrustum;
 
+/* v0.16.0: Exact 6-plane homogeneous AABB frustum + 3-tier detailGroup distance culler
+ * (inspired by fnv_decomp_psvita_port frustum_clip.h & world_streaming.h). */
+typedef struct RsAabbItem {
+    float   min_x, min_y, min_z;
+    float   max_x, max_y, max_z;
+    uint8_t detail_group; /* 0=Architecture/Terrain, 1=Clutter/Furniture/Crates, 2=Flora/Cacti */
+    uint8_t pad[3];
+} RsAabbItem;
+
+typedef struct RsFrustum6 {
+    float planes[6][4];   /* L, R, B, T, Near, Far inward-facing clip planes (a,b,c,d) */
+    float eye_x, eye_y, eye_z;
+    float detail_dist[3]; /* Max draw distance for detail_group 0, 1, 2 */
+} RsFrustum6;
+
 typedef struct RsSkinParams {
     float   min_y, span_y, cx, cz, half_x;
     uint8_t is_tpose;
@@ -142,7 +157,7 @@ typedef struct RsTerrainGridReq {
     uint8_t *out_roads;
 } RsTerrainGridReq;
 
-/* ---- Core 12 Rust FFI Entry Points (strictly 0..4 int/ptr args, int/ptr/void return) ---- */
+/* ---- Core 13 Rust FFI Entry Points (strictly 0..4 int/ptr args, int/ptr/void return) ---- */
 uint32_t    fnv_rs_backend_flags(void);
 const char *fnv_rs_backend_name(void);
 const char *fnv_rs_ammo_name(uint32_t subtype);
@@ -150,6 +165,8 @@ void        fnv_rs_calc_combat_damage(const RsCombatInput *inp, RsCombatResult *
 int32_t     fnv_rs_calc_vats_hit_req(const RsVatsInput *inp);
 uint32_t    fnv_rs_cull_spheres_batch(const RsCullFrustum *frustum, const RsSphere *spheres,
                                       uint8_t *out_vis, uint32_t count);
+uint32_t    fnv_rs_cull_aabbs_frustum_batch(const RsFrustum6 *frustum, const RsAabbItem *items,
+                                            uint8_t *out_vis, uint32_t count);
 void        fnv_rs_skin_pmdl_verts(const void *src, void *dst, uint32_t count, const RsSkinParams *params);
 void        fnv_rs_eval_point_req(const RsPointQuery *q, RsPointResult *out);
 void        fnv_rs_eval_terrain_grid_req(const RsTerrainGridReq *req);

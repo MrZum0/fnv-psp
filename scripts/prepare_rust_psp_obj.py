@@ -5,7 +5,7 @@ for safe linking behind `psp_engine/src/rust_o32_trampoline.S` in `EBOOT.PBP`.
 
 Hard safety checks (any violation aborts the build!):
   1. Zero undefined external symbols (`psp-nm -u` must be empty).
-  2. All 12 expected `__fnv_rs_o32_*` symbols present.
+  2. All 13 expected `__fnv_rs_o32_*` symbols present.
   3. Only static non-PIC MIPS relocations (`R_MIPS_26`, `R_MIPS_32`, `R_MIPS_HI16`, `R_MIPS_LO16`).
   4. Zero double-precision FPU instructions (`.d`, `ldc1`, `sdc1`, `dmfc1`, `dmtc1`).
   5. Strips LLVM's broken `.MIPS.abiflags` (just like `mipsel-sony-psp`'s built-in linker script)
@@ -29,6 +29,7 @@ REQUIRED_SYMS = {
     "__fnv_rs_o32_calc_combat_damage",
     "__fnv_rs_o32_calc_vats_hit_req",
     "__fnv_rs_o32_cull_spheres_batch",
+    "__fnv_rs_o32_cull_aabbs_frustum_batch",
     "__fnv_rs_o32_skin_pmdl_verts",
     "__fnv_rs_o32_eval_point_req",
     "__fnv_rs_o32_eval_terrain_grid_req",
@@ -139,7 +140,7 @@ def main():
             f.write(data)
 
         print(
-            f"[fnv_psp_rs audit PASS] 12/12 Rust O32 symbols, 0 undefs, 0 double-FPU ops, "
+            f"[fnv_psp_rs audit PASS] {len(REQUIRED_SYMS)}/{len(REQUIRED_SYMS)} Rust O32 symbols, 0 undefs, 0 double-FPU ops, "
             f"{reloc_count} static MIPS relocs, e_flags 0x{old_flags:08x} -> 0x{PSP_EABI32_ALLEGREX_FLAGS:08x} "
             f"-> {os.path.basename(out_obj)} ({len(data)} bytes)"
         )
