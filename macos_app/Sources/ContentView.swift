@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.17.0")
+                    Text("FNV PSP Builder v0.18.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,8 +456,10 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.17.0)",
+            SectionCard("Current Implementation Status (v0.18.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("Complete Retail Base + All 5 DLC Visual Overhaul (hcnawbRdLoY Reference Parity)", "Working (v0.18.0)", .green,
+                           "Direct visual parity pass across Base Game + all 4 Story DLCs: Art-Deco Strip Casinos (Tops, Gomorrah, Vikki & Vance w/ neon marquees, porte-cocheres & palms), Hoover Dam fluted parapet + Winged Figures + Lake Mead, shimmering animated water planes (Goodsprings Source, Virgin River + wooden Footbridge, Lake Mead, Colorado River), Dinky open toothy sniper jaw, Doc Mitchell sunbeams/wall clock/eye chart/Radiation King Radio/Fire Hose cabinet; Dead Money Spanish Villa colonnade, fountain, bell tower, casino spire, Collar Speaker (style 24), 37 Gold Bars (style 25) & Ghost People Hazmat rigs; Honest Hearts Navajo cliffs, Zion Pines, Sorrows teepee camp & Joshua Graham bandaged SLCPD rig; Old World Blues Geodesic Think Tank Dome, Tesla Coils (style 26), Atomic Mainframes (style 27) & floating Think Tank brain-in-biogel-jar trio (Dr. Klein, Dr. 0, Dr. Dala); Lonesome Road Hopeville Silo cyan strip lights, Collapsed I-15 Overpass, ICBM Warhead (style 28) & Ulysses Old World Flag Duster; 4 DLC Armors (12 total), 5 DLC 3D weapons, red [STEAL] prompt + WG/VAL tooltip, top-right Dialogue speaker plate & Pip-Boy Model 3000 bezel.")
                 roadmapRow("Gameplay Fidelity, Creature Rigs, Seamless Mojave Terrain & HUD/Dialogue Overhaul", "Working (v0.17.0)", .green,
                            "Forensic overhaul from live gameplay capture: eliminates cyan-box Deathclaws (new articulated Deathclaw, Gecko, Radscorpion, Super Mutant, Feral Ghoul, ED-E & Rex rigs), cone-body NPCs (mean-width chest check), arms-overhead firing clips (clamped .kf sampling), paddle weapons (wrist-seated firearms + star muzzle flash), desert carpet seams (dedicated height-welded outer desert skirt), purple-plinth desert cars (style 21 rusted Corvega), blocky cliffs/signs/poles (sculpted outcrops, twin-post signs, timber utility poles, wooden crosses & Joshua trees), Doc Mitchell interior arch/kitchen/IV details, live 3D Mojave Sunset + NCR Ranger Title screen, panoramic Intro skyline, FNV dialogue face-zoom & zero-overlap word-wrapped HUD.")
                 roadmapRow("Cross-Hardware FNV Port Architecture, Weather, Act III Hoover Dam & 5 DLCs", "Working (v0.16.0)", .green,
@@ -468,11 +470,11 @@ struct ContentView: View {
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.18.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.19.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.18.0 — 1:1 Full World (~187 Locations), XTEL Interiors & FaceGen", "Next (v0.18.0)", .orange,
-                           "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming/Water & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
-                roadmapRow("v0.19.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.19)", .orange,
+                roadmapRow("v0.19.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming & FaceGen", "Next (v0.19.0)", .orange,
+                           "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
+                roadmapRow("v0.20.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.20)", .orange,
                            "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing + DLC temporary companions; Mysterious Broadcast station & exact per-INFO FormID voice mapping.")
                 roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
                            "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")

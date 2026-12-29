@@ -1742,6 +1742,9 @@ void assets_bind_character_models(EngineState *s) {
             e->model_idx = s->cached_crea_slot;
         } else if (strstr(e->name, "BENNY")) {
             e->model_idx = s->cached_benny_slot;
+        } else if (strstr(e->name, "DR. KLEIN") || strstr(e->name, "DR. 0") || strstr(e->name, "DR. DALA") ||
+                   strstr(e->name, "GHOST ") || strstr(e->name, "JOSHUA GRAHAM") || strstr(e->name, "ULYSSES")) {
+            e->model_idx = -1; /* Dedicated high-detail DLC sculpted character rigs! */
         } else if (e->is_doctor || strstr(e->name, "DOC MITCHELL") || strstr(e->name, "ARCADE")) {
             e->model_idx = s->cached_doctor_slot;
         } else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER") ||
@@ -1784,13 +1787,21 @@ void assets_bind_world_models(EngineState *s) {
         }
         if (p->kind == 2 && p->label[0] == '\0' && s->cached_rock_count > 0) {
             p->model_idx = s->cached_rock_slots[ri++ % s->cached_rock_count];
-        } else if (p->kind == 3 && s->cached_flora_count > 0) {
+        } else if (p->kind == 3 && s->current_zone != ZONE_ZION && s->current_zone != ZONE_STRIP &&
+                   s->cached_flora_count > 0) {
             p->model_idx = s->cached_flora_slots[fi++ % s->cached_flora_count];
         } else if (p->kind == 0 && s->cached_arch_count > 0 && p->label[0] &&
-                   /* Bind real multi-material retail FNV .pmdl architecture across Western Mojave towns;
-                    * keep monuments, industrial shacks/bunkers/hangars & ruins using dedicated sculpted renderers! */
+                   /* v0.18.0: Bind retail .pmdl architecture across Western Mojave towns, while keeping
+                    * Strip Casinos, Hoover Dam, Industrial sites & ALL 4 Story DLC landmarks on their
+                    * dedicated authentic sculpted renderers (NEVER wooden shacks in Sierra Madre/Big MT/Strip)! */
+                   s->current_zone != ZONE_SIERRA_MADRE && s->current_zone != ZONE_ZION &&
+                   s->current_zone != ZONE_BIG_MT && s->current_zone != ZONE_DIVIDE &&
                    !strstr(p->label, "DINKY") && !strstr(p->label, "WALL") &&
                    !strstr(p->label, "MIRROR") && !strstr(p->label, "DAM CREST") &&
+                   !strstr(p->label, "TOPS CASINO") && !strstr(p->label, "GOMORRAH") &&
+                   !strstr(p->label, "VIKKI AND VANCE") && !strstr(p->label, "PAVILION") &&
+                   !strstr(p->label, "VILLA") && !strstr(p->label, "SIERRA") &&
+                   !strstr(p->label, "SORROWS") && !strstr(p->label, "THINK TANK") &&
                    !strstr(p->label, "SLOAN") && !strstr(p->label, "MINING") &&
                    !strstr(p->label, "BUNKER") && !strstr(p->label, "HANGAR") &&
                    !strstr(p->label, "RUIN") && !strstr(p->label, "TENT") &&

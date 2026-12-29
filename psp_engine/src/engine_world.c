@@ -804,6 +804,8 @@ static void build_strip_exterior(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  11.0f, 3.8f, -5.2f,  4.4f, 1.3f, 0.5f, 0.0f, 0xFF5050FFu, 7, "GOMORRAH NEON");
     add_prop(s, ax, az,  -5.5f, 0.0f,  3.5f,  0.4f, 4.2f, 0.4f, 0.0f, 0xFF60E0FFu, 7, "STRIP LAMP");
     add_prop(s, ax, az,   5.5f, 0.0f,  3.5f,  0.4f, 4.2f, 0.4f, 0.0f, 0xFF60E0FFu, 7, "STRIP LAMP");
+    add_prop(s, ax, az,  -6.4f, 0.0f, -1.5f,  0.5f, 4.8f, 0.5f, 0.0f, 0xFF3A7E44u, 3, "STRIP PALM");
+    add_prop(s, ax, az,   6.4f, 0.0f, -1.5f,  0.5f, 4.8f, 0.5f, 0.6f, 0xFF3A7E44u, 3, "STRIP PALM");
     add_prop(s, ax, az,   2.8f, 0.0f, -11.5f, 1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "STRIP SUPPLY CASE");
 
     add_actor(s, ax, az, "VICTOR (STRIP)",     0, 0, 0,  0.0f,  3.2f, 260, 14, 0.20f, 7);
@@ -828,13 +830,15 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         s->weather = WEATHER_SIERRA_CLOUD;
         s->weather_timer = 180.0f;
         s->weather_intensity = 1.0f;
-        add_prop(s, ax, az,  0.0f, 0.0f, -9.0f,  3.5f, 1.4f, 3.5f, 0.0f, 0xFF48384Cu, 0, "VILLA FOUNTAIN");
-        add_prop(s, ax, az, -9.5f, 0.0f, -14.0f, 5.0f, 9.5f, 5.0f, 0.0f, 0xFF38283Eu, 1, "SIERRA BELL TOWER");
-        add_prop(s, ax, az,  9.5f, 0.0f, -10.0f, 6.2f, 4.5f, 5.0f, 0.0f, 0xFF402C3Au, 0, "VILLA ARCADE");
-        add_prop_styled(s, ax, az, -5.2f, 0.0f, -4.5f, 0.8f, 2.1f, 0.8f, 0.0f, 0xFF3838D8u, 7, 17, INT_NONE, "COLLAR SPEAKER");
-        tag_last_prop(s, 0, 0, 6); /* station_kind=6: Dead Money Bomb Collar Speaker! */
-        add_prop_styled(s, ax, az,  6.5f, 0.0f, -6.0f, 1.6f, 1.2f, 1.2f, 0.0f, 0xFF44D4FFu, 7, 17, INT_NONE, "SIERRA VAULT GOLD");
-        tag_last_prop(s, 0, 0, 7); /* station_kind=7: 37 Gold Bars Vault Stash! */
+        /* Authentic Dead Money Spanish Villa Piazza + Tiered Fountain + Bell Tower + Looming Casino Spire! */
+        add_prop(s, ax, az,  0.0f, 0.0f, -9.0f,  4.0f, 2.2f, 4.0f, 0.0f, 0xFF52445Au, 0, "VILLA FOUNTAIN");
+        add_prop(s, ax, az, -10.5f, 0.0f, -13.5f, 4.8f, 10.5f, 4.8f, 0.0f, 0xFF42364Eu, 0, "SIERRA BELL TOWER");
+        add_prop(s, ax, az,  10.5f, 0.0f, -10.0f, 6.8f, 4.8f, 5.2f, 0.0f, 0xFF48384Cu, 0, "VILLA ARCADE");
+        add_prop(s, ax, az,   0.0f, 0.0f, -24.0f, 9.5f, 13.5f, 6.5f, 0.0f, 0xFF3E2A4Cu, 0, "SIERRA MADRE CASINO");
+        add_prop_styled(s, ax, az, -5.2f, 0.0f, -4.5f, 0.85f, 2.1f, 0.85f, 0.0f, 0xFF3838D8u, 7, 24, INT_NONE, "COLLAR SPEAKER");
+        tag_last_prop(s, 0, 0, 6); /* station_kind=6: Dead Money Wall-Mounted Bomb Collar Speaker! */
+        add_prop_styled(s, ax, az,  6.5f, 0.0f, -6.0f, 1.7f, 1.25f, 1.25f, 0.0f, 0xFF44D4FFu, 7, 25, INT_NONE, "SIERRA VAULT GOLD");
+        tag_last_prop(s, 0, 0, 7); /* station_kind=7: 37 Gold Bars Vault Pedestal! */
         add_prop(s, ax, az,  2.5f, 0.0f, -5.0f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "DEAN STASH");
         add_actor(s, ax, az, "GHOST HARVESTER", 1, 0, 0, -4.0f, -11.0f, 110, 5, 0.10f, 6);
         add_actor(s, ax, az, "GHOST TRAPPER",   1, 0, 0,  5.5f, -12.0f, 100, 4, 0.08f, 6);
@@ -843,32 +847,47 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         s->weather = WEATHER_ZION_RAIN;
         s->weather_timer = 110.0f;
         s->weather_intensity = 1.0f;
-        add_prop(s, ax, az, -11.0f, 0.0f, -10.0f, 6.5f, 8.5f, 7.0f, 0.2f, 0xFF3A5288u, 2, "ZION RED BUTTE");
-        add_prop(s, ax, az,  11.5f, 0.0f, -11.0f, 6.8f, 7.8f, 6.5f,-0.2f, 0xFF3A5288u, 2, "CANYON CLIFF");
-        add_prop(s, ax, az,   0.0f, 0.0f, -14.0f, 4.2f, 3.0f, 4.0f, 0.0f, 0xFF5C6B74u, 0, "SORROWS CAMP");
-        add_prop(s, ax, az,   3.0f, 0.0f, -5.5f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "SURVIVALIST CACHE");
+        /* Authentic Honest Hearts Zion Canyon: Red Navajo Sandstone Cliffs, Virgin River, Footbridge, Pines & Sorrows Camp! */
+        add_prop(s, ax, az, -12.5f, 0.0f, -10.5f, 7.2f, 10.5f, 7.8f,  0.18f, 0xFF3A5288u, 2, "ZION RED BUTTE");
+        add_prop(s, ax, az,  12.8f, 0.0f, -11.5f, 7.4f,  9.8f, 7.2f, -0.18f, 0xFF3A5288u, 2, "CANYON CLIFF");
+        add_prop(s, ax, az, -15.5f, 0.0f,   2.5f, 5.8f,  7.5f, 6.2f,  0.30f, 0xFF3E568Cu, 2, "ZION RED BUTTE");
+        add_prop(s, ax, az,  15.5f, 0.0f,   2.0f, 5.8f,  7.2f, 6.0f, -0.30f, 0xFF3E568Cu, 2, "CANYON CLIFF");
+        add_prop_styled(s, ax, az, 0.0f, 0.0f, -3.5f, 24.0f, 0.16f, 4.4f, 0.0f, 0xFFD2A438u, 8, 31, INT_NONE, "VIRGIN RIVER");
+        add_prop_styled(s, ax, az, 0.0f, 0.0f, -3.5f,  2.8f, 0.45f, 5.4f, 0.0f, 0xFF687E94u, 7, 32, INT_NONE, "ZION FOOTBRIDGE");
+        add_prop(s, ax, az,   0.0f, 0.0f, -13.5f, 5.4f, 3.6f, 4.8f, 0.0f, 0xFF5C6B74u, 0, "SORROWS CAMP");
+        add_prop(s, ax, az,  -6.8f, 0.0f,  -8.2f, 0.65f, 4.4f, 0.65f, 0.0f, 0xFF326E3Eu, 3, "ZION PINE");
+        add_prop(s, ax, az,   7.2f, 0.0f,  -8.8f, 0.65f, 4.8f, 0.65f, 0.5f, 0xFF326E3Eu, 3, "ZION PINE");
+        add_prop(s, ax, az,  -7.5f, 0.0f,   3.5f, 0.65f, 4.0f, 0.65f, 0.3f, 0xFF326E3Eu, 3, "ZION PINE");
+        add_prop(s, ax, az,   7.8f, 0.0f,   4.0f, 0.65f, 4.2f, 0.65f,-0.4f, 0xFF326E3Eu, 3, "ZION PINE");
+        add_prop(s, ax, az,   3.4f, 0.0f,   1.8f, 1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "SURVIVALIST CACHE");
         add_actor(s, ax, az, "JOSHUA GRAHAM",     0, 0, 0, -2.8f,  2.8f, 250, 12, 0.20f, 9);
         add_actor(s, ax, az, "WHITE LEGS SCOUT",  1, 0, 0, -4.5f, -10.5f, 95, 4, 0.08f, 6);
         add_actor(s, ax, az, "WHITE LEGS HUNTER", 1, 0, 0,  5.0f, -11.5f, 105, 5, 0.10f, 6);
     } else if (zone == ZONE_BIG_MT) {
         s->weather = WEATHER_CLEAR;
         s->weather_timer = 160.0f;
-        add_prop(s, ax, az,  0.0f, 0.0f, -14.5f,  9.0f, 6.5f, 7.5f, 0.0f, 0xFF6A5648u, 0, "THE THINK TANK DOME");
-        add_prop(s, ax, az, -10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
-        add_prop(s, ax, az,  10.0f, 0.0f, -7.5f,  2.0f, 7.5f, 2.0f, 0.0f, 0xFF885540u, 7, "TESLA PYLON");
-        add_prop(s, ax, az,  3.0f, 0.0f, -4.5f,   1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "BIG MT FOOTLOCKER");
-        add_actor(s, ax, az, "DR. KLEIN",      0, 0, 0, -2.5f,  3.2f, 200, 10, 0.18f, 8);
+        /* Authentic Old World Blues Big MT: Geodesic Think Tank Dome, Tesla Coil Pylons, Atomic Mainframes & Think Tank Trio! */
+        add_prop(s, ax, az,  0.0f, 0.0f, -15.5f, 10.5f, 7.6f, 8.8f, 0.0f, 0xFF988878u, 0, "THE THINK TANK DOME");
+        add_prop_styled(s, ax, az, -10.0f, 0.0f, -7.5f, 2.0f, 8.2f, 2.0f, 0.0f, 0xFFB08458u, 7, 26, INT_NONE, "TESLA PYLON");
+        add_prop_styled(s, ax, az,  10.0f, 0.0f, -7.5f, 2.0f, 8.2f, 2.0f, 0.0f, 0xFFB08458u, 7, 26, INT_NONE, "TESLA PYLON");
+        add_prop_styled(s, ax, az,  -6.2f, 0.0f, -2.8f, 2.2f, 2.2f, 1.1f, 0.35f, 0xFF887C68u, 7, 27, INT_NONE, "BIG MT MAINFRAME");
+        add_prop_styled(s, ax, az,   6.4f, 0.0f, -2.8f, 2.2f, 2.2f, 1.1f,-0.35f, 0xFF887C68u, 7, 27, INT_NONE, "BIG MT MAINFRAME");
+        add_prop(s, ax, az,  3.2f, 0.0f,  1.2f,   1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "BIG MT FOOTLOCKER");
+        add_actor(s, ax, az, "DR. KLEIN",      0, 0, 0,  0.0f,  2.2f, 200, 10, 0.18f, 8);
+        add_actor(s, ax, az, "DR. 0",          0, 0, 0, -3.2f,  1.4f, 180,  9, 0.16f, 8);
+        add_actor(s, ax, az, "DR. DALA",       0, 0, 0,  3.2f,  1.4f, 180,  9, 0.16f, 8);
         add_actor(s, ax, az, "LOBOTOMITE",     1, 0, 0, -4.5f, -9.5f, 105, 5, 0.10f, 6);
         add_actor(s, ax, az, "X-42 ROBOSCORP", 1, 0, 0,  5.2f, -10.5f, 180, 12, 0.18f, 9);
     } else {
         s->weather = WEATHER_DUST_STORM;
         s->weather_timer = 140.0f;
         s->weather_intensity = 1.0f;
-        add_prop(s, ax, az,  0.0f, 0.0f, -15.0f,  5.5f, 11.0f, 5.5f, 0.0f, 0xFF424852u, 1, "HOPEVILLE SILO");
-        add_prop(s, ax, az, -9.5f, 0.0f, -8.5f,   6.0f, 3.2f, 5.0f, 0.15f, 0xFF3B404Au, 2, "COLLAPSED OVERPASS");
-        add_prop(s, ax, az,  9.5f, 0.0f, -9.0f,   5.8f, 3.6f, 4.8f,-0.15f, 0xFF3B404Au, 2, "RUINED BUNKER");
-        add_prop_styled(s, ax, az, 4.2f, 0.0f, -5.5f, 1.1f, 2.4f, 1.1f, 0.0f, 0xFF3850B8u, 7, 17, INT_NONE, "DIVIDE WARHEAD");
-        tag_last_prop(s, 0, 0, 8); /* station_kind=8: Lonesome Road Nuclear Warhead! */
+        /* Authentic Lonesome Road The Divide: Corrugated Hopeville Silo w/ Cyan Strip Lights, Collapsed I-15 Overpass & ICBM Warhead! */
+        add_prop(s, ax, az,  0.0f, 0.0f, -15.5f,  6.2f, 11.5f, 6.2f, 0.0f, 0xFF4C545Eu, 1, "HOPEVILLE SILO");
+        add_prop(s, ax, az, -9.5f, 0.0f, -8.5f,   7.2f, 3.8f, 5.2f, 0.18f, 0xFF424852u, 2, "COLLAPSED OVERPASS");
+        add_prop(s, ax, az,  9.5f, 0.0f, -9.0f,   6.4f, 4.2f, 5.0f,-0.18f, 0xFF424852u, 2, "RUINED BUNKER");
+        add_prop_styled(s, ax, az, 4.2f, 0.0f, -5.5f, 1.35f, 3.2f, 1.35f, 0.0f, 0xFF3850B8u, 7, 28, INT_NONE, "DIVIDE WARHEAD");
+        tag_last_prop(s, 0, 0, 8); /* station_kind=8: Half-buried Lonesome Road ICBM Nuclear Warhead! */
         add_prop(s, ax, az, -2.8f, 0.0f, -5.0f,   1.1f, 0.9f, 1.1f, 0.0f,  0xFF3C5C7Du, 5, "COMMISSARY CACHE");
         add_actor(s, ax, az, "ED-E (DIVIDE)",   0, 0, 0, -2.2f,  3.5f, 190, 10, 0.15f, 7);
         add_actor(s, ax, az, "ULYSSES",         0, 0, 0,  0.5f, -9.0f, 260, 16, 0.22f, 10);
@@ -878,7 +897,7 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
 }
 
 static void build_goodsprings_source(EngineState *s, float ax, float az) {
-    add_prop(s, ax, az,  0.0f, 0.0f, -4.0f, 6.5f, 0.25f, 5.2f, 0.0f, 0xFF987A3Cu, 8, "SPRING WATERHOLE");
+    add_prop_styled(s, ax, az, 0.0f, 0.0f, -4.0f, 7.2f, 0.16f, 5.8f, 0.0f, 0xFFC2983Cu, 8, 31, INT_NONE, "SPRING WATERHOLE");
     add_prop(s, ax, az, -8.5f, 0.0f, -5.0f, 4.8f, 2.8f, 3.8f, 0.15f, 0xFF56708Cu, 0, "PUMP TRAILER");
     add_prop(s, ax, az,  8.5f, 0.0f,  2.0f, 3.2f, 1.5f, 2.8f,-0.25f, 0xFF6A84A2u, 2, NULL);
     add_prop(s, ax, az, -5.0f, 0.0f,  6.5f, 0.45f, 2.3f, 0.45f, 0.0f, 0xFF3E7245u, 3, NULL);
@@ -958,6 +977,7 @@ static void build_camp_searchlight(EngineState *s, float ax, float az) {
 
 static void build_cottonwood_cove(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -9.0f, 0.0f, -8.0f, 7.2f, 3.8f, 5.0f, 0.0f, 0xFF3E346Eu, 0, "LEGION HEADQUARTERS");
+    add_prop_styled(s, ax, az, 12.5f, 0.0f, -5.0f, 10.5f, 0.16f, 22.0f, 0.0f, 0xFFC2983Cu, 8, 31, INT_NONE, "COLORADO RIVER");
     add_prop(s, ax, az,  9.5f, 0.0f, -5.0f, 5.8f, 1.2f, 9.0f, 0.0f, 0xFF5E748Cu, 4, "COLORADO FERRY PIER");
     add_prop(s, ax, az,  0.0f, 0.0f, -4.0f, 1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "LEGION SUPPLY CHEST");
     add_actor(s, ax, az, "CURSOR LUCULLUS",   0, 0, 0,  4.0f,  1.5f, 175, 10, 0.14f, 8);
@@ -983,6 +1003,7 @@ static void build_forlorn_hope(EngineState *s, float ax, float az) {
 }
 
 static void build_hoover_dam(EngineState *s, float ax, float az) {
+    add_prop_styled(s, ax, az, 0.0f, 0.0f, -22.5f, 30.0f, 0.18f, 12.0f, 0.0f, 0xFFD0A038u, 8, 31, INT_NONE, "LAKE MEAD RESERVOIR");
     add_prop(s, ax, az,  0.0f, 0.0f, -15.5f, 22.0f, 11.0f, 4.2f, 0.0f, 0xFF9EA6AAu, 0, "HOOVER DAM CREST");
     add_prop(s, ax, az, -8.5f, 0.0f, -12.5f,  3.2f, 14.5f, 3.2f, 0.0f, 0xFF88949Cu, 1, "INTAKE TOWER W");
     add_prop(s, ax, az,  8.5f, 0.0f, -12.5f,  3.2f, 14.5f, 3.2f, 0.0f, 0xFF88949Cu, 1, "INTAKE TOWER E");
@@ -1148,16 +1169,19 @@ static void populate_mojave_hub(EngineState *s, int hub_idx) {
 }
 
 static void scatter_desert_perimeter(EngineState *s, float cx, float cz) {
+    int no_cactus = (s->current_zone == ZONE_SIERRA_MADRE || s->current_zone == ZONE_BIG_MT ||
+                     s->current_zone == ZONE_DIVIDE);
     for (int i = 0; i < 10 && s->prop_count < MAX_PROPS; i++) {
         float ang = (float)i * 0.628318f + 0.35f;
         float rad = 26.0f + (float)((i * 7) % 14);
         float px = cx + cosf(ang) * rad;
         float pz = cz + sinf(ang) * rad;
-        if (world_road_proximity(px, pz) != 0) continue;
-        if (i & 1) {
+        if (s->open_world_active && world_road_proximity(px, pz) != 0) continue;
+        if (no_cactus || (i & 1)) {
             add_prop(s, px, pz, 0.0f, 0.0f, 0.0f, 2.8f, 1.5f, 2.4f, ang, 0xFF54687Au, 2, NULL);
         } else {
-            add_prop(s, px, pz, 0.0f, 0.0f, 0.0f, 0.48f, 2.3f, 0.48f, ang, 0xFF3C6E42u, 3, NULL);
+            add_prop(s, px, pz, 0.0f, 0.0f, 0.0f, 0.48f, (s->current_zone == ZONE_ZION) ? 4.2f : 2.3f,
+                     0.48f, ang, 0xFF3C6E42u, 3, (s->current_zone == ZONE_ZION) ? "ZION PINE" : NULL);
         }
     }
 }
@@ -1354,6 +1378,8 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
         add_prop_styled(s, 0.0f, 0.0f, -5.6f, 0.0f,  3.6f, 2.6f, 1.1f, 0.85f, 3.14f, 0xFFA2AEBAu, 7, 23, INT_NONE, "CLINIC KITCHEN");
         add_prop_styled(s, 0.0f, 0.0f,  6.8f, 0.0f, -1.2f, 1.6f, 2.0f, 0.6f, -1.57f,0xFF32465Cu, 7, 5, INT_NONE, "MEDICINE SHELF");
         add_prop_styled(s, 0.0f, 0.0f,  5.6f, 0.0f,  3.4f, 1.6f, 0.9f, 1.6f, 0.0f,  0xFF385272u, 7, 7, INT_NONE, "DINING TABLE");
+        add_prop_styled(s, 0.0f, 0.0f, -0.55f, 0.86f, -7.25f, 0.46f, 0.34f, 0.28f, 0.15f, 0xFF425468u, 7, 29, INT_NONE, "RADIATION KING RADIO");
+        add_prop_styled(s, 0.0f, 0.0f, -7.82f, 1.15f,  2.8f, 0.22f, 0.95f, 0.78f, 1.57f, 0xFF3038B8u, 7, 30, INT_NONE, "FIRE HOSE CABINET");
         add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -1.8f, 4.8f, 0.04f, 3.8f, 0.0f, 0xFF324A6Eu, 8, 13, INT_NONE, "CLINIC RUG");
         add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -8.2f, 1.0f, 0.8f, 1.0f, 0.0f, 0xFF3E6082u, 5, "MEDICAL SAFE [EASY]");
         tag_last_prop(s, 2, 0, 0); /* Easy(25) Lockpicking Safe! */

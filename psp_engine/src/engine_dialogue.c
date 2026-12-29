@@ -582,15 +582,23 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     } else if (strstr(a->name, "JOSHUA")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "I survived because the fire inside burned brighter than the fire around me. Help us stop the White Legs in Zion.");
-        add_opt(d, "Drive back the White Legs & claim the Survivalist's Rifle!",
-                "May Zion know peace under these canyon rains. Take the Survivalist's Rifle!", 0, 0, 1, 11, 6);
+        add_opt(d, "Drive back the White Legs & claim Joshua's Armor + .45 Auto!",
+                "May Zion know peace under these canyon rains. Take A Light Shining in Darkness & my armor!", 0, 0, 1, 11, 6);
         add_opt(d, "Stay vigilant, Joshua.", "We cannot expect God to do all the work.", 0, 0, 1, 0, 0);
         return;
-    } else if (strstr(a->name, "KLEIN")) {
-        snprintf(d->subtitle, sizeof(d->subtitle),
-                 "AHA! A LOBOTOMITE! Defeat Dr. Mobius's X-42 Robo-Scorpion or calibrate the Sink AIs to reclaim your brain!");
+    } else if (strstr(a->name, "KLEIN") || strstr(a->name, "DR. 0") || strstr(a->name, "DR. DALA")) {
+        if (strstr(a->name, "DR. 0")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "IT IS ZERO - WITH A SLASH THROUGH IT! Not 'O'! Dr. Klein wants you to calibrate the Sink AIs!");
+        } else if (strstr(a->name, "DR. DALA")) {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Ooh, such fascinating teddy-bear breathing noises, little lobotomite! Help the Think Tank defeat Mobius!");
+        } else {
+            snprintf(d->subtitle, sizeof(d->subtitle),
+                     "AHA! A LOBOTOMITE! Defeat Dr. Mobius's X-42 Robo-Scorpion or calibrate the Sink AIs to reclaim your brain!");
+        }
         add_opt(d, "[SCIENCE 40] Calibrate Big MT Sink AIs & claim LAER + Stealth Suit!",
-                "MAGNIFICENT SCIENCE! Your brain is restored and the LAER is yours!", 5, 40, 1, 11, 7);
+                "MAGNIFICENT SCIENCE! Your brain is restored and the LAER + Stealth Suit Mk II are yours!", 5, 40, 1, 11, 7);
         add_opt(d, "I'll dismantle that Robo-Scorpion myself.", "FOR SCIENCE!", 0, 0, 1, 0, 0);
         return;
     } else if (strstr(a->name, "DEAN")) {
@@ -599,14 +607,14 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
         add_opt(d, "Disable Bomb Collar Radio Speaker (Stop Collar Beeping!)",
                 "Quiet at last! Now breach the Sierra Madre Vault with me, partner!", 0, 0, 0, 11, 4);
         add_opt(d, "Breach Sierra Madre Vault & haul out the 37 Gold Bars!",
-                "Jackpot! 37 Gold Bars and the Holorifle are yours! Let's get out of this Cloud!", 0, 0, 1, 11, 5);
+                "Jackpot! 37 Gold Bars, Assassin Suit & Holorifle are yours! Let's leave this Cloud!", 0, 0, 1, 11, 5);
         add_opt(d, "Watch the Toxic Cloud, Dean.", "Always do, partner.", 0, 0, 1, 0, 0);
         return;
     } else if (strstr(a->name, "ULYSSES")) {
         snprintf(d->subtitle, sizeof(d->subtitle),
                  "Courier Six. You walked the Divide and bore the Bear and Bull. Speak before the missiles wake.");
         add_opt(d, "[SPEECH 60] Stand down, Ulysses. Let ED-E disarm the Divide missiles.",
-                "Maybe the Old World can stay buried after all... Take Red Glare, Courier.", 1, 60, 1, 11, 9);
+                "Maybe the Old World can stay buried... Take Red Glare & my Duster, Courier.", 1, 60, 1, 11, 9);
         add_opt(d, "Then we fight beneath the Silo, Ulysses!",
                 "History remembers who walks away from the Divide!", 0, 0, 1, 5, 0);
         return;

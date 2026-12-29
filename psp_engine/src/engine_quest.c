@@ -890,6 +890,7 @@ void quest_on_story3_beat(EngineState *s, uint32_t story3_bit) {
     }
     if (story3_bit == STORY3_DM_VAULT_DONE && newly_set) {
         s->gold_bars_taken = 37;
+        s->player_stats.owned_armor_mask |= (1u << 8); /* Sierra Madre Assassin Suit (DT 14) */
         complete_side_q(s, 27, "Sierra Madre Vault Breached! (+37 Gold)", 650, 1850, &leveled);
         engine_unlock_weapon(s, 0x01009901u, "HOLORIFLE (DM)", "MICROFUSION CELL", 58, 22, 4, 54.0f, 0.44f, 22);
         s->story_mask3 |= STORY3_GRA_CHALL_3;
@@ -897,13 +898,16 @@ void quest_on_story3_beat(EngineState *s, uint32_t story3_bit) {
 
     /* [28] Honest Hearts: Zion Canyon */
     if (story3_bit == STORY3_HH_ZION_DONE && newly_set) {
+        s->player_stats.owned_armor_mask |= (1u << 9); /* Joshua Graham's SLCPD Armor (DT 15) */
         complete_side_q(s, 28, "Zion Canyon Secured w/ Joshua Graham!", 600, 500, &leveled);
         engine_unlock_weapon(s, 0x02009901u, "SURVIVALIST RIFLE", "5.56MM ROUNDS", 48, 20, 10, 56.0f, 0.24f, 18);
+        engine_unlock_weapon(s, 0x02009902u, "A LIGHT SHINING .45", "9MM ROUNDS", 42, 16, 6, 44.0f, 0.20f, 26);
         s->story_mask3 |= STORY3_GRA_CHALL_3;
     }
 
     /* [29] Old World Blues: Big MT */
     if (story3_bit == STORY3_OWB_MOBIUS_DONE && newly_set) {
+        s->player_stats.owned_armor_mask |= (1u << 10); /* Big MT Stealth Suit Mk II (DT 16) */
         complete_side_q(s, 29, "Big MT Think Tank & Stealth Suit Mk II!", 650, 600, &leveled);
         engine_unlock_weapon(s, 0x03009901u, "LAER (BIG MT)", "MICROFUSION CELL", 62, 20, 20, 58.0f, 0.28f, 20);
         s->story_mask3 |= STORY3_GRA_CHALL_3;
@@ -918,6 +922,7 @@ void quest_on_story3_beat(EngineState *s, uint32_t story3_bit) {
         show_quest_toast(s, "WARHEAD DETONATED", "Divide Missile Silo Cleared (+150C)");
     }
     if (story3_bit == STORY3_LR_ULYSSES_DONE && newly_set) {
+        s->player_stats.owned_armor_mask |= (1u << 11); /* Ulysses' Old World Flag Duster (DT 15) */
         complete_side_q(s, 30, "Ulysses Confronted in The Divide!", 750, 750, &leveled);
         engine_unlock_weapon(s, 0x04009901u, "RED GLARE (DIVIDE)", "FRAG GRENADE", 78, 28, 13, 62.0f, 0.42f, 15);
         s->story_mask3 |= STORY3_GRA_CHALL_3;

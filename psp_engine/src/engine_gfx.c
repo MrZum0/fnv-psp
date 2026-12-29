@@ -659,6 +659,22 @@ static int actor_is_cyberdog(const char *name) {
     return (name && strstr(name, "REX")) ? 1 : 0;
 }
 
+static int actor_is_think_tank(const char *name) {
+    return (name && (strstr(name, "DR. KLEIN") || strstr(name, "DR. 0") || strstr(name, "DR. DALA"))) ? 1 : 0;
+}
+
+static int actor_is_ghost_person(const char *name) {
+    return (name && strstr(name, "GHOST ") != NULL) ? 1 : 0;
+}
+
+static int actor_is_joshua_graham(const char *name) {
+    return (name && strstr(name, "JOSHUA GRAHAM") != NULL) ? 1 : 0;
+}
+
+static int actor_is_ulysses(const char *name) {
+    return (name && strstr(name, "ULYSSES") != NULL) ? 1 : 0;
+}
+
 static int actor_is_creature(const char *name) {
     if (!name) return 0;
     return (strstr(name, "GECKO") || strstr(name, "SCORP") || strstr(name, "DEATHCLAW") ||
@@ -760,13 +776,61 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
         return;
     }
 
+    /* v0.18.0 Distinct 3D Iconic DLC Weapon Silhouettes (Holorifle, LAER, Red Glare, A Light Shining .45, Spear/Flagstaff)! */
+    if (weapon_name && (strstr(weapon_name, "SPEAR") || strstr(weapon_name, "OLD GLORY"))) {
+        int is_flag = (strstr(weapon_name, "OLD GLORY") != NULL);
+        draw_textured_box_uv((Vec3){ bx + fx * 0.16f, by - 0.18f, bz + fz * 0.16f },
+                             (Vec3){ 0.032f, 1.38f, 0.032f }, gyaw, 0xFFB0B8C2u, s->metal_tex_slot, 1.5f);
+        if (is_flag) {
+            draw_box_local((Vec3){ bx + fx * 0.16f, by + 1.18f, bz + fz * 0.16f }, (Vec3){ 0.07f, 0.14f, 0.07f }, 0.0f, gyaw, 0xFF42B6FFu);
+            draw_box_local((Vec3){ bx + fx * 0.16f - rx * 0.14f, by + 0.86f, bz + fz * 0.16f - rz * 0.14f }, (Vec3){ 0.24f, 0.30f, 0.025f }, 0.0f, gyaw, 0xFF34429Cu);
+        } else {
+            draw_textured_box_uv((Vec3){ bx + fx * 0.16f, by + 1.16f, bz + fz * 0.16f },
+                                 (Vec3){ 0.022f, 0.32f, 0.058f }, gyaw, 0xFFE4ECF2u, s->metal_tex_slot, 1.0f);
+        }
+        return;
+    }
+    if (weapon_name && strstr(weapon_name, "RED GLARE")) {
+        /* Heavy Lonesome Road Multi-Tube Shoulder Rocket Launcher with crimson nose ring & optic */
+        draw_textured_box_uv((Vec3){ bx + fx * 0.14f, by + 0.08f, bz + fz * 0.14f },
+                             (Vec3){ 0.12f, 0.12f, 0.78f }, gyaw, 0xFF4C684Eu, s->metal_tex_slot, 1.4f);
+        draw_box_local((Vec3){ bx + fx * 0.50f, by + 0.08f, bz + fz * 0.50f }, (Vec3){ 0.14f, 0.14f, 0.09f }, 0.0f, gyaw, 0xFF3438D0u);
+        draw_box_local((Vec3){ bx + fx * 0.12f, by + 0.18f, bz + fz * 0.12f }, (Vec3){ 0.05f, 0.06f, 0.22f }, 0.0f, gyaw, 0xFF282E34u);
+        if (pose->gun_kick > 0.45f) {
+            draw_muzzle_flash_star((Vec3){ bx + fx * 0.62f, by + 0.08f, bz + fz * 0.62f }, gyaw, 0xFF3890FFu, 0.30f);
+        }
+        return;
+    }
+    if (weapon_name && strstr(weapon_name, "HOLORIFLE")) {
+        /* Dead Money Sierra Madre Holorifle: pump emitter shroud + glowing cyan crystal hologram tube! */
+        draw_textured_box_uv((Vec3){ bx - fx * 0.14f, by - 0.02f, bz - fz * 0.14f }, (Vec3){ 0.044f, 0.072f, 0.24f }, gyaw, 0xFF68788Au, s->world_tex_slot, 1.0f);
+        draw_textured_box_uv((Vec3){ bx + fx * 0.18f, by + 0.01f, bz + fz * 0.18f }, (Vec3){ 0.072f, 0.082f, 0.48f }, gyaw, 0xFF6A747Eu, s->metal_tex_slot, 1.2f);
+        draw_box_local((Vec3){ bx + fx * 0.22f, by + 0.055f, bz + fz * 0.22f }, (Vec3){ 0.042f, 0.042f, 0.32f }, 0.0f, gyaw, 0xFFF2D450u);
+        if (pose->gun_kick > 0.45f) {
+            draw_muzzle_flash_star((Vec3){ bx + fx * 0.52f, by + 0.03f, bz + fz * 0.52f }, gyaw, 0xFFF2D450u, 0.24f);
+        }
+        return;
+    }
+    if (weapon_name && strstr(weapon_name, "LAER")) {
+        /* Old World Blues Big MT LAER: sleek white-and-cobalt experimental rifle + twin glowing blue coils! */
+        draw_textured_box_uv((Vec3){ bx - fx * 0.12f, by - 0.01f, bz - fz * 0.12f }, (Vec3){ 0.046f, 0.072f, 0.24f }, gyaw, 0xFFDCE4ECu, s->metal_tex_slot, 1.0f);
+        draw_textured_box_uv((Vec3){ bx + fx * 0.22f, by + 0.01f, bz + fz * 0.22f }, (Vec3){ 0.056f, 0.068f, 0.54f }, gyaw, 0xFFE4ECF4u, s->metal_tex_slot, 1.2f);
+        draw_box_local((Vec3){ bx + fx * 0.18f, by + 0.065f, bz + fz * 0.18f }, (Vec3){ 0.068f, 0.048f, 0.08f }, 0.0f, gyaw, 0xFFE89038u);
+        draw_box_local((Vec3){ bx + fx * 0.36f, by + 0.065f, bz + fz * 0.36f }, (Vec3){ 0.068f, 0.048f, 0.08f }, 0.0f, gyaw, 0xFFE89038u);
+        if (pose->gun_kick > 0.45f) {
+            draw_muzzle_flash_star((Vec3){ bx + fx * 0.56f, by + 0.02f, bz + fz * 0.56f }, gyaw, 0xFFF2A840u, 0.25f);
+        }
+        return;
+    }
+
     int is_laser   = (weapon_name && (strstr(weapon_name, "LASER") || strstr(weapon_name, "PLASMA") || strstr(weapon_name, "LAER")));
     int is_shotgun = (weapon_name && strstr(weapon_name, "SHOTGUN"));
     int is_sniper  = (weapon_name && (strstr(weapon_name, "ANTI-MATERIEL") || strstr(weapon_name, "SNIPER")));
     int is_rifle   = is_laser || is_shotgun || is_sniper ||
                      (weapon_name && (strstr(weapon_name, "RIFLE") || strstr(weapon_name, "REPEATER") ||
-                                      strstr(weapon_name, "CARBINE") || strstr(weapon_name, "SMG")));
-    int is_maria   = (weapon_name && strstr(weapon_name, "MARIA"));
+                                      strstr(weapon_name, "CARBINE") || strstr(weapon_name, "SMG") ||
+                                      strstr(weapon_name, "MEDICINE STICK")));
+    int is_maria   = (weapon_name && (strstr(weapon_name, "MARIA") || strstr(weapon_name, "LIGHT SHINING")));
 
     float blen = is_sniper ? 0.78f : (is_rifle ? 0.58f : 0.25f);
     uint32_t body_c  = is_laser ? 0xFF6E9278u : (is_maria ? 0xFFF4F0E8u : 0xFF7A8490u);
@@ -860,6 +924,14 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
             has_hat = 1; hat_c = 0xFF2A323Au;
         } else if (strstr(actor_name, "KHAN") || strstr(actor_name, "JESSUP")) {
             has_hat = 1; hat_c = 0xFF242A38u;
+        } else if (strstr(actor_name, "LOBOTOMITE")) {
+            has_hat = 1; hat_c = 0xFF88A4C0u; has_ranger_visor = 1;
+        } else if (strstr(actor_name, "WHITE LEGS")) {
+            hair_c = 0xFF1A1818u; skin_abgr = 0xFF6878B4u;
+        } else if (strstr(actor_name, "MARKED")) {
+            hair_c = 0xFF282020u; skin_abgr = 0xFF5660A8u;
+        } else if (strstr(actor_name, "DEAN DOMINO")) {
+            hair_c = 0xFF28282Eu; skin_abgr = 0xFF727C8Au;
         }
     }
 
@@ -1039,6 +1111,146 @@ static void draw_cyberdog_rig(const EngineState *s, Vec3 pos, float yaw, const A
     /* Pointed German Shepherd ears */
     draw_box_local((Vec3){ pos.x + fx * 0.32f - rx * 0.09f, py + 0.76f, pos.z + fz * 0.32f - rz * 0.09f }, (Vec3){ 0.05f, 0.11f, 0.05f }, 0.0f, gyaw, 0xFF3E444Cu);
     draw_box_local((Vec3){ pos.x + fx * 0.32f + rx * 0.09f, py + 0.76f, pos.z + fz * 0.32f + rz * 0.09f }, (Vec3){ 0.05f, 0.11f, 0.05f }, 0.0f, gyaw, 0xFF3E444Cu);
+}
+
+/*
+ * v0.18.0 Iconic Old World Blues Floating Think Tank Brain-in-Biogel-Jar Robot Rig (hcnawbRdLoY t=61200s):
+ *  - Dr. Klein (cobalt-blue biogel dome), Dr. 0 (violet-purple dome), Dr. Dala (lime-green dome)
+ *  - Translucent biogel jar + organic brain silhouette + hovering steel thruster skirt + cyan jet flame
+ *  - 3 articulated robotic monitor arms: twin glowing cyan CRT eye displays + wide oscillating mouth screen!
+ */
+static void draw_think_tank_rig(const EngineState *s, Vec3 pos, float yaw, const char *name, uint32_t tint) {
+    float gyaw = -yaw;
+    float fx = sinf(yaw), fz = -cosf(yaw);
+    float rx = cosf(yaw), rz = sinf(yaw);
+    float bob = sinf(s->time_sec * 2.6f + pos.x * 0.7f) * 0.09f;
+    float hy = pos.y + 0.92f + bob;
+    int mtex = s->metal_tex_slot;
+
+    uint32_t jar_c = 0xFFE68838u; /* Dr. Klein: Cobalt-Blue Biogel */
+    if (name && strstr(name, "DR. 0"))    jar_c = 0xFFD456A8u; /* Dr. 0: Violet-Purple Biogel */
+    if (name && strstr(name, "DR. DALA")) jar_c = 0xFF56DC68u; /* Dr. Dala: Lime-Green Biogel */
+    if (tint != 0xFFFFFFFFu && tint != 0xFF707070u) jar_c = tint;
+
+    /* Hovering cyan propulsion cone + retro-futuristic brushed steel thruster ring */
+    float jet_h = 0.24f + 0.06f * sinf(s->time_sec * 16.0f);
+    draw_box_local((Vec3){ pos.x, hy - jet_h, pos.z }, (Vec3){ 0.22f, jet_h, 0.22f }, 0.0f, gyaw, 0xFFF4D050u);
+    draw_textured_box_uv((Vec3){ pos.x, hy, pos.z }, (Vec3){ 0.44f, 0.18f, 0.44f }, gyaw, 0xFF7A8894u, mtex, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x, hy + 0.16f, pos.z }, (Vec3){ 0.62f, 0.26f, 0.62f }, gyaw, 0xFF96A4B0u, mtex, 1.2f);
+    /* Glowing Biogel Cylinder + Pinkish Brain Core + Domed Metallic Top Cap & Antenna */
+    draw_box_local((Vec3){ pos.x, hy + 0.42f, pos.z }, (Vec3){ 0.48f, 0.56f, 0.48f }, 0.0f, gyaw, jar_c);
+    draw_box_local((Vec3){ pos.x, hy + 0.54f, pos.z }, (Vec3){ 0.28f, 0.28f, 0.28f }, 0.0f, gyaw, 0xFFB8A2E0u);
+    draw_textured_box_uv((Vec3){ pos.x, hy + 0.98f, pos.z }, (Vec3){ 0.52f, 0.12f, 0.52f }, gyaw, 0xFF8C9AA6u, mtex, 1.0f);
+    draw_box_local((Vec3){ pos.x, hy + 1.10f, pos.z }, (Vec3){ 0.05f, 0.24f, 0.05f }, 0.0f, gyaw, 0xFFC8D4DCu);
+
+    /* 3 Articulated Robotic Monitor Arms: Left Eye CRT, Right Eye CRT & Wide Central Mouth CRT! */
+    /* Left & Right upper robotic struts + tilted CRT eye screens */
+    draw_textured_box_uv((Vec3){ pos.x - rx * 0.42f + fx * 0.22f, hy + 0.58f, pos.z - rz * 0.42f + fz * 0.22f }, (Vec3){ 0.36f, 0.07f, 0.07f }, gyaw, 0xFF707E8Au, mtex, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x + rx * 0.42f + fx * 0.22f, hy + 0.58f, pos.z + rz * 0.42f + fz * 0.22f }, (Vec3){ 0.36f, 0.07f, 0.07f }, gyaw, 0xFF707E8Au, mtex, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x - rx * 0.56f + fx * 0.42f, hy + 0.56f, pos.z - rz * 0.56f + fz * 0.42f }, (Vec3){ 0.30f, 0.26f, 0.16f }, gyaw, 0xFF424E58u, mtex, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x + rx * 0.56f + fx * 0.42f, hy + 0.56f, pos.z + rz * 0.56f + fz * 0.42f }, (Vec3){ 0.30f, 0.26f, 0.16f }, gyaw, 0xFF424E58u, mtex, 1.0f);
+    /* Glowing cyan-white CRT Eye displays + pupils */
+    draw_box_local((Vec3){ pos.x - rx * 0.56f + fx * 0.51f, hy + 0.60f, pos.z - rz * 0.56f + fz * 0.51f }, (Vec3){ 0.24f, 0.18f, 0.03f }, 0.0f, gyaw, 0xFFF4EC9Cu);
+    draw_box_local((Vec3){ pos.x + rx * 0.56f + fx * 0.51f, hy + 0.60f, pos.z + rz * 0.56f + fz * 0.51f }, (Vec3){ 0.24f, 0.18f, 0.03f }, 0.0f, gyaw, 0xFFF4EC9Cu);
+    draw_box_local((Vec3){ pos.x - rx * 0.56f + fx * 0.53f, hy + 0.66f, pos.z - rz * 0.56f + fz * 0.53f }, (Vec3){ 0.07f, 0.07f, 0.02f }, 0.0f, gyaw, 0xFF282018u);
+    draw_box_local((Vec3){ pos.x + rx * 0.56f + fx * 0.53f, hy + 0.66f, pos.z + rz * 0.56f + fz * 0.53f }, (Vec3){ 0.07f, 0.07f, 0.02f }, 0.0f, gyaw, 0xFF282018u);
+
+    /* Central Wide Animated Mouth Oscilloscope CRT Monitor */
+    draw_textured_box_uv((Vec3){ pos.x + fx * 0.46f, hy + 0.14f, pos.z + fz * 0.46f }, (Vec3){ 0.52f, 0.26f, 0.16f }, gyaw, 0xFF424E58u, mtex, 1.0f);
+    draw_box_local((Vec3){ pos.x + fx * 0.55f, hy + 0.18f, pos.z + fz * 0.55f }, (Vec3){ 0.44f, 0.18f, 0.03f }, 0.0f, gyaw, 0xFF344828u);
+    float mw = 0.05f + 0.05f * fabsf(sinf(s->time_sec * 5.0f + pos.x));
+    draw_box_local((Vec3){ pos.x + fx * 0.57f, hy + 0.25f, pos.z + fz * 0.57f }, (Vec3){ 0.36f, mw, 0.02f }, 0.0f, gyaw, 0xFFF4EC88u);
+}
+
+/*
+ * v0.18.0 Dead Money Ghost Person Hazmat Suit Rig:
+ * Hunched Sierra Madre olive-brown hazmat suit, glowing emerald gas-mask goggles & Cosmic Knife Spear!
+ */
+static void draw_ghost_person_rig(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose, uint32_t tint) {
+    float gyaw = -yaw;
+    float fx = sinf(yaw), fz = -cosf(yaw);
+    float rx = cosf(yaw), rz = sinf(yaw);
+    float py = pos.y + pose->pelvis_y;
+    float drx = pose->death_tilt;
+    uint32_t suit = (tint != 0xFFFFFFFFu) ? tint : 0xFF48565Cu;
+    uint32_t dark = mul_color(suit, 0.72f);
+
+    draw_textured_box_uv((Vec3){ pos.x - rx * 0.14f, py, pos.z - rz * 0.14f }, (Vec3){ 0.17f, 0.68f, 0.19f }, gyaw, dark, s->fabric_tex_slot, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x + rx * 0.14f, py, pos.z + rz * 0.14f }, (Vec3){ 0.17f, 0.68f, 0.19f }, gyaw, dark, s->fabric_tex_slot, 1.0f);
+    draw_textured_box_uv((Vec3){ pos.x + fx * 0.06f, py + 0.66f, pos.z + fz * 0.06f }, (Vec3){ 0.48f, 0.62f, 0.30f }, gyaw, suit, s->fabric_tex_slot, 1.2f);
+    /* Rebreather hazmat backpack + hunched arms */
+    draw_textured_box_uv((Vec3){ pos.x - fx * 0.20f, py + 0.80f, pos.z - fz * 0.20f }, (Vec3){ 0.32f, 0.42f, 0.18f }, gyaw, 0xFF3A444Au, s->metal_tex_slot, 1.0f);
+    draw_box_local((Vec3){ pos.x - rx * 0.30f + fx * 0.08f, py + 0.74f, pos.z - rz * 0.30f + fz * 0.08f }, (Vec3){ 0.15f, 0.54f, 0.16f }, pose->l_arm_pitch + drx, gyaw, suit);
+    draw_box_local((Vec3){ pos.x + rx * 0.30f + fx * 0.08f, py + 0.78f, pos.z + rz * 0.30f + fz * 0.08f }, (Vec3){ 0.15f, 0.50f, 0.16f }, -0.58f + drx, gyaw, suit);
+    /* Hazmat Hood + Twin Glowing Emerald Gas-Mask Lenses + Respirator Snout! */
+    float hy = py + 1.28f + pose->head_bob;
+    draw_box_local((Vec3){ pos.x + fx * 0.12f, hy, pos.z + fz * 0.12f }, (Vec3){ 0.24f, 0.26f, 0.25f }, 0.12f, gyaw, mul_color(suit, 0.90f));
+    draw_box_local((Vec3){ pos.x + fx * 0.26f - rx * 0.055f, hy + 0.12f, pos.z + fz * 0.26f - rz * 0.055f }, (Vec3){ 0.068f, 0.058f, 0.03f }, 0.0f, gyaw, 0xFF66FF78u);
+    draw_box_local((Vec3){ pos.x + fx * 0.26f + rx * 0.055f, hy + 0.12f, pos.z + fz * 0.26f + rz * 0.055f }, (Vec3){ 0.068f, 0.058f, 0.03f }, 0.0f, gyaw, 0xFF66FF78u);
+    draw_box_local((Vec3){ pos.x + fx * 0.27f, hy + 0.04f, pos.z + fz * 0.27f }, (Vec3){ 0.10f, 0.08f, 0.08f }, 0.0f, gyaw, 0xFF283034u);
+    draw_weapon_in_hand(s, pos, yaw, py, pose, "COSMIC KNIFE SPEAR", NULL);
+}
+
+/*
+ * v0.18.0 Honest Hearts Joshua Graham ("The Burned Man") Rig:
+ * Layered white linen head bandages, SLCPD dark tactical SWAT vest, rolled white sleeves & .45 Auto Pistol!
+ */
+static void draw_joshua_graham_rig(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose, uint32_t tint) {
+    float gyaw = -yaw;
+    float fx = sinf(yaw), fz = -cosf(yaw);
+    float rx = cosf(yaw), rz = sinf(yaw);
+    float py = pos.y + pose->pelvis_y;
+    float drx = pose->death_tilt;
+    uint32_t vest = (tint != 0xFFFFFFFFu) ? tint : 0xFF342A24u;
+    uint32_t linen = 0xFFE6E2D8u;
+
+    draw_box_local((Vec3){ pos.x - rx * 0.13f, py, pos.z - rz * 0.13f }, (Vec3){ 0.17f, 0.72f, 0.19f }, pose->l_leg_pitch + drx, gyaw, 0xFF302E32u);
+    draw_box_local((Vec3){ pos.x + rx * 0.13f, py, pos.z + rz * 0.13f }, (Vec3){ 0.17f, 0.72f, 0.19f }, pose->r_leg_pitch + drx, gyaw, 0xFF302E32u);
+    /* Crisp white dress shirt torso + dark SLCPD tactical ballistic vest over chest */
+    draw_box_local((Vec3){ pos.x, py + 0.78f, pos.z }, (Vec3){ 0.44f, 0.62f, 0.25f }, pose->torso_pitch + drx, gyaw, linen);
+    draw_textured_box_uv((Vec3){ pos.x, py + 0.86f, pos.z }, (Vec3){ 0.48f, 0.48f, 0.30f }, gyaw, vest, s->fabric_tex_slot, 1.0f);
+    /* Rolled white upper sleeves + bandaged forearms! */
+    draw_box_local((Vec3){ pos.x - rx * 0.30f, py + 1.08f, pos.z - rz * 0.30f }, (Vec3){ 0.15f, 0.28f, 0.15f }, pose->l_arm_pitch + drx, gyaw, linen);
+    draw_box_local((Vec3){ pos.x - rx * 0.30f, py + 0.80f, pos.z - rz * 0.30f }, (Vec3){ 0.13f, 0.28f, 0.14f }, pose->l_arm_pitch + drx, gyaw, 0xFFD4CEBEu);
+    draw_box_local((Vec3){ pos.x + rx * 0.30f, py + 1.10f, pos.z + rz * 0.30f }, (Vec3){ 0.15f, 0.26f, 0.15f }, -0.62f + drx, gyaw, linen);
+    draw_box_local((Vec3){ pos.x + rx * 0.30f, py + 0.84f, pos.z + rz * 0.30f }, (Vec3){ 0.13f, 0.26f, 0.14f }, -0.62f + drx, gyaw, 0xFFD4CEBEu);
+    /* Iconic White Linen Bandaged Head with dark eye slit! */
+    float hy = py + 1.40f + pose->head_bob;
+    draw_textured_box_uv((Vec3){ pos.x, hy, pos.z }, (Vec3){ 0.20f, 0.24f, 0.20f }, gyaw, linen, s->fabric_tex_slot, 1.4f);
+    draw_box_local((Vec3){ pos.x + fx * 0.105f, hy + 0.12f, pos.z + fz * 0.105f }, (Vec3){ 0.14f, 0.036f, 0.02f }, 0.0f, gyaw, 0xFF1E1A18u);
+    draw_weapon_in_hand(s, pos, yaw, py, pose, "A LIGHT SHINING .45", NULL);
+}
+
+/*
+ * v0.18.0 Lonesome Road Ulysses Rig:
+ * Sleeveless charcoal Old World Flag duster coat, respirator mask, dreadlocks & Old Glory flagstaff!
+ */
+static void draw_ulysses_rig(const EngineState *s, Vec3 pos, float yaw, const ActorPose *pose, uint32_t tint) {
+    float gyaw = -yaw;
+    float fx = sinf(yaw), fz = -cosf(yaw);
+    float rx = cosf(yaw), rz = sinf(yaw);
+    float py = pos.y + pose->pelvis_y;
+    float drx = pose->death_tilt;
+    uint32_t duster = (tint != 0xFFFFFFFFu) ? tint : 0xFF282C34u;
+    uint32_t skin   = 0xFF566E8Cu;
+
+    draw_box_local((Vec3){ pos.x - rx * 0.13f, py, pos.z - rz * 0.13f }, (Vec3){ 0.17f, 0.72f, 0.19f }, pose->l_leg_pitch + drx, gyaw, 0xFF24262Au);
+    draw_box_local((Vec3){ pos.x + rx * 0.13f, py, pos.z + rz * 0.13f }, (Vec3){ 0.17f, 0.72f, 0.19f }, pose->r_leg_pitch + drx, gyaw, 0xFF24262Au);
+    /* Sweeping charcoal Old World Flag Duster coat tails + glowing stars-and-stripes back emblem! */
+    draw_textured_box_uv((Vec3){ pos.x - fx * 0.12f, py + 0.24f, pos.z - fz * 0.12f }, (Vec3){ 0.54f, 0.64f, 0.12f }, gyaw, duster, s->fabric_tex_slot, 1.2f);
+    draw_textured_box_uv((Vec3){ pos.x, py + 0.78f, pos.z }, (Vec3){ 0.46f, 0.64f, 0.27f }, gyaw, duster, s->fabric_tex_slot, 1.2f);
+    draw_box_local((Vec3){ pos.x - fx * 0.145f, py + 0.96f, pos.z - fz * 0.145f }, (Vec3){ 0.24f, 0.26f, 0.03f }, 0.0f, gyaw, 0xFF88542Cu);
+    draw_box_local((Vec3){ pos.x - fx * 0.155f, py + 1.02f, pos.z - fz * 0.155f }, (Vec3){ 0.16f, 0.14f, 0.02f }, 0.0f, gyaw, 0xFF42B6FFu);
+    /* Sleeveless muscular arms w/ forearm wraps */
+    draw_box_local((Vec3){ pos.x - rx * 0.30f, py + 0.80f, pos.z - rz * 0.30f }, (Vec3){ 0.14f, 0.54f, 0.15f }, pose->l_arm_pitch + drx, gyaw, skin);
+    draw_box_local((Vec3){ pos.x + rx * 0.30f, py + 0.84f, pos.z + rz * 0.30f }, (Vec3){ 0.14f, 0.50f, 0.15f }, -0.58f + drx, gyaw, skin);
+    /* Head + Dreadlocks + Half-Face Divide Respirator Mask! */
+    float hy = py + 1.40f + pose->head_bob;
+    draw_box_local((Vec3){ pos.x, hy + 0.02f, pos.z }, (Vec3){ 0.18f, 0.21f, 0.18f }, 0.0f, gyaw, skin);
+    draw_box_local((Vec3){ pos.x - fx * 0.06f, hy + 0.06f, pos.z - fz * 0.06f }, (Vec3){ 0.22f, 0.22f, 0.16f }, 0.0f, gyaw, 0xFF18181Cu);
+    draw_box_local((Vec3){ pos.x + fx * 0.10f, hy + 0.02f, pos.z + fz * 0.10f }, (Vec3){ 0.16f, 0.10f, 0.08f }, 0.0f, gyaw, 0xFF384048u);
+    draw_box_local((Vec3){ pos.x + fx * 0.14f, hy + 0.04f, pos.z + fz * 0.14f }, (Vec3){ 0.05f, 0.04f, 0.03f }, 0.0f, gyaw, 0xFF42A8FFu);
+    draw_weapon_in_hand(s, pos, yaw, py, pose, "OLD GLORY", NULL);
 }
 
 /*
@@ -1534,6 +1746,23 @@ static void draw_courier_armor_rig(const EngineState *s) {
         draw_box_local((Vec3){ pos.x + rx * 0.40f, py + 1.22f, pos.z + rz * 0.40f }, (Vec3){ 0.28f, 0.28f, 0.34f }, 0.0f, gyaw, 0xFF6E767Eu);
         draw_box_local((Vec3){ pos.x - fx * 0.22f, py + 0.92f, pos.z - fz * 0.22f }, (Vec3){ 0.38f, 0.48f, 0.22f }, pose->torso_pitch, gyaw, 0xFF565E66u);
         draw_box_local((Vec3){ pos.x - fx * 0.34f, py + 1.10f, pos.z - fz * 0.34f }, (Vec3){ 0.12f, 0.12f, 0.06f }, pose->torso_pitch, gyaw, 0xFF55C6FFu);
+    } else if (aid == 8) {
+        /* Dead Money Assassin Suit: stealth tactical harness + crimson Sierra Madre accent trim */
+        draw_box_local((Vec3){ pos.x, py + 0.96f, pos.z }, (Vec3){ 0.48f, 0.36f, 0.29f }, pose->torso_pitch, gyaw, 0xFF1A1C22u);
+        draw_box_local((Vec3){ pos.x, py + 1.32f, pos.z }, (Vec3){ 0.38f, 0.06f, 0.28f }, pose->torso_pitch, gyaw, 0xFF3434B8u);
+    } else if (aid == 9) {
+        /* Joshua Graham's Armor: dark SLCPD SWAT ballistic vest over crisp white rolled dress shirt! */
+        draw_box_local((Vec3){ pos.x, py + 0.88f, pos.z }, (Vec3){ 0.49f, 0.46f, 0.30f }, pose->torso_pitch, gyaw, 0xFF302620u);
+        draw_box_local((Vec3){ pos.x, py + 1.34f, pos.z }, (Vec3){ 0.34f, 0.08f, 0.27f }, pose->torso_pitch, gyaw, 0xFFEAE6DCu);
+    } else if (aid == 10) {
+        /* Old World Blues Stealth Suit Mk II: Big MT midnight-cobalt stealth weave + glowing blue spine core! */
+        draw_box_local((Vec3){ pos.x, py + 0.94f, pos.z }, (Vec3){ 0.48f, 0.44f, 0.30f }, pose->torso_pitch, gyaw, 0xFF3A2C22u);
+        draw_box_local((Vec3){ pos.x - fx * 0.16f, py + 0.98f, pos.z - fz * 0.16f }, (Vec3){ 0.10f, 0.34f, 0.04f }, pose->torso_pitch, gyaw, 0xFFF2B844u);
+    } else if (aid == 11) {
+        /* Lonesome Road Ulysses' Duster: sweeping sleeveless charcoal coat + Old World Flag back emblem! */
+        draw_box_local((Vec3){ pos.x - fx * 0.12f, py + 0.26f, pos.z - fz * 0.12f }, (Vec3){ 0.54f, 0.62f, 0.12f }, pose->l_leg_pitch * 0.22f, gyaw, 0xFF242830u);
+        draw_box_local((Vec3){ pos.x - fx * 0.15f, py + 0.96f, pos.z - fz * 0.15f }, (Vec3){ 0.24f, 0.26f, 0.03f }, pose->torso_pitch, gyaw, 0xFF88542Cu);
+        draw_box_local((Vec3){ pos.x - fx * 0.16f, py + 1.02f, pos.z - fz * 0.16f }, (Vec3){ 0.16f, 0.14f, 0.02f }, pose->torso_pitch, gyaw, 0xFF42B6FFu);
     }
 
     /* Arms */
@@ -1642,7 +1871,11 @@ static void draw_mojave_sky(const EngineState *s) {
     } else if (s->current_zone == ZONE_SIERRA_MADRE) {
         zenith = 0xFF1A1448u; mid = 0xFF281E5Cu; mesa_c = 0xFF281C4Eu;
     } else if (s->current_zone == ZONE_BIG_MT) {
-        zenith = 0xFF441810u; mid = 0xFF5C281Au; mesa_c = 0xFF40221Au;
+        /* Authentic Big MT Starlit Cobalt-Indigo Dome Sky + Glowing Saturnite Rim! */
+        zenith = 0xFF441810u; mid = 0xFF662E1Cu; mesa_c = 0xFF704224u;
+    } else if (s->current_zone == ZONE_DIVIDE) {
+        /* Apocalyptic Bruised Crimson-Charcoal Lonesome Road Ash Sky! */
+        zenith = 0xFF201C2Eu; mid = 0xFF342E48u; mesa_c = 0xFF2A2A3Au;
     }
     if (s->vats.active) {
         zenith = 0xFF244026u; mid = 0xFF345636u; mesa_c = 0xFF2C482Eu;
@@ -1721,22 +1954,23 @@ static void draw_mojave_sky(const EngineState *s) {
             draw_box_local((Vec3){ sx, sy, sz }, (Vec3){ 12.0f, 12.0f, 12.0f }, 0.0f, 0.4f, halo_c);
             draw_box_local((Vec3){ sx, sy + 1.0f, sz - 1.0f }, (Vec3){ 7.2f, 7.2f, 7.2f }, 0.0f, 0.8f, 0xFFEAFAFFu);
         }
-        if (dl.star_alpha > 0.15f) {
+        if (dl.star_alpha > 0.15f || s->current_zone == ZONE_BIG_MT) {
+            float sa_eff = (s->current_zone == ZONE_BIG_MT) ? 0.95f : dl.star_alpha;
             /* Mojave Moon rising at dusk & crossing the starry night sky */
             float nh = (h >= 19.0f) ? (h - 19.0f) : (h + 5.0f);
             float m_ang = (nh / 11.0f) * 3.1415926f;
             float mx = s->player_pos.x + cosf(m_ang) * 105.0f;
             float my = 14.0f + sinf(m_ang) * 66.0f;
             float mz = s->player_pos.z - 52.0f;
-            uint32_t moon_c = mul_color(0xFFEAECE8u, 0.55f + 0.45f * dl.star_alpha);
+            uint32_t moon_c = mul_color(0xFFEAECE8u, 0.55f + 0.45f * sa_eff);
             draw_box_local((Vec3){ mx, my, mz }, (Vec3){ 7.5f, 7.5f, 7.5f }, 0.0f, 0.25f, moon_c);
-            /* 24 crisp desert stars twinkling across upper sky dome */
+            /* 24 crisp desert / Big MT crater stars twinkling across upper sky dome */
             for (int st = 0; st < 24; st++) {
                 float sa = (float)st * 0.2618f + 0.17f;
                 float el = 34.0f + (float)((st * 19) % 44);
                 float sr = 128.0f - el * 0.45f;
                 float tw = 0.65f + 0.35f * sinf(s->time_sec * 2.4f + (float)st * 1.7f);
-                uint32_t sc_col = mul_color(0xFFE8EEF8u, dl.star_alpha * tw);
+                uint32_t sc_col = mul_color((s->current_zone == ZONE_BIG_MT) ? 0xFFF8E8C8u : 0xFFE8EEF8u, sa_eff * tw);
                 draw_box_local((Vec3){ s->player_pos.x + cosf(sa) * sr, el, s->player_pos.z + sinf(sa) * sr },
                                (Vec3){ 1.15f, 1.15f, 1.15f }, 0.0f, sa, sc_col);
             }
@@ -1910,9 +2144,19 @@ static void draw_interior_room_shell(const EngineState *s) {
         draw_box_local((Vec3){  2.2f, 1.70f, z0 + 0.09f }, (Vec3){ 0.74f, 0.94f, 0.03f }, 0.0f, 0.0f, 0xFFD8E4E0u);
         draw_textured_box_uv((Vec3){ -2.6f, 1.58f, z1 - 0.06f }, (Vec3){ 1.35f, 0.95f, 0.06f }, 0.0f, 0xFF5A6E82u, s->world_tex_slot, 1.0f);
         draw_box_local((Vec3){ -2.6f, 1.68f, z1 - 0.09f }, (Vec3){ 1.14f, 0.74f, 0.03f }, 0.0f, 0.0f, 0xFF8AA8C0u);
+        /* Authentic Doc Mitchell Clinic Wall Clock & Snellen Eye Chart (hcnawbRdLoY t=420s!) */
+        draw_box_local((Vec3){ 0.0f, 2.24f, z0 + 0.07f }, (Vec3){ 0.46f, 0.46f, 0.06f }, 0.0f, 0.0f, 0xFF424E5Au);
+        draw_box_local((Vec3){ 0.0f, 2.28f, z0 + 0.105f }, (Vec3){ 0.36f, 0.36f, 0.02f }, 0.0f, 0.0f, 0xFFEAE6DCu);
+        draw_box_local((Vec3){ 0.0f, 2.45f, z0 + 0.12f }, (Vec3){ 0.03f, 0.14f, 0.02f }, 0.0f, 0.0f, 0xFF181818u);
+        draw_box_local((Vec3){ 0.05f, 2.45f, z0 + 0.12f }, (Vec3){ 0.11f, 0.03f, 0.02f }, 0.0f, 0.0f, 0xFF181818u);
+        /* Snellen Eye Chart on East Partition Wall */
+        draw_box_local((Vec3){ 5.2f, 1.55f, -3.52f }, (Vec3){ 0.66f, 0.92f, 0.04f }, 0.0f, 0.0f, 0xFFEAE8E0u);
+        draw_box_local((Vec3){ 5.2f, 2.20f, -3.49f }, (Vec3){ 0.24f, 0.16f, 0.02f }, 0.0f, 0.0f, 0xFF202020u);
+        draw_box_local((Vec3){ 5.2f, 1.98f, -3.49f }, (Vec3){ 0.42f, 0.07f, 0.02f }, 0.0f, 0.0f, 0xFF303030u);
+        draw_box_local((Vec3){ 5.2f, 1.80f, -3.49f }, (Vec3){ 0.48f, 0.05f, 0.02f }, 0.0f, 0.0f, 0xFF404040u);
     }
 
-    /* 5. Framed Mojave Sunlight Windows on West & East Walls (textured wood frames + time-of-day glow!) */
+    /* 5. Framed Mojave Sunlight Windows on West & East Walls (slatted blinds + sunlit floor patches!) */
     if (s->current_interior == INT_DOC_MITCHELL || s->current_interior == INT_SALOON) {
         MojaveDayLight idl;
         eval_mojave_daylight(s, &idl);
@@ -1928,6 +2172,11 @@ static void draw_interior_room_shell(const EngineState *s) {
             draw_box_local((Vec3){ x1 - 0.08f, 1.47f, win_z[w] }, (Vec3){ 0.06f, 1.06f, 1.50f }, 0.0f, 0.0f, pane_c);
             draw_textured_box_uv((Vec3){ x1 - 0.10f, 1.98f, win_z[w] }, (Vec3){ 0.05f, 0.06f, 1.55f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
             draw_textured_box_uv((Vec3){ x1 - 0.10f, 1.45f, win_z[w] }, (Vec3){ 0.05f, 1.10f, 0.06f }, 0.0f, 0xFF708294u, s->world_tex_slot, 1.0f);
+            /* Warm sunlit daylight floor patch beneath slatted windows during Mojave daytime! */
+            if (idl.star_alpha < 0.4f) {
+                draw_box_local((Vec3){ x0 + 1.45f, 0.008f, win_z[w] }, (Vec3){ 1.95f, 0.01f, 1.45f }, 0.0f, 0.0f, 0xFFD4E6F6u);
+                draw_box_local((Vec3){ x1 - 1.45f, 0.008f, win_z[w] }, (Vec3){ 1.95f, 0.01f, 1.45f }, 0.0f, 0.0f, 0xFFD4E6F6u);
+            }
         }
     }
 }
@@ -2027,8 +2276,9 @@ static void draw_desert_ground(const EngineState *s) {
     uint32_t sand_tint = mul_color(0xFFE6F4FFu, gdl.world_shade);
     if (s->current_zone == ZONE_STRIP)             sand_tint = mul_color(0xFF9E9CA4u, gdl.world_shade);
     else if (s->current_zone == ZONE_SIERRA_MADRE) sand_tint = 0xFF9484A0u;
-    else if (s->current_zone == ZONE_ZION)         sand_tint = mul_color(0xFFB4CEF0u, gdl.world_shade);
+    else if (s->current_zone == ZONE_ZION)         sand_tint = mul_color(0xFFA8C2ECu, gdl.world_shade);
     else if (s->current_zone == ZONE_BIG_MT)       sand_tint = 0xFFA49CA8u;
+    else if (s->current_zone == ZONE_DIVIDE)       sand_tint = 0xFF7C767Au;
 
     /* 4-Layer Mojave Terrain Splatting (Sand, Harmonized Scrub Wash, Canyon Rock, Asphalt Highway + Centerline!)
      * PLUS dedicated non-starving Seamless Outer Desert Skirt (fixes floating dark square carpet!) */
@@ -2517,6 +2767,297 @@ static void draw_industrial_building(const EngineState *s, const WorldProp *p) {
     draw_sub_box(p->pos, p->yaw, 0.0f, 2.58f, d * 0.50f + 0.14f, 0.55f, 0.14f, 0.16f, 0xFF88E4FFu);
 }
 
+/*
+ * ============================================================================
+ * v0.18.0 AUTHENTIC BASE GAME + ALL 5 DLC LANDMARKS, WATER & TREES
+ * Modeled directly on retail Fallout: New Vegas + All DLCs (hcnawbRdLoY)!
+ * ============================================================================
+ */
+
+/* Shimmering Turquoise Water Plane (Goodsprings Source, Zion Virgin River, Lake Mead, Colorado River!) */
+static void draw_water_plane(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, d = p->scale.z;
+    MojaveDayLight wdl;
+    eval_mojave_daylight(s, &wdl);
+    uint32_t deep_c = mul_color(0xFFB8882Cu, wdl.world_shade);
+    uint32_t foam_c = mul_color(0xFFE6D48Cu, wdl.world_shade);
+    /* Sandy/rocky river shore bed rim */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.00f, 0.0f, w + 0.85f, 0.06f, d + 0.85f, mul_color(0xFF9EA8B4u, wdl.world_shade), s->rock_tex_slot, 3.0f);
+    /* Shimmering turquoise water surface */
+    draw_sub_box(p->pos, p->yaw, 0.0f, 0.06f, 0.0f, w, 0.08f, d, deep_c);
+    /* Animated sunlit water ripples drifting across surface */
+    for (int ri = -2; ri <= 2; ri++) {
+        float drift = fmodf(s->time_sec * 0.65f + (float)(ri + 2) * 0.9f, d * 0.78f) - d * 0.39f;
+        float rx_off = (float)ri * (w * 0.17f);
+        draw_sub_box(p->pos, p->yaw, rx_off, 0.145f, drift, w * 0.16f, 0.015f, 0.18f, foam_c);
+    }
+}
+
+/* Rustic Wooden Sorrows Footbridge spanning Zion Canyon's Virgin River */
+static void draw_zion_footbridge(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, d = p->scale.z;
+    int wtex = s->world_tex_slot;
+    uint32_t plank_c = 0xFF9CB2C8u;
+    uint32_t rail_c  = 0xFF788EA4u;
+    /* Stone shore abutments + arched timber deck */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, -d * 0.48f, w + 0.4f, 0.36f, 0.65f, 0xFF8CA4C4u, s->rock_tex_slot, 1.2f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f,  d * 0.48f, w + 0.4f, 0.36f, 0.65f, 0xFF8CA4C4u, s->rock_tex_slot, 1.2f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.24f, 0.0f, w, 0.16f, d, plank_c, wtex, 2.5f);
+    /* Timber side posts & handrails */
+    for (int pz = -2; pz <= 2; pz++) {
+        float z = (float)pz * (d * 0.22f);
+        draw_sub_tex_box(p->pos, p->yaw, -w * 0.46f, 0.38f, z, 0.14f, 0.88f, 0.14f, rail_c, wtex, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw,  w * 0.46f, 0.38f, z, 0.14f, 0.88f, 0.14f, rail_c, wtex, 1.0f);
+    }
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.46f, 1.18f, 0.0f, 0.14f, 0.12f, d * 0.94f, rail_c, wtex, 2.0f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.46f, 1.18f, 0.0f, 0.14f, 0.12f, d * 0.94f, rail_c, wtex, 2.0f);
+}
+
+/* Lush Multi-Tiered Honest Hearts Zion Canyon Pine Tree */
+static void draw_zion_pine(const EngineState *s, const WorldProp *p) {
+    float h = (p->scale.y > 1.5f) ? p->scale.y : 4.2f;
+    int wtex = s->world_tex_slot;
+    int ctex = s->cactus_tex_slot;
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.38f, h * 0.42f, 0.38f, 0xFF6A7E92u, wtex, 1.2f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.28f, 0.0f, 2.35f, h * 0.28f, 2.35f, 0xFF66B470u, ctex, 2.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.52f, 0.0f, 1.75f, h * 0.26f, 1.75f, 0xFF72C27Cu, ctex, 1.8f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.74f, 0.0f, 1.05f, h * 0.24f, 1.05f, 0xFF82D28Cu, ctex, 1.4f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.94f, 0.0f, 0.42f, h * 0.14f, 0.42f, 0xFF90DC98u, ctex, 1.0f);
+}
+
+/* New Vegas Strip Desert Fan-Palm Tree */
+static void draw_strip_palm(const EngineState *s, const WorldProp *p) {
+    float h = (p->scale.y > 2.0f) ? p->scale.y : 4.8f;
+    int wtex = s->world_tex_slot;
+    int ctex = s->cactus_tex_slot;
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.32f, h, 0.32f, 0xFF8E9EACu, wtex, 2.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h - 0.25f, 0.0f, 2.65f, 0.26f, 0.55f, 0xFF70BA78u, ctex, 1.4f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h - 0.25f, 0.0f, 0.55f, 0.26f, 2.65f, 0xFF70BA78u, ctex, 1.4f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.02f, 0.0f, 1.65f, 0.32f, 1.65f, 0xFF84CA8Cu, ctex, 1.2f);
+}
+
+/* Iconic Art-Deco New Vegas Strip Casino (The Tops, Gomorrah, Vikki & Vance — NEVER wooden shacks!) */
+static void draw_strip_casino(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int is_gom = (p->label[0] && strstr(p->label, "GOMORRAH") != NULL);
+    int is_vv  = (p->label[0] && strstr(p->label, "VIKKI") != NULL);
+    int ptex = s->plaster_tex_slot;
+    int mtex = s->metal_tex_slot;
+
+    uint32_t wall_c = is_gom ? 0xFF6E5088u : (is_vv ? 0xFF7A6A9Cu : 0xFFC2C8CEu);
+    uint32_t trim_c = is_gom ? 0xFF44305Au : (is_vv ? 0xFF52446Cu : 0xFF3E4852u);
+    uint32_t neon_a = is_gom ? 0xFF6858FFu : (is_vv ? 0xFF42B6FFu : 0xFF42D8FFu);
+    uint32_t neon_b = is_gom ? 0xFFE868FFu : (is_vv ? 0xFF4848FFu : 0xFF68F0FFu);
+    int pulse = (((int)(s->time_sec * 3.0f)) & 1);
+
+    /* Marble plinth + main Art-Deco tower body + stepped penthouse crown */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w + 0.5f, 0.42f, d + 0.5f, 0xFF9EA6B0u, s->rock_tex_slot, 2.0f);
+    draw_textured_box_uv((Vec3){ p->pos.x, p->pos.y + 0.40f, p->pos.z }, (Vec3){ w, h - 0.40f, d }, p->yaw, wall_c, ptex, 2.4f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h, 0.0f, w * 0.78f, 1.15f, d * 0.78f, mul_color(wall_c, 0.92f), ptex, 1.8f);
+    /* Fluted Art-Deco corner & front pilasters */
+    for (int px = -1; px <= 1; px += 2) {
+        draw_sub_tex_box(p->pos, p->yaw, (float)px * w * 0.48f, 0.40f, d * 0.50f, 0.46f, h + 0.35f, 0.46f, trim_c, mtex, 1.4f);
+        draw_sub_box(p->pos, p->yaw, (float)px * w * 0.48f, 0.60f, d * 0.53f, 0.10f, h - 0.40f, 0.08f, pulse ? neon_a : neon_b);
+    }
+    /* Illuminated upper casino hotel window grid */
+    for (int wy = 0; wy < 2; wy++) {
+        for (int wx = -1; wx <= 1; wx++) {
+            draw_sub_box(p->pos, p->yaw, (float)wx * (w * 0.24f), h * 0.50f + (float)wy * 1.25f, d * 0.51f, 1.15f, 0.78f, 0.06f, 0xFF88DCFFu);
+        }
+    }
+    /* Glowing Golden Porte-Cochere Entrance Canopy + Vertical Neon Sign Pylon! */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 2.75f, d * 0.50f + 1.15f, w * 0.62f, 0.34f, 2.35f, trim_c, mtex, 1.5f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, 2.70f, d * 0.50f + 1.15f, w * 0.56f, 0.08f, 2.15f, 0xFF88E8FFu);
+    draw_sub_box(p->pos, p->yaw, 0.0f, 3.09f, d * 0.50f + 2.30f, w * 0.60f, 0.14f, 0.12f, neon_a);
+    /* Towering Vertical Strip Neon Marquee Pylon */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h + 0.85f, d * 0.42f, 1.45f, 3.85f, 0.52f, trim_c, mtex, 1.2f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h + 1.15f, d * 0.46f, 1.15f, 3.25f, 0.12f, pulse ? neon_b : neon_a);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h + 4.70f, d * 0.42f, 0.24f, 1.45f, 0.24f, 0xFFFFFFFFu);
+}
+
+/* Iconic Art-Deco Hoover Dam Crest, Buttress Ribs, Winged Figures of the Republic & NCR/Legion Banners! */
+static void draw_hoover_dam_monument(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int ptex = s->plaster_tex_slot;
+    int mtex = s->metal_tex_slot;
+    /* Sweeping concrete dam wall + roadway parapet + fluted Art-Deco buttresses */
+    draw_textured_box_uv(p->pos, (Vec3){ w, h, d }, p->yaw, 0xFFD4DADCu, ptex, 3.5f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h, 0.0f, w + 0.4f, 0.65f, d + 0.55f, 0xFFC2C8CCu, ptex, 3.0f);
+    for (int bi = -3; bi <= 3; bi++) {
+        float bx = (float)bi * (w * 0.135f);
+        draw_sub_tex_box(p->pos, p->yaw, bx, 0.0f, d * 0.52f, 0.95f, h + 0.85f, 0.65f, 0xFFB8C0C6u, ptex, 2.0f);
+    }
+    /* Twin Bronze Winged Figures of the Republic Pedestal Statues flanking crest */
+    for (int side = -1; side <= 1; side += 2) {
+        float sx = (float)side * 4.4f;
+        draw_sub_tex_box(p->pos, p->yaw, sx, 0.0f, d * 0.55f + 1.2f, 1.85f, 1.45f, 1.45f, 0xFFA4AAB0u, s->rock_tex_slot, 1.2f);
+        draw_sub_tex_box(p->pos, p->yaw, sx, 1.45f, d * 0.55f + 1.2f, 0.55f, 2.65f, 0.55f, 0xFF426A8Eu, mtex, 1.0f);
+        draw_sub_box(p->pos, p->yaw, sx, 2.45f, d * 0.55f + 1.05f, 1.95f, 1.85f, 0.14f, 0xFF4E78A0u);
+    }
+    /* NCR (West) & Legion (East) Battle Banners + Floodlights */
+    draw_sub_box(p->pos, p->yaw, -7.2f, 0.0f, d * 0.55f + 0.8f, 0.12f, 5.2f, 0.12f, 0xFF88929Au);
+    draw_sub_box(p->pos, p->yaw, -6.4f, 3.6f, d * 0.55f + 0.8f, 1.55f, 1.15f, 0.06f, 0xFF56B2D8u);
+    draw_sub_box(p->pos, p->yaw,  7.2f, 0.0f, d * 0.55f + 0.8f, 0.12f, 5.2f, 0.12f, 0xFF88929Au);
+    draw_sub_box(p->pos, p->yaw,  6.4f, 3.6f, d * 0.55f + 0.8f, 1.55f, 1.15f, 0.06f, 0xFF3434C0u);
+}
+
+/* Iconic Novac Dinky the T-Rex Snarling Open Jaw Balcony & Glowing Eyes */
+static void draw_dinky_mouth(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int ctex = s->cactus_tex_slot;
+    /* Upper snout & skull + glowing amber eyes */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.45f, 0.0f, w, h * 0.55f, d, 0xFF9ED49Cu, ctex, 1.4f);
+    draw_sub_box(p->pos, p->yaw, -w * 0.48f, h * 0.72f, -d * 0.12f, 0.18f, 0.34f, 0.34f, 0xFF55E0FFu);
+    draw_sub_box(p->pos, p->yaw,  w * 0.48f, h * 0.72f, -d * 0.12f, 0.18f, 0.34f, 0.34f, 0xFF55E0FFu);
+    /* Lower jaw balcony floor + dark open sniper interior */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.15f, w * 0.92f, h * 0.24f, d * 0.95f, 0xFF84BA82u, ctex, 1.2f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.24f, -0.35f, w * 0.72f, h * 0.26f, d * 0.58f, 0xFF1A221Cu);
+    /* Crisp white concrete T-Rex teeth lining the jaw! */
+    for (int ti = -2; ti <= 2; ti++) {
+        float tx = (float)ti * (w * 0.18f);
+        draw_sub_box(p->pos, p->yaw, tx, h * 0.34f, d * 0.46f, 0.14f, 0.24f, 0.12f, 0xFFF0ECE2u);
+        draw_sub_box(p->pos, p->yaw, tx, h * 0.18f, d * 0.46f, 0.14f, 0.18f, 0.12f, 0xFFF0ECE2u);
+    }
+}
+
+/*
+ * v0.18.0 Dead Money Spanish Mediterranean Sierra Madre Architecture:
+ * Villa Courtyard Fountain, Terracotta Colonnade Arcade, Belfry Bell Tower & Looming Crimson Casino!
+ */
+static void draw_sierra_villa_arch(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int ptex = s->plaster_tex_slot;
+    int rtex = s->rock_tex_slot;
+    int mtex = s->metal_tex_slot;
+    uint32_t stucco = 0xFF72668Cu; /* Weathered Mediterranean terracotta stucco under red Cloud */
+    uint32_t tile_c = 0xFF423A78u; /* Dark crimson clay barrel-tile eaves */
+    uint32_t iron_c = 0xFF28262Eu;
+
+    if (p->label[0] && strstr(p->label, "FOUNTAIN")) {
+        /* Multi-Tiered Stone Villa Piazza Courtyard Fountain with dark Cloud water basin! */
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w, 0.58f, d, 0xFF8C8494u, rtex, 2.0f);
+        draw_sub_box(p->pos, p->yaw, 0.0f, 0.54f, 0.0f, w * 0.82f, 0.08f, d * 0.82f, 0xFF482C46u);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.58f, 0.0f, 0.82f, 1.35f, 0.82f, 0xFF9A90A0u, rtex, 1.2f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 1.65f, 0.0f, 2.10f, 0.28f, 2.10f, 0xFF8C8494u, rtex, 1.4f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 1.92f, 0.0f, 0.52f, 0.78f, 0.52f, 0xFFA49AA8u, rtex, 1.0f);
+        draw_sub_box(p->pos, p->yaw, 0.0f, 2.68f, 0.0f, 0.26f, 0.34f, 0.26f, 0xFF55C4FFu);
+        return;
+    }
+    if (p->label[0] && strstr(p->label, "BELL TOWER")) {
+        /* Crumbling Spanish Villa Belfry Tower with open bell arches & hanging bronze bell! */
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w, h * 0.68f, d, stucco, ptex, 2.2f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.68f, 0.0f, w + 0.45f, 0.28f, d + 0.45f, tile_c, rtex, 1.8f);
+        /* 4 open belfry corner piers + hanging bronze bell + pyramidal tile spire */
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                draw_sub_tex_box(p->pos, p->yaw, (float)sx * w * 0.38f, h * 0.70f, (float)sz * d * 0.38f, 0.58f, h * 0.26f, 0.58f, stucco, ptex, 1.0f);
+            }
+        }
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.76f, 0.0f, 1.05f, 1.25f, 1.05f, 0xFF426A8Eu, mtex, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.96f, 0.0f, w + 0.35f, 0.65f, d + 0.35f, tile_c, s->roof_tex_slot, 1.8f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 1.02f, 0.0f, w * 0.55f, 1.15f, d * 0.55f, tile_c, s->roof_tex_slot, 1.2f);
+        return;
+    }
+    if (p->label[0] && strstr(p->label, "CASINO")) {
+        /* Looming Glowing Crimson Sierra Madre Casino & Resort Spire in the Cloud! */
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w, h * 0.72f, d, 0xFF564468u, ptex, 2.8f);
+        draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.72f, 0.0f, w * 0.52f, h * 0.36f, d * 0.58f, 0xFF664E7Au, ptex, 2.0f);
+        draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.56f, d * 0.52f, w * 0.78f, 1.15f, 0.24f, 0xFF3E44F8u);
+        draw_sub_box(p->pos, p->yaw, 0.0f, h * 1.08f, 0.0f, 0.55f, 4.5f, 0.55f, 0xFF5860FFu);
+        return;
+    }
+    /* Spanish Mediterranean Villa Colonnade Arcade + Wrought-Iron Balcony + Clay Barrel-Tile Roof */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, -d * 0.14f, w, h, d * 0.72f, stucco, ptex, 2.2f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h, 0.0f, w + 0.65f, 0.42f, d + 0.65f, tile_c, s->roof_tex_slot, 2.4f);
+    /* Arched colonnade columns along front walkway */
+    for (int ci = -1; ci <= 1; ci++) {
+        draw_sub_tex_box(p->pos, p->yaw, (float)ci * (w * 0.38f), 0.0f, d * 0.44f, 0.48f, h * 0.58f, 0.48f, 0xFF8C7E9Cu, rtex, 1.2f);
+    }
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.54f, d * 0.44f, w, 0.42f, 0.52f, stucco, ptex, 1.8f);
+    /* Wrought-iron upper balcony railing & glowing amber Villa windows */
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.62f, d * 0.50f, w * 0.86f, 0.58f, 0.08f, iron_c);
+    draw_sub_box(p->pos, p->yaw, -w * 0.24f, h * 0.66f, d * 0.24f, 1.15f, 1.20f, 0.08f, 0xFF568AE0u);
+    draw_sub_box(p->pos, p->yaw,  w * 0.24f, h * 0.66f, d * 0.24f, 1.15f, 1.20f, 0.08f, 0xFF568AE0u);
+}
+
+/* v0.18.0 Honest Hearts Sorrows Tribal Teepee Camp & Crackling Campfire */
+static void draw_tribal_camp(const EngineState *s, const WorldProp *p) {
+    int ftex = s->fabric_tex_slot;
+    int wtex = s->world_tex_slot;
+    const float tx[3] = { -2.4f, 2.4f, 0.0f };
+    const float tz[3] = { -0.8f, -0.8f, -3.2f };
+    for (int i = 0; i < 3; i++) {
+        /* Stepped conical canvas teepee + ochre tribal stripe + crossed lodgepole tips */
+        draw_sub_tex_box(p->pos, p->yaw, tx[i], 0.0f,  tz[i], 2.55f, 1.15f, 2.55f, 0xFFD8D0BEu, ftex, 1.6f);
+        draw_sub_box(p->pos, p->yaw,     tx[i], 0.52f, tz[i], 2.60f, 0.24f, 2.60f, 0xFF4262A8u);
+        draw_sub_tex_box(p->pos, p->yaw, tx[i], 1.12f, tz[i], 1.72f, 1.15f, 1.72f, 0xFFE2DAC8u, ftex, 1.2f);
+        draw_sub_tex_box(p->pos, p->yaw, tx[i], 2.24f, tz[i], 0.88f, 0.92f, 0.88f, 0xFFD4CCB8u, ftex, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, tx[i], 3.00f, tz[i], 0.22f, 0.85f, 0.22f, 0xFF72869Cu, wtex, 1.0f);
+        /* Dark entrance flap */
+        draw_sub_box(p->pos, p->yaw, tx[i], 0.02f, tz[i] + 1.29f, 0.72f, 1.28f, 0.08f, 0xFF221E1Au);
+    }
+    /* Warm central Sorrows campfire */
+    draw_sub_box(p->pos, p->yaw, 0.0f, 0.08f, 1.2f, 0.95f, 0.18f, 0.95f, 0xFF7A746Cu);
+    draw_sub_box(p->pos, p->yaw, 0.0f, 0.22f, 1.2f, 0.36f, 0.46f + 0.10f * sinf(s->time_sec * 10.0f), 0.36f, 0xFF3896FFu);
+}
+
+/* v0.18.0 Old World Blues Futuristic Geodesic Think Tank Dome, Saturnite Energy Ring & Radar Dishes! */
+static void draw_think_tank_dome(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int mtex = s->metal_tex_slot;
+    int ptex = s->plaster_tex_slot;
+    uint32_t hull = 0xFFD4DCE4u;
+    uint32_t rib  = 0xFF6E7E8Cu;
+    uint32_t glow = (((int)(s->time_sec * 4.0f)) & 1) ? 0xFFF4B844u : 0xFFE888E0u;
+
+    /* Heavy retro-atomic concrete base + stepped silver geodesic dome + glowing Saturnite ring! */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w, h * 0.40f, d, 0xFFA2AEBAu, mtex, 2.4f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.38f, 0.0f, w + 0.35f, 0.28f, d + 0.35f, glow);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.42f, 0.0f, w * 0.84f, h * 0.32f, d * 0.84f, hull, ptex, 2.0f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.72f, 0.0f, w * 0.56f, h * 0.26f, d * 0.56f, mul_color(hull, 1.06f), ptex, 1.6f);
+    /* Glowing blue observatory viewport windows + central spire & twin parabolic radar dishes! */
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.14f, d * 0.51f, w * 0.64f, 1.35f, 0.10f, 0xFFF2CC58u);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.96f, 0.0f, 0.65f, 3.8f, 0.65f, rib, mtex, 1.5f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 0.96f + 3.6f, 0.0f, 1.35f, 1.35f, 1.35f, 0xFFF8D860u);
+    for (int side = -1; side <= 1; side += 2) {
+        draw_sub_tex_box(p->pos, p->yaw, (float)side * w * 0.40f, h * 0.62f, 0.0f, 0.38f, 2.2f, 0.38f, rib, mtex, 1.0f);
+        draw_sub_tex_box(p->pos, p->yaw, (float)side * w * 0.40f, h * 0.62f + 1.8f, 0.45f, 2.15f, 2.15f, 0.38f, hull, mtex, 1.2f);
+    }
+}
+
+/* v0.18.0 Lonesome Road Hopeville Missile Silo w/ Corrugated Steel & Cool Cyan/Green Strip Lights (hcnawbRdLoY t=74400s)! */
+static void draw_hopeville_silo(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int mtex = s->metal_tex_slot;
+    int rtex = s->roof_tex_slot;
+    /* Corrugated steel culvert base + blast door + upper gantry tower */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, w * 1.25f, h * 0.36f, d * 1.15f, 0xFF8C949Cu, rtex, 2.6f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.36f, 0.0f, w * 0.78f, h * 0.46f, d * 0.78f, 0xFF76808Au, mtex, 2.2f);
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, h * 0.82f, 0.0f, w * 0.52f, h * 0.22f, d * 0.52f, 0xFF66707Au, mtex, 1.6f);
+    /* Armored steel circular blast door + red "LONESOME ROAD" hazard stripe + cool cyan/green floor strip lights! */
+    draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.20f, d * 0.59f, 2.85f, 3.10f, 0.28f, 0xFF545C64u, mtex, 1.2f);
+    draw_sub_box(p->pos, p->yaw, 0.0f, 3.45f, d * 0.60f, w * 0.85f, 0.32f, 0.12f, 0xFF3438C8u);
+    draw_sub_box(p->pos, p->yaw, -w * 0.52f, 0.14f, d * 0.62f, 0.22f, 0.18f, 3.80f, 0xFFB8F878u);
+    draw_sub_box(p->pos, p->yaw,  w * 0.52f, 0.14f, d * 0.62f, 0.22f, 0.18f, 3.80f, 0xFFB8F878u);
+    draw_sub_box(p->pos, p->yaw, 0.0f, h * 1.04f, 0.0f, 0.55f, 0.55f, 0.55f, 0xFF3848FFu);
+}
+
+/* v0.18.0 Lonesome Road Collapsed Concrete I-15 Highway Overpass & Ruined Bunker with Exposed Rebar */
+static void draw_divide_ruins(const EngineState *s, const WorldProp *p) {
+    float w = p->scale.x, h = p->scale.y, d = p->scale.z;
+    int ptex = s->plaster_tex_slot;
+    int mtex = s->metal_tex_slot;
+    /* Sheared concrete overpass piers + tilted fractured asphalt roadway deck */
+    draw_sub_tex_box(p->pos, p->yaw, -w * 0.32f, 0.0f, 0.0f, 1.25f, h * 0.85f, 1.25f, 0xFF8C9298u, ptex, 1.8f);
+    draw_sub_tex_box(p->pos, p->yaw,  w * 0.32f, 0.0f, 0.0f, 1.25f, h * 0.45f, 1.25f, 0xFF848A90u, ptex, 1.4f);
+    draw_box_local((Vec3){ p->pos.x, p->pos.y + h * 0.62f, p->pos.z }, (Vec3){ w, 0.68f, d }, 0.22f, p->yaw, 0xFF727880u);
+    /* Cracked asphalt top + protruding rusted rebar steel rods */
+    draw_box_local((Vec3){ p->pos.x, p->pos.y + h * 0.88f, p->pos.z }, (Vec3){ w * 0.88f, 0.14f, d * 0.82f }, 0.22f, p->yaw, 0xFF3E4248u);
+    for (int ri = -2; ri <= 2; ri++) {
+        draw_sub_tex_box(p->pos, p->yaw, w * 0.52f, h * 0.42f + (float)ri * 0.10f, (float)ri * 0.45f, 1.25f, 0.08f, 0.08f, 0xFF566A82u, mtex, 1.0f);
+    }
+}
+
 static void draw_furniture_prop(const EngineState *s, const WorldProp *p) {
     int wtex = s->world_tex_slot;
     int ftex = s->fabric_tex_slot;
@@ -2627,10 +3168,15 @@ static void draw_furniture_prop(const EngineState *s, const WorldProp *p) {
         case 13: /* Woven Southwestern Floor Rug */
             draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.015f, 0.0f, p->scale.x, 0.03f, p->scale.z, mul_color(p->color, 1.55f), ftex, 2.0f);
             break;
-        case 15: /* The Aces Theater Stage */
+        case 15: /* The Aces Theater / King's School Stage + Crimson Curtain + Overhead Light Truss! */
             draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, p->scale.x, 0.58f, p->scale.z, 0xFFAE9CC6u, ftex, 2.0f);
-            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.58f, -p->scale.z * 0.45f, p->scale.x * 0.94f, 2.95f, 0.22f, 0xFF8872C2u, ftex, 2.0f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.58f, -p->scale.z * 0.45f, p->scale.x * 0.94f, 2.95f, 0.22f, 0xFF4238A8u, ftex, 2.0f);
             draw_sub_box(p->pos, p->yaw, 0.0f, 0.58f, p->scale.z * 0.46f, p->scale.x * 0.90f, 0.14f, 0.14f, 0xFF70D8FFu);
+            /* Overhead metal stage light truss + 3 spotlights (hcnawbRdLoY t=12000s!) */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 3.30f, p->scale.z * 0.34f, p->scale.x * 0.92f, 0.18f, 0.22f, 0xFF7A848Eu, mtex, 2.0f);
+            for (int sp = -1; sp <= 1; sp++) {
+                draw_sub_box(p->pos, p->yaw, (float)sp * (p->scale.x * 0.28f), 3.12f, p->scale.z * 0.34f, 0.24f, 0.18f, 0.24f, 0xFF98EEFFu);
+            }
             break;
         case 16: /* Art-Deco Illuminated Casino Pillar */
             draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 1.15f, 0.35f, 1.15f, 0xFFA2AEB6u, mtex, 1.0f);
@@ -2697,6 +3243,82 @@ static void draw_furniture_prop(const EngineState *s, const WorldProp *p) {
             draw_sub_box(p->pos, p->yaw,  0.72f, 0.24f, 0.41f, 0.68f, 0.46f, 0.04f, 0xFF282E34u);
             draw_sub_box(p->pos, p->yaw,  0.52f, 0.94f, -0.14f, 0.22f, 0.04f, 0.22f, 0xFF202226u);
             draw_sub_box(p->pos, p->yaw,  0.92f, 0.94f, -0.14f, 0.22f, 0.04f, 0.22f, 0xFF202226u);
+            break;
+        case 24: { /* Dead Money Wall-Mounted Bomb Collar Radio Speaker Box (pulsing red LED / green disabled!) */
+            int blink = (((int)(s->time_sec * 6.0f)) & 1);
+            uint32_t led = p->looted ? 0xFF55E870u : (blink ? 0xFF3434FFu : 0xFF28287Au);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.26f, 1.55f, 0.26f, 0xFF5C646Cu, mtex, 1.2f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 1.48f, 0.10f, 0.72f, 0.56f, 0.42f, 0xFF6E767Eu, mtex, 1.0f);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 1.56f, 0.32f, 0.52f, 0.32f, 0.04f, 0xFF22262Au);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 1.92f, 0.32f, 0.18f, 0.10f, 0.06f, led);
+            break;
+        }
+        case 25: /* Sierra Madre Vault Pedestal stacked with 37 Shimmering Gold Bullion Bars! */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 1.68f, 0.86f, 1.18f, 0xFF56606Au, mtex, 1.4f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.86f, 0.0f, 1.76f, 0.10f, 1.26f, 0xFF727E88u, mtex, 1.2f);
+            if (!p->looted) {
+                for (int row = 0; row < 3; row++) {
+                    for (int col = -2; col <= 2; col++) {
+                        draw_sub_box(p->pos, p->yaw, (float)col * 0.28f, 0.96f + (float)row * 0.13f,
+                                     (row == 2 ? 0.0f : ((row & 1) ? -0.18f : 0.18f)),
+                                     0.22f, 0.11f, 0.48f, (row == 2) ? 0xFF58E2FFu : 0xFF40C4F4u);
+                    }
+                }
+            }
+            break;
+        case 26: { /* Old World Blues Big MT Copper Nikola Tesla Coil Pylon w/ Crackling Plasma Arcs! */
+            float h = (p->scale.y > 2.0f) ? p->scale.y : 8.0f;
+            int zap = (((int)(s->time_sec * 10.0f + p->pos.x)) & 1);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 1.85f, 1.10f, 1.85f, 0xFF78828Cu, mtex, 1.4f);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 1.10f, 0.0f, 0.62f, h - 1.60f, 0.62f, 0xFF6A84AAu, mtex, 2.0f);
+            for (int r = 0; r < 4; r++) {
+                float ry = 2.0f + (float)r * ((h - 3.2f) * 0.28f);
+                float rw = 1.65f - (float)r * 0.18f;
+                draw_sub_box(p->pos, p->yaw, 0.0f, ry, 0.0f, rw, 0.24f, rw, 0xFF4A78B8u);
+            }
+            /* Glowing top plasma toroid & animated lightning arcs! */
+            draw_sub_box(p->pos, p->yaw, 0.0f, h - 0.55f, 0.0f, 1.55f, 0.65f, 1.55f, zap ? 0xFFF8D860u : 0xFFE888E8u);
+            draw_sub_box(p->pos, p->yaw, zap ? 0.65f : -0.65f, h - 0.20f, 0.0f, 0.85f, 0.12f, 0.12f, 0xFFFFFFFFu);
+            break;
+        }
+        case 27: { /* 1950s Big MT Atomic Mainframe Console Bank w/ Tape Reels & Cyan Oscilloscope (hcnawbRdLoY t=61200s!) */
+            int blink = (((int)(s->time_sec * 5.0f + p->pos.x)) & 1);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 2.15f, 2.10f, 0.95f, 0xFF7C8894u, mtex, 1.6f);
+            /* Twin upper magnetic tape reels */
+            draw_sub_box(p->pos, p->yaw, -0.48f, 1.46f, 0.49f, 0.44f, 0.44f, 0.06f, 0xFF343A40u);
+            draw_sub_box(p->pos, p->yaw,  0.48f, 1.46f, 0.49f, 0.44f, 0.44f, 0.06f, 0xFF343A40u);
+            /* Glowing cyan oscilloscope screen + blinking retro status bulbs */
+            draw_sub_box(p->pos, p->yaw, -0.42f, 0.86f, 0.49f, 0.68f, 0.42f, 0.04f, 0xFFF2D450u);
+            draw_sub_box(p->pos, p->yaw,  0.42f, 0.98f, 0.49f, 0.16f, 0.12f, 0.04f, blink ? 0xFF42B6FFu : 0xFF4048FFu);
+            draw_sub_box(p->pos, p->yaw,  0.66f, 0.98f, 0.49f, 0.16f, 0.12f, 0.04f, blink ? 0xFF60FF68u : 0xFF42B6FFu);
+            break;
+        }
+        case 28: { /* Lonesome Road Half-Buried Unexploded ICBM Nuclear Warhead w/ Pulsing Armed Nosecone! */
+            int pulse = (((int)(s->time_sec * 4.5f)) & 1);
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 1.95f, 0.42f, 1.95f, 0xFF6E767Eu, s->rock_tex_slot, 1.5f);
+            draw_box_local((Vec3){ p->pos.x, p->pos.y + 0.30f, p->pos.z }, (Vec3){ 0.88f, 2.25f, 0.88f }, 0.24f, p->yaw, p->looted ? 0xFF363A3Eu : 0xFF4C5E50u);
+            /* Tail stabilizers & pulsing red-orange armed ICBM nosecone! */
+            draw_box_local((Vec3){ p->pos.x, p->pos.y + 2.35f, p->pos.z + 0.50f }, (Vec3){ 0.64f, 0.62f, 0.64f }, 0.24f, p->yaw,
+                           p->looted ? 0xFF282A2Eu : (pulse ? 0xFF3850FFu : 0xFF3890FFu));
+            draw_sub_box(p->pos, p->yaw, -0.58f, 0.55f, 0.0f, 0.34f, 0.65f, 0.10f, 0xFF3C444Cu);
+            draw_sub_box(p->pos, p->yaw,  0.58f, 0.55f, 0.0f, 0.34f, 0.65f, 0.10f, 0xFF3C444Cu);
+            break;
+        }
+        case 29: /* Vintage 1950s "Radiation King" Tabletop Radio (hcnawbRdLoY t=1500s!) */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.46f, 0.30f, 0.26f, 0xFF728AA4u, wtex, 1.0f);
+            draw_sub_box(p->pos, p->yaw, -0.09f, 0.06f, 0.135f, 0.20f, 0.18f, 0.02f, 0xFF5A6C7Eu);
+            draw_sub_box(p->pos, p->yaw,  0.12f, 0.14f, 0.135f, 0.14f, 0.08f, 0.02f, 0xFF55C6FFu);
+            break;
+        case 30: /* Bright Red Glass-Front "FIRE HOSE" Wall Cabinet (hcnawbRdLoY t=1500s!) */
+            draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.0f, 0.0f, 0.78f, 0.94f, 0.20f, 0xFF3038C8u, mtex, 1.0f);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.10f, 0.105f, 0.56f, 0.64f, 0.02f, 0xFF484E56u);
+            draw_sub_box(p->pos, p->yaw, 0.0f, 0.22f, 0.12f, 0.36f, 0.36f, 0.02f, 0xFFD4CEBCu);
+            break;
+        case 31: /* Shimmering Turquoise Water Surface (Virgin River, Spring, Lake Mead, Colorado River) */
+            draw_water_plane(s, p);
+            break;
+        case 32: /* Wooden Zion Canyon Footbridge */
+            draw_zion_footbridge(s, p);
             break;
         default: {
             int tslot = (p->kind == 2) ? s->rock_tex_slot :
@@ -3191,27 +3813,47 @@ void engine_gfx_render_frame(const EngineState *s) {
             draw_flush_door(s, p);
         } else if (p->kind == 1 && p->label[0] && strstr(p->label, "WATER TOWER")) {
             draw_water_tower(s, p);
+        } else if (p->kind == 1 && p->label[0] && strstr(p->label, "HOPEVILLE SILO")) {
+            draw_hopeville_silo(s, p);
         } else if (p->kind == 1) {
             draw_power_pylon(s, p);
+        } else if (p->kind == 2 && p->label[0] && (strstr(p->label, "OVERPASS") || strstr(p->label, "RUINED BUNKER"))) {
+            draw_divide_ruins(s, p);
         } else if (p->kind == 2) {
             draw_rock_formation(s, p);
         } else if (p->kind == 4) {
             draw_highway_sign(s, p);
         } else if (p->kind == 3) {
-            /* Alternate Mojave Saguaro Cacti & gnarled Joshua Trees naturally across the desert! */
-            if (((int)(p->pos.x * 3.0f + p->pos.z * 7.0f) & 1) == 0) draw_saguaro_cactus(s, p);
+            if (p->label[0] && strstr(p->label, "ZION PINE")) draw_zion_pine(s, p);
+            else if (p->label[0] && strstr(p->label, "STRIP PALM")) draw_strip_palm(s, p);
+            else if (((int)(p->pos.x * 3.0f + p->pos.z * 7.0f) & 1) == 0) draw_saguaro_cactus(s, p);
             else draw_joshua_tree(s, p);
+        } else if (p->kind == 7 && p->label[0] && strstr(p->label, "DINKY MOUTH")) {
+            draw_dinky_mouth(s, p);
         } else if (p->kind == 0 && !s->in_interior &&
                    !(p->label[0] && (strstr(p->label, "DINKY") || strstr(p->label, "MIRROR")))) {
-            int is_ind = (p->label[0] && (strstr(p->label, "SLOAN") || strstr(p->label, "MINING") ||
-                          strstr(p->label, "BUNKER") || strstr(p->label, "HANGAR") ||
-                          strstr(p->label, "MCCARRAN") || strstr(p->label, "RELAY") ||
-                          strstr(p->label, "RUIN") || strstr(p->label, "FACTORY") ||
-                          strstr(p->label, "KIOSK") || strstr(p->label, "PUMP") ||
-                          strstr(p->label, "BROADCAST") || strstr(p->label, "WALL") ||
-                          strstr(p->label, "GATE") || strstr(p->label, "TENT")));
-            if (is_ind) draw_industrial_building(s, p);
-            else draw_western_building(s, p);
+            if (p->label[0] && (strstr(p->label, "VILLA") || strstr(p->label, "SIERRA"))) {
+                draw_sierra_villa_arch(s, p);
+            } else if (p->label[0] && strstr(p->label, "SORROWS CAMP")) {
+                draw_tribal_camp(s, p);
+            } else if (p->label[0] && strstr(p->label, "THINK TANK")) {
+                draw_think_tank_dome(s, p);
+            } else if (p->label[0] && (strstr(p->label, "TOPS CASINO") || strstr(p->label, "GOMORRAH") ||
+                                       strstr(p->label, "VIKKI AND VANCE"))) {
+                draw_strip_casino(s, p);
+            } else if (p->label[0] && strstr(p->label, "DAM CREST")) {
+                draw_hoover_dam_monument(s, p);
+            } else {
+                int is_ind = (p->label[0] && (strstr(p->label, "SLOAN") || strstr(p->label, "MINING") ||
+                              strstr(p->label, "BUNKER") || strstr(p->label, "HANGAR") ||
+                              strstr(p->label, "MCCARRAN") || strstr(p->label, "RELAY") ||
+                              strstr(p->label, "RUIN") || strstr(p->label, "FACTORY") ||
+                              strstr(p->label, "KIOSK") || strstr(p->label, "PUMP") ||
+                              strstr(p->label, "BROADCAST") || strstr(p->label, "WALL") ||
+                              strstr(p->label, "GATE") || strstr(p->label, "TENT")));
+                if (is_ind) draw_industrial_building(s, p);
+                else draw_western_building(s, p);
+            }
         } else if (p->kind == 5) {
             int crate_tex = (p->lock_level > 0 || (p->label[0] && strstr(p->label, "SAFE"))) ? s->metal_tex_slot : s->world_tex_slot;
             uint32_t c = p->looted ? 0xFF606870u : mul_color(p->color, 1.55f);
@@ -3275,7 +3917,15 @@ void engine_gfx_render_frame(const EngineState *s) {
         else if (e->hit_flash_timer > 0.0f) tint = 0xFF5555FFu;
         else if (is_vats_sel) tint = 0xFF66FF88u;
 
-        if (actor_is_eyebot(e->name)) {
+        if (actor_is_think_tank(e->name)) {
+            draw_think_tank_rig(s, e->pos, e->yaw, e->name, tint);
+        } else if (actor_is_ghost_person(e->name)) {
+            draw_ghost_person_rig(s, e->pos, e->yaw, &e->pose, tint);
+        } else if (actor_is_joshua_graham(e->name)) {
+            draw_joshua_graham_rig(s, e->pos, e->yaw, &e->pose, tint);
+        } else if (actor_is_ulysses(e->name)) {
+            draw_ulysses_rig(s, e->pos, e->yaw, &e->pose, tint);
+        } else if (actor_is_eyebot(e->name)) {
             draw_eyebot_rig(s, e->pos, e->yaw, tint);
         } else if (actor_is_cyberdog(e->name)) {
             draw_cyberdog_rig(s, e->pos, e->yaw, &e->pose, tint);

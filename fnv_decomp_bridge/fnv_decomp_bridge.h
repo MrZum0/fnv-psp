@@ -23,7 +23,7 @@ extern "C" {
 #define FNV_PERK_COUNT    8
 #define FNV_TRAIT_COUNT   8
 #define FNV_SKILL_COUNT   13
-#define FNV_ARMOR_COUNT   8
+#define FNV_ARMOR_COUNT   12
 #define FNV_HELM_COUNT    5
 
 /* 3-Slot Weapon Modification Bitmask (v0.13.0) */

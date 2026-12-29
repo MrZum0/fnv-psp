@@ -170,7 +170,7 @@ static void test_v10_rpg_armor_hardcore_and_4slot_saves(void) {
     assert(s.current_interior == INT_DOC_MITCHELL);
     assert(s.quest_count == 32);
     assert(FNV_SKILL_COUNT == 13);
-    assert(FNV_ARMOR_COUNT == 8);
+    assert(FNV_ARMOR_COUNT == 12);
     assert(FNV_HELM_COUNT == 5);
     assert(s.quests[0].obj_count == 3);
     assert(s.quests[2].obj_count == 5);
@@ -1471,6 +1471,142 @@ static void test_v170_video_overhaul_rigs_anims_world_and_dialogue(void) {
     printf("[PASS] v0.17.0 Clamped Anim/Upright Fire, Mean-Width Cone Reject, Doc Mitchell Clinic, FNV Dialogue Camera & Desert Props\n");
 }
 
+static void test_v180_retail_base_and_all_dlc_visual_parity(void) {
+    const char *dir = "/tmp/fnv_v180_test";
+    assert(system("mkdir -p /tmp/fnv_v180_test") == 0);
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", dir);
+    s.mode = MODE_PLAY;
+
+    /* 1. Doc Mitchell's House Retail Props (hcnawbRdLoY t=420s/1500s: Radiation King Radio + Fire Hose Cabinet!) */
+    int has_radio = 0, has_hose = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 29 && strstr(s.props[i].label, "RADIATION KING")) has_radio = 1;
+        if (s.props[i].style == 30 && strstr(s.props[i].label, "FIRE HOSE")) has_hose = 1;
+    }
+    assert(has_radio && has_hose);
+
+    /* 2. Base Game Water Planes (Goodsprings Source, Cottonwood Cove, Hoover Dam) & Strip Casinos + Palms! */
+    int i_src = find_travel_cell_by_substr(&s, "Source");
+    assert(i_src >= 0 && engine_travel_to_cell(&s, i_src) == 0);
+    int has_water = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 31 && strstr(s.props[i].label, "SPRING WATERHOLE")) has_water = 1;
+    }
+    assert(has_water);
+
+    int i_strip = find_travel_cell_by_substr(&s, "Strip");
+    assert(i_strip >= 0 && engine_travel_to_cell(&s, i_strip) == 0);
+    int has_tops = 0, has_gom = 0, palm_cnt = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (strstr(s.props[i].label, "TOPS CASINO"))  { has_tops = 1; assert(s.props[i].model_idx == -1); }
+        if (strstr(s.props[i].label, "GOMORRAH CASINO")) { has_gom = 1; assert(s.props[i].model_idx == -1); }
+        if (strstr(s.props[i].label, "STRIP PALM"))   palm_cnt++;
+    }
+    assert(has_tops && has_gom && palm_cnt >= 2);
+
+    int i_dam = find_travel_cell_by_substr(&s, "Hoover Dam");
+    assert(i_dam >= 0 && engine_travel_to_cell(&s, i_dam) == 0);
+    int has_mead = 0, has_crest = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 31 && strstr(s.props[i].label, "LAKE MEAD")) has_mead = 1;
+        if (strstr(s.props[i].label, "HOOVER DAM CREST")) { has_crest = 1; assert(s.props[i].model_idx == -1); }
+    }
+    assert(has_mead && has_crest);
+
+    /* 3. Dead Money (Sierra Madre): Dedicated Villa Architecture, Collar Speaker (style 24), 37 Gold Bars (style 25) & Assassin Suit! */
+    int i_dm = find_travel_cell_by_substr(&s, "Villa Piazza");
+    assert(i_dm >= 0 && engine_travel_to_cell(&s, i_dm) == 0);
+    int dm_spk = 0, dm_gold = 0, dm_casino = 0, dm_fountain = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].station_kind == 6) { assert(s.props[i].style == 24); dm_spk = 1; }
+        if (s.props[i].station_kind == 7) { assert(s.props[i].style == 25); dm_gold = 1; }
+        if (strstr(s.props[i].label, "SIERRA MADRE CASINO")) dm_casino = 1;
+        if (strstr(s.props[i].label, "VILLA FOUNTAIN")) dm_fountain = 1;
+    }
+    assert(dm_spk && dm_gold && dm_casino && dm_fountain);
+    assert(find_actor_by_substr(&s, "GHOST HARVESTER") >= 0);
+    quest_on_story3_beat(&s, STORY3_DM_VAULT_DONE);
+    assert((s.player_stats.owned_armor_mask & (1u << 8)) != 0); /* Assassin Suit (DM) */
+
+    /* 4. Honest Hearts (Zion Canyon): Virgin River (style 31), Footbridge (style 32), Zion Pines, Sorrows Camp & Joshua Graham Armor + .45 Auto! */
+    int i_hh = find_travel_cell_by_substr(&s, "Sorrows Camp");
+    assert(i_hh >= 0 && engine_travel_to_cell(&s, i_hh) == 0);
+    int hh_river = 0, hh_bridge = 0, hh_camp = 0, hh_pines = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 31 && strstr(s.props[i].label, "VIRGIN RIVER")) hh_river = 1;
+        if (s.props[i].style == 32 && strstr(s.props[i].label, "FOOTBRIDGE")) hh_bridge = 1;
+        if (strstr(s.props[i].label, "SORROWS CAMP")) { hh_camp = 1; assert(s.props[i].model_idx == -1); }
+        if (strstr(s.props[i].label, "ZION PINE")) hh_pines++;
+    }
+    assert(hh_river && hh_bridge && hh_camp && hh_pines >= 4);
+    quest_on_story3_beat(&s, STORY3_HH_ZION_DONE);
+    assert((s.player_stats.owned_armor_mask & (1u << 9)) != 0); /* Joshua Graham's Armor */
+    int found_45 = 0;
+    for (int w = 0; w < s.weapon_count; w++) if (strstr(s.weapons[w].name, "LIGHT SHINING")) found_45 = 1;
+    assert(found_45);
+
+    /* 5. Old World Blues (Big MT): Think Tank Dome, Tesla Coils (style 26), Atomic Mainframes (style 27), Dr. Klein + Dr. 0 + Dr. Dala & Stealth Suit Mk II! */
+    int i_owb = find_travel_cell_by_substr(&s, "The Think Tank");
+    assert(i_owb >= 0 && engine_travel_to_cell(&s, i_owb) == 0);
+    int owb_dome = 0, owb_tesla = 0, owb_mf = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (strstr(s.props[i].label, "THINK TANK DOME")) { owb_dome = 1; assert(s.props[i].model_idx == -1); }
+        if (s.props[i].style == 26 && strstr(s.props[i].label, "TESLA")) owb_tesla++;
+        if (s.props[i].style == 27 && strstr(s.props[i].label, "MAINFRAME")) owb_mf++;
+    }
+    assert(owb_dome && owb_tesla >= 2 && owb_mf >= 2);
+    int k_idx = find_actor_by_substr(&s, "DR. KLEIN");
+    int z_idx = find_actor_by_substr(&s, "DR. 0");
+    int d_idx = find_actor_by_substr(&s, "DR. DALA");
+    assert(k_idx >= 0 && z_idx >= 0 && d_idx >= 0);
+    assert(s.enemies[k_idx].model_idx == -1 && s.enemies[z_idx].model_idx == -1 && s.enemies[d_idx].model_idx == -1);
+    dialogue_open_for_actor(&s, z_idx);
+    assert(s.dialogue.active == 1 && strstr(s.dialogue.subtitle, "ZERO") != NULL);
+    s.dialogue.active = 0;
+    quest_on_story3_beat(&s, STORY3_OWB_MOBIUS_DONE);
+    assert((s.player_stats.owned_armor_mask & (1u << 10)) != 0); /* Stealth Suit Mk II */
+
+    /* 6. Lonesome Road (The Divide): Hopeville Silo, Collapsed Overpass, ICBM Warhead (style 28) & Ulysses' Duster! */
+    int i_lr = find_travel_cell_by_substr(&s, "Hopeville Silo");
+    assert(i_lr >= 0 && engine_travel_to_cell(&s, i_lr) == 0);
+    int lr_silo = 0, lr_over = 0, lr_warhead = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (strstr(s.props[i].label, "HOPEVILLE SILO")) lr_silo = 1;
+        if (strstr(s.props[i].label, "COLLAPSED OVERPASS")) lr_over = 1;
+        if (s.props[i].station_kind == 8) { assert(s.props[i].style == 28); lr_warhead = 1; }
+    }
+    assert(lr_silo && lr_over && lr_warhead);
+    quest_on_story3_beat(&s, STORY3_LR_ULYSSES_DONE);
+    assert((s.player_stats.owned_armor_mask & (1u << 11)) != 0); /* Ulysses' Duster */
+
+    /* 7. All 12 Original + DLC Armors Valid & Save v8 Compatible! */
+    assert(FNV_ARMOR_COUNT == 12);
+    assert(fnv_get_armor(8)->dt == 14 && strstr(fnv_get_armor(8)->name, "ASSASSIN") != NULL);
+    assert(fnv_get_armor(9)->dt == 15 && strstr(fnv_get_armor(9)->name, "JOSHUA") != NULL);
+    assert(fnv_get_armor(10)->dt == 16 && strstr(fnv_get_armor(10)->name, "STEALTH SUIT") != NULL);
+    assert(fnv_get_armor(11)->dt == 15 && strstr(fnv_get_armor(11)->name, "ULYSSES") != NULL);
+    s.player_stats.equipped_armor = 11;
+    const char *sv8 = "/tmp/fnv_v180_test/slot_v8_dlc.fnvsav";
+    assert(save_write_slot(&s, sv8) == 0);
+    EngineState s_rt;
+    engine_init_defaults(&s_rt);
+    snprintf(s_rt.save_path, sizeof(s_rt.save_path), "%s/slot0.fnvsav", dir);
+    assert(save_read_slot(&s_rt, sv8) == 0);
+    assert(s_rt.player_stats.equipped_armor == 11);
+    assert((s_rt.player_stats.owned_armor_mask & (1u << 8)) != 0 &&
+           (s_rt.player_stats.owned_armor_mask & (1u << 9)) != 0 &&
+           (s_rt.player_stats.owned_armor_mask & (1u << 10)) != 0 &&
+           (s_rt.player_stats.owned_armor_mask & (1u << 11)) != 0);
+
+    engine_free_assets(&s);
+    engine_free_assets(&s_rt);
+    printf("[PASS] v0.18.0 Retail Base + All 5 DLC Visual Overhaul (Sierra Madre/Zion/Big MT Think Tank Trio/Divide, Strip/Dam/Water, 12 Armors & Save v8)\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -1480,6 +1616,7 @@ int main(int argc, char **argv) {
     test_v150_world_scale_daynight_wait_persist_and_camera();
     test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg();
     test_v170_video_overhaul_rigs_anims_world_and_dialogue();
+    test_v180_retail_base_and_all_dlc_visual_parity();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

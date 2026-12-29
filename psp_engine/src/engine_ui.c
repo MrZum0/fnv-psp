@@ -376,7 +376,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
     hud_rect(22, 34, 2, 62, acc);
     hud_text_shadow(34, 42, 3, acc, "FALLOUT");
     hud_text_shadow(38, 66, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.17.0");
+    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.18.0");
 
     /* Iconic Bottom-Right Fallout: New Vegas Menu Column */
     int mx = 236, my = 158, mw = 224, mh = 76;
@@ -1082,14 +1082,17 @@ void engine_ui_draw_hud(const EngineState *s) {
         draw_fnv_bottom_right_hud(s, acc);
     }
 
-    /* 4. Dynamic FNV Crosshair + Authentic [ HIDDEN / CAUTION / DANGER ] Stealth Indicator */
+    /* 4. Dynamic FNV Crosshair (turns red on [STEAL] / PICKPOCKET just like retail FNV!) + Stealth Indicator */
+    int is_steal_prompt = (s->interact_prompt[0] &&
+                           (strncmp(s->interact_prompt, "[STEAL]", 7) == 0 ||
+                            strncmp(s->interact_prompt, "PICKPOCKET", 10) == 0)) ? 1 : 0;
     if (!modal_open && !s->vats.active) {
         int rx = 240, ry = 128;
         int gap = 4 + (int)(s->player_recoil * 5.0f);
-        uint32_t rc = (s->hit_marker_timer > 0.0f) ? 0xFF4040FFu : acc;
+        uint32_t rc = (s->hit_marker_timer > 0.0f || is_steal_prompt) ? 0xFF4040FFu : acc;
         hud_rect(rx - gap - 5, ry, 5, 1, rc); hud_rect(rx + gap, ry, 5, 1, rc);
         hud_rect(rx, ry - gap - 4, 1, 4, rc); hud_rect(rx, ry + gap, 1, 4, rc);
-        hud_rect(rx, ry, 1, 1, 0xFFFFFFFFu);
+        hud_rect(rx, ry, 1, 1, is_steal_prompt ? 0xFF4040FFu : 0xFFFFFFFFu);
 
         if (s->player_crouching) {
             const char *st_lbl = (s->stealth_state == 2) ? "[ DANGER ]" :
@@ -1099,15 +1102,20 @@ void engine_ui_draw_hud(const EngineState *s) {
         }
     }
 
-    /* 5. Clean Authentic FNV Context Interact Prompt */
+    /* 5. Clean Authentic FNV Context Interact Prompt (Crimson + WG/VAL tooltip on [STEAL], Amber otherwise!) */
     if (!modal_open && !s->vats.active && s->interact_prompt[0]) {
-        int pw = 196;
+        uint32_t pcol = is_steal_prompt ? 0xFF4242FFu : acc;
+        int pw = 204;
         int px = 240 - pw / 2;
-        hud_rect(px, 194, pw, 15, 0x980C0906u);
-        hud_rect(px, 194, 2, 15, acc);
-        hud_rect(px + pw - 2, 194, 2, 15, acc);
+        int ph = is_steal_prompt ? 24 : 15;
+        hud_rect(px, 192, pw, ph, is_steal_prompt ? 0xB8180606u : 0x980C0906u);
+        hud_rect(px, 192, 2, ph, pcol);
+        hud_rect(px + pw - 2, 192, 2, ph, pcol);
         snprintf(buf, sizeof(buf), "[ACT] %.28s", s->interact_prompt);
-        hud_text_shadow(px + 8, 199, 1, 0xFFFFFFFFu, buf);
+        hud_text_shadow(px + 8, 196, 1, is_steal_prompt ? 0xFF6868FFu : 0xFFFFFFFFu, buf);
+        if (is_steal_prompt) {
+            hud_text_shadow(px + 8, 206, 1, 0xFF5252FFu, "WG 1.0   VAL 50   [KARMA -15]");
+        }
     }
 
     /* 6. Authentic V.A.T.S. Tactical Overlay */
@@ -1149,9 +1157,21 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text(20, 183, 1, acc, "[R] QUEUE / EXECUTE   [L] EXIT");
     }
 
-    /* 7. Authentic FNV Multi-Line Word-Wrapped Dialogue Panel (ZERO mid-word cutoff, ZERO HUD overlap!) */
+    /* 7. Authentic FNV Multi-Line Word-Wrapped Dialogue Panel + Top-Right Speaker Nameplate! */
     if (s->dialogue.active) {
         const DialogueState *d = &s->dialogue;
+        /* Retail FNV Top-Right Framed Amber NPC Speaker Badge (visible while camera focuses on NPC!) */
+        {
+            int sl = (int)strlen(d->speaker);
+            int bw = sl * 5 + 16;
+            if (bw < 84) bw = 84;
+            if (bw > 180) bw = 180;
+            int bx = 466 - bw;
+            hud_rect(bx, 18, bw, 16, 0xB80A0805u);
+            hud_rect(bx, 18, bw, 1, acc);
+            hud_rect(bx + bw - 2, 18, 2, 16, acc);
+            hud_text_shadow(bx + 8, 23, 1, acc, d->speaker);
+        }
         hud_rect(14, 130, 452, 134, 0xEA0A0806u);
         hud_brackets(14, 130, 452, 134, 10, acc);
         hud_text_shadow(24, 136, 1, acc, d->speaker);
@@ -1231,11 +1251,15 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text_shadow(108, 39, 1, 0xFFFFFFFFu, s->vats.last_banner);
     }
 
-    /* 8. Authentic RobCo Pip-Boy 3000 CRT Interface ([SELECT]) */
+    /* 8. Authentic RobCo Pip-Boy 3000 Model 3000 CRT Interface ([SELECT]) */
     if (s->pipboy_open) {
-        /* Outer dark metallic RobCo bezel + amber phosphor screen */
-        hud_rect(22, 22, 436, 224, 0xF4181614u);
-        hud_frame(22, 22, 436, 224, 0xFF48443Eu);
+        /* Outer dark olive-gunmetal RobCo bezel + recessed amber phosphor screen + Model 3000 engraving! */
+        hud_rect(18, 18, 444, 232, 0xF61B1A16u);
+        hud_frame(18, 18, 444, 232, 0xFF565248u);
+        hud_rect(22, 22, 436, 224, 0xF4141310u);
+        hud_frame(22, 22, 436, 224, 0xFF3E3B34u);
+        hud_text(384, 22, 1, 0xFF7A7464u, "MODEL 3000");
+        hud_rect(24, 24, 6, 4, 0xFF425444u); /* Subtle Pip-Boy power bolt rivet */
         hud_rect(30, 30, 420, 192, 0xF60B0905u);
         hud_brackets(30, 30, 420, 192, 10, acc);
 
