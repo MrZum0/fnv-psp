@@ -1332,6 +1332,145 @@ static void test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg(void) {
     printf("[PASS] v0.16.0 Cross-Port Alpha Cutouts, Z-Up REFR, 6-Plane Rust Culler, Weather/Hazards, Hardcore SLP/HoT, Act III + 5 DLCs (32 Quests), Ending Slideshow, fnv_psp.cfg & Save v8\n");
 }
 
+static void test_v170_video_overhaul_rigs_anims_world_and_dialogue(void) {
+    const char *dir = "/tmp/fnv_v170_test";
+    assert(system("mkdir -p /tmp/fnv_v170_test/meshes/armor") == 0);
+
+    /* 1. Clamped .kf Animation Sampling & Upright Firing Pose (fixes arms-overhead & pelvis-sink bug!) */
+    BakedAnimClip bad_clip;
+    memset(&bad_clip, 0, sizeof(bad_clip));
+    FnvPspBoneKey bad_keys[12];
+    memset(bad_keys, 0, sizeof(bad_keys));
+    for (int f = 0; f < 2; f++) {
+        bad_keys[f * 6 + 0].pos[1]       = -1.85f; /* Pelvis sink! */
+        bad_keys[f * 6 + 1].rot_euler[0] =  3.20f; /* Torso flip! */
+        bad_keys[f * 6 + 2].pos[1]       =  0.90f; /* Floating head! */
+        bad_keys[f * 6 + 3].rot_euler[0] = -2.90f; /* Leg hyper-swing! */
+        bad_keys[f * 6 + 4].rot_euler[0] =  2.90f;
+        bad_keys[f * 6 + 5].rot_euler[0] =  4.20f; /* Arm overhead! */
+    }
+    bad_clip.loaded = 1;
+    bad_clip.hdr.bone_count = 6;
+    bad_clip.hdr.frame_count = 2;
+    bad_clip.hdr.fps = 30.0f;
+    bad_clip.keys = bad_keys;
+
+    ActorPose p_clamped;
+    anim_sample_clip(&p_clamped, &bad_clip, 0.4f, 0.5f);
+    assert(isfinite(p_clamped.pelvis_y) && p_clamped.pelvis_y >= -0.105f && p_clamped.pelvis_y <= 0.085f);
+    assert(p_clamped.l_arm_pitch >= -0.66f && p_clamped.l_arm_pitch <= 0.66f);
+    assert(p_clamped.r_arm_pitch >= -0.76f && p_clamped.r_arm_pitch <= 0.76f);
+    assert(p_clamped.torso_pitch >= -0.15f && p_clamped.torso_pitch <= 0.19f);
+
+    /* 2. Mean-Width Cone Rejection EVEN WITH 2 Stray Wide Shoulder Vertices (fixes Ringo & Chomps Lewis!) */
+    const char *tricky_cone = "/tmp/fnv_v170_test/meshes/armor/settler_tricky.pmdl";
+    {
+        FnvPspVertex v[22];
+        memset(v, 0, sizeof(v));
+        for (int i = 0; i < 8; i++) {
+            float ang = (float)i * 0.7854f;
+            v[i].x     = cosf(ang) * 20.0f; v[i].y     = 4.0f;  v[i].z     = sinf(ang) * 18.0f;
+            v[8 + i].x = cosf(ang) * 14.0f; v[8 + i].y = 48.0f; v[8 + i].z = sinf(ang) * 12.0f;
+        }
+        /* Chest band y=78..95: 4 narrow core vertices (|x|=2.2) + 2 wide stray vertices (x=-18,+18) */
+        v[16].x = -2.2f; v[16].y = 82.0f; v[16].z =  5.0f;
+        v[17].x =  2.2f; v[17].y = 82.0f; v[17].z =  5.0f;
+        v[18].x = -2.2f; v[18].y = 88.0f; v[18].z = -5.0f;
+        v[19].x =  2.2f; v[19].y = 88.0f; v[19].z = -5.0f;
+        v[20].x = -18.0f; v[20].y = 84.0f; v[20].z = 0.0f;
+        v[21].x =  18.0f; v[21].y = 84.0f; v[21].z = 0.0f;
+        uint16_t ix[78];
+        int k = 0;
+        for (int i = 0; i < 8; i++) {
+            int n = (i + 1) % 8;
+            ix[k++] = (uint16_t)i; ix[k++] = (uint16_t)n; ix[k++] = (uint16_t)(8 + i);
+            ix[k++] = (uint16_t)n; ix[k++] = (uint16_t)(8 + n); ix[k++] = (uint16_t)(8 + i);
+        }
+        for (int i = 0; i < 8; i++) {
+            int n = (i + 1) % 8;
+            ix[k++] = (uint16_t)(8 + i); ix[k++] = (uint16_t)(8 + n); ix[k++] = (uint16_t)(16 + (i % 4));
+        }
+        ix[k++] = 16; ix[k++] = 20; ix[k++] = 18;
+        ix[k++] = 17; ix[k++] = 21; ix[k++] = 19;
+        FnvPspModelHeader mh;
+        memset(&mh, 0, sizeof(mh));
+        mh.magic = FNVPSP_MAGIC_PMDL; mh.version = FNVPSP_FMT_VERSION;
+        mh.vertex_count = 22; mh.index_count = (uint32_t)k; mh.flags = FNVPSP_PMDL_FLAG_CHARACTER;
+        FILE *fp = fopen(tricky_cone, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&mh, sizeof(mh), 1, fp) == 1);
+        assert(fwrite(v, sizeof(FnvPspVertex), 22, fp) == 22);
+        assert(fwrite(ix, sizeof(uint16_t), (size_t)k, fp) == (size_t)k);
+        fclose(fp);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.data_dir, sizeof(s.data_dir), "%s", dir);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", dir);
+    s.mode = MODE_PLAY;
+
+    int tc_slot = assets_load_pmdl_cached(&s, "meshes/armor/settler_tricky.pmdl");
+    assert(tc_slot >= 0);
+    assert(s.models[tc_slot].is_sliver == 1); /* Rejected despite 2 wide stray vertices! */
+
+    /* Firing stays upright even if a noisy attack_clip was loaded */
+    s.attack_clip = bad_clip;
+    InputState in;
+    memset(&in, 0, sizeof(in));
+    in.fire_held = 1;
+    for (int f = 0; f < 10; f++) engine_step_simulation(&s, &in, 0.04f);
+    assert(s.player_pose.pelvis_y >= -0.12f && s.player_pose.pelvis_y <= 0.12f);
+    assert(fabsf(s.player_pose.r_arm_pitch) <= 1.25f);
+    s.attack_clip.loaded = 0;
+    s.attack_clip.keys = NULL;
+
+    /* 3. Doc Mitchell's House Cozy Details + Authentic FNV Dialogue Face-Zoom Camera & Fast Reveal! */
+    int doc = find_actor_by_substr(&s, "DOC MITCHELL");
+    assert(doc >= 0);
+    int found_iv = 0, found_kitchen = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 22) found_iv = 1;
+        if (s.props[i].style == 23) found_kitchen = 1;
+    }
+    assert(found_iv && found_kitchen);
+
+    dialogue_open_for_actor(&s, doc);
+    assert(s.dialogue.active == 1 && s.dialogue.reveal_chars >= 24.0f);
+    memset(&in, 0, sizeof(in));
+    for (int f = 0; f < 25; f++) engine_step_simulation(&s, &in, 0.05f);
+    assert(s.dialogue.reveal_chars >= (float)strlen(s.dialogue.subtitle));
+    assert(fabsf(s.cam_look.y - (s.enemies[doc].pos.y + 1.42f)) < 0.15f);
+    assert(engine_dist3(s.cam_eye, s.enemies[doc].pos) < 3.0f);
+    s.dialogue.active = 0;
+
+    /* 4. Sloan Quarry & Goodsprings Cemetery Authentic Props (ZERO purple casino plinths in the desert!) */
+    int i_sloan = find_travel_cell_by_substr(&s, "Sloan");
+    assert(i_sloan >= 0 && engine_travel_to_cell(&s, i_sloan) == 0);
+    assert(find_actor_by_substr(&s, "CHOMPS") >= 0);
+    assert(find_actor_by_substr(&s, "DEATHCLAW") >= 0);
+    int found_corvega = 0, found_plinth = 0, found_cliff = 0, found_sign = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].style == 21) found_corvega = 1;
+        if (s.props[i].style == 9)  found_plinth = 1;
+        if (s.props[i].kind == 2 && strstr(s.props[i].label, "QUARRY CLIFF")) found_cliff = 1;
+        if (s.props[i].kind == 4 && strstr(s.props[i].label, "DANGER")) found_sign = 1;
+    }
+    assert(found_corvega && !found_plinth && found_cliff && found_sign);
+
+    int i_cem = find_travel_cell_by_substr(&s, "Cemetery");
+    assert(i_cem >= 0 && engine_travel_to_cell(&s, i_cem) == 0);
+    int found_cross = 0, found_grave = 0;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 4 && strstr(s.props[i].label, "GRAVE MARKER")) found_cross++;
+        if (s.props[i].kind == 2 && strstr(s.props[i].label, "SHALLOW GRAVE")) found_grave = 1;
+    }
+    assert(found_cross >= 4 && found_grave);
+
+    engine_free_assets(&s);
+    printf("[PASS] v0.17.0 Clamped Anim/Upright Fire, Mean-Width Cone Reject, Doc Mitchell Clinic, FNV Dialogue Camera & Desert Props\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -1340,6 +1479,7 @@ int main(int argc, char **argv) {
     test_v140_rigging_radio_companions_casino_and_26quests();
     test_v150_world_scale_daynight_wait_persist_and_camera();
     test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg();
+    test_v170_video_overhaul_rigs_anims_world_and_dialogue();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

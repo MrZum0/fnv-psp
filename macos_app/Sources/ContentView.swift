@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.16.0")
+                    Text("FNV PSP Builder v0.17.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,23 +456,23 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.16.0)",
+            SectionCard("Current Implementation Status (v0.17.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
-                roadmapRow("Cross-Hardware FNV Port Architecture, 6-Plane Rust Culler & Alpha Cutouts", "Working (v0.16.0)", .green,
-                           "Integrates proven techniques from PS Vita (fnv_decomp_psvita_port), Switch (FNV-NX), Android, iOS, macOS Metal & Rust FNV ports: NIF NaN/color sanitization, NiAlphaProperty foliage cutouts (GU_ALPHA_TEST + GU_TCC_RGBA), UV/normal-preserving decimation, exact ESM GRUP cell tracking + SCOL/FURN/marker filtering, Gamebryo Z-up -> PSP Y-up REFR coordinate fix, authentic Doc Mitchell outfit/face, Rust 6-plane AABB + 3-tier detailGroup batch culler, runtime fnv_psp.cfg & frame-time spike telemetry.")
-                roadmapRow("Dynamic Weather, Act III Hoover Dam Finale, 5-DLC Campaigns, Hardcore & Save v8", "Working (v0.16.0)", .green,
-                           "3D Dust Storm / Zion Rain / Sierra Madre Toxic Cloud weather + radiation zones; complete Act III Second Battle of Hoover Dam (4 faction endings + Legate Lanius + 6-slide Ending Slideshow); playable Dead Money (Bomb Collar + 37 Gold Bars), Honest Hearts (Joshua Graham), Old World Blues (Dr. Klein + X-42), Lonesome Road (Divide Warheads + Ulysses) & GRA 1★/2★/3★ challenges (32 total quests); Hardcore SLP + delayed Stimpak HoT; Save v8.")
+                roadmapRow("Gameplay Fidelity, Creature Rigs, Seamless Mojave Terrain & HUD/Dialogue Overhaul", "Working (v0.17.0)", .green,
+                           "Forensic overhaul from live gameplay capture: eliminates cyan-box Deathclaws (new articulated Deathclaw, Gecko, Radscorpion, Super Mutant, Feral Ghoul, ED-E & Rex rigs), cone-body NPCs (mean-width chest check), arms-overhead firing clips (clamped .kf sampling), paddle weapons (wrist-seated firearms + star muzzle flash), desert carpet seams (dedicated height-welded outer desert skirt), purple-plinth desert cars (style 21 rusted Corvega), blocky cliffs/signs/poles (sculpted outcrops, twin-post signs, timber utility poles, wooden crosses & Joshua trees), Doc Mitchell interior arch/kitchen/IV details, live 3D Mojave Sunset + NCR Ranger Title screen, panoramic Intro skyline, FNV dialogue face-zoom & zero-overlap word-wrapped HUD.")
+                roadmapRow("Cross-Hardware FNV Port Architecture, Weather, Act III Hoover Dam & 5 DLCs", "Working (v0.16.0)", .green,
+                           "Integrates PS Vita/Switch/Android/iOS/macOS/Rust FNV port breakthroughs (NIF NaN sanitization, NiAlphaProperty foliage cutouts, UV/normal decimation, ESM GRUP + Gamebryo Z-up REFR fix, Rust 6-plane AABB + detailGroup culler, runtime fnv_psp.cfg & spike profiler) + 3D Weather, Act III Hoover Dam (4 faction endings + 6-slide Ending Slideshow), all 5 playable DLCs + GRA (32 quests) & Save v8.")
                 roadmapRow("Pinned 256-Slot VRAM/RAM Pool, 2.4km 32-Hub Mojave, 24h Day/Night & Wait", "Working (v0.15.0)", .green,
-                           "256-slot pinned EDRAM + Main-RAM texture pool (zero LRU corruption), strict western texture/cone/flora/weapon filters, full surface texturing, 2,400m x 2,400m 32-hub Mojave, 24h solar sky + Pip-Boy Flashlight, 1-24h Wait menu, RAM/Save World Memory (72h respawn / permanent bosses) & overhauled right-shoulder 3rd-person camera.")
+                           "256-slot pinned EDRAM + Main-RAM texture pool (zero LRU corruption), full surface texturing, 2,400m x 2,400m 32-hub Mojave, 24h solar sky + Pip-Boy Flashlight, 1-24h Wait menu, RAM/Save World Memory & overhauled right-shoulder 3rd-person camera.")
                 roadmapRow("8 Companions, Casinos, Caravan, RPG Minigames, ME Audio & Cross-Platform Builders", "Working (v0.11–14.0)", .green,
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.17.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.18.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.17.0 — 1:1 Full World (~187 Locations), XTEL Interiors & FaceGen", "Next (v0.17.0)", .orange,
+                roadmapRow("v0.18.0 — 1:1 Full World (~187 Locations), XTEL Interiors & FaceGen", "Next (v0.18.0)", .orange,
                            "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming/Water & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
-                roadmapRow("v0.18.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Dynamic LOD", "Planned (v0.18)", .orange,
+                roadmapRow("v0.19.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.19)", .orange,
                            "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing + DLC temporary companions; Mysterious Broadcast station & exact per-INFO FormID voice mapping.")
                 roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
                            "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")

@@ -123,6 +123,30 @@ void anim_sample_clip(ActorPose *out, const BakedAnimClip *clip, float phase_rad
     out->r_arm_pitch = (k0[5].rot_euler[0] * (1.0f - alpha) + k1[5].rot_euler[0] * alpha) - recoil * 0.25f;
     out->l_arm_pitch = -out->l_leg_pitch * 0.45f;
     out->gun_kick    = recoil * 0.14f;
+
+    /* v0.17.0: Clamp raw .kf/.panm bone tracks to strict anatomical bounds so no retail
+     * Gamebryo world-unit translation or 180-deg Euler keyframe can sink pelvis or flip arms! */
+    if (!isfinite(out->pelvis_y))    out->pelvis_y = 0.0f;
+    if (!isfinite(out->torso_pitch)) out->torso_pitch = 0.0f;
+    if (!isfinite(out->head_bob))    out->head_bob = 0.0f;
+    if (!isfinite(out->l_leg_pitch)) out->l_leg_pitch = 0.0f;
+    if (!isfinite(out->r_leg_pitch)) out->r_leg_pitch = 0.0f;
+    if (!isfinite(out->l_arm_pitch)) out->l_arm_pitch = 0.0f;
+    if (!isfinite(out->r_arm_pitch)) out->r_arm_pitch = 0.0f;
+    if (out->pelvis_y < -0.10f)    out->pelvis_y = -0.10f;
+    if (out->pelvis_y >  0.08f)    out->pelvis_y =  0.08f;
+    if (out->torso_pitch < -0.14f) out->torso_pitch = -0.14f;
+    if (out->torso_pitch >  0.18f) out->torso_pitch =  0.18f;
+    if (out->head_bob < -0.04f)    out->head_bob = -0.04f;
+    if (out->head_bob >  0.04f)    out->head_bob =  0.04f;
+    if (out->l_leg_pitch < -0.60f) out->l_leg_pitch = -0.60f;
+    if (out->l_leg_pitch >  0.60f) out->l_leg_pitch =  0.60f;
+    if (out->r_leg_pitch < -0.60f) out->r_leg_pitch = -0.60f;
+    if (out->r_leg_pitch >  0.60f) out->r_leg_pitch =  0.60f;
+    if (out->l_arm_pitch < -0.65f) out->l_arm_pitch = -0.65f;
+    if (out->l_arm_pitch >  0.65f) out->l_arm_pitch =  0.65f;
+    if (out->r_arm_pitch < -0.75f) out->r_arm_pitch = -0.75f;
+    if (out->r_arm_pitch >  0.75f) out->r_arm_pitch =  0.75f;
 }
 
 void anim_blend_pose(ActorPose *dst, const ActorPose *a, const ActorPose *b, float t) {

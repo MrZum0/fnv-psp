@@ -574,7 +574,30 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                    strstr(rel_pmdl, "dress") || strstr(rel_pmdl, "gown") ||
                                    strstr(rel_pmdl, "robe") || strstr(rel_pmdl, "cape") ||
                                    strstr(rel_pmdl, "apron") || strstr(rel_pmdl, "cloak") ||
+                                   strstr(rel_pmdl, "duster") || strstr(rel_pmdl, "trench") ||
+                                   strstr(rel_pmdl, "poncho") || strstr(rel_pmdl, "shawl") ||
                                    strstr(rel_pmdl, "belt"));
+                int is_bad_crea = (strstr(rel_pmdl, "egg") || strstr(rel_pmdl, "meat") ||
+                                   strstr(rel_pmdl, "blood") || strstr(rel_pmdl, "decal") ||
+                                   strstr(rel_pmdl, "marker") || strstr(rel_pmdl, "trigger") ||
+                                   strstr(rel_pmdl, "fx") || strstr(rel_pmdl, "nest") ||
+                                   strstr(rel_pmdl, "cocoon") || strstr(rel_pmdl, "pile") ||
+                                   strstr(rel_pmdl, "corpse") || strstr(rel_pmdl, "ragdoll") ||
+                                   strstr(rel_pmdl, "box") || strstr(rel_pmdl, "cube") ||
+                                   strstr(rel_pmdl, "collision") || strstr(rel_pmdl, "tail") ||
+                                   strstr(rel_pmdl, "claw") || strstr(rel_pmdl, "horn") ||
+                                   strstr(rel_pmdl, "head"));
+                int is_bad_arch = (strstr(rel_pmdl, "scaffold") || strstr(rel_pmdl, "frame") ||
+                                   strstr(rel_pmdl, "fence") || strstr(rel_pmdl, "railing") ||
+                                   strstr(rel_pmdl, "stairs") || strstr(rel_pmdl, "ladder") ||
+                                   strstr(rel_pmdl, "pillar") || strstr(rel_pmdl, "column") ||
+                                   strstr(rel_pmdl, "beam") || strstr(rel_pmdl, "wall") ||
+                                   strstr(rel_pmdl, "floor") || strstr(rel_pmdl, "ceil") ||
+                                   strstr(rel_pmdl, "roof") || strstr(rel_pmdl, "int") ||
+                                   strstr(rel_pmdl, "kit") || strstr(rel_pmdl, "piece") ||
+                                   strstr(rel_pmdl, "part") || strstr(rel_pmdl, "debris") ||
+                                   strstr(rel_pmdl, "rubble") || strstr(rel_pmdl, "door") ||
+                                   strstr(rel_pmdl, "window") || strstr(rel_pmdl, "sign"));
                 int is_bad_weap = (strstr(rel_pmdl, "ammo") || strstr(rel_pmdl, "clip") ||
                                    strstr(rel_pmdl, "mag") || strstr(rel_pmdl, "case") ||
                                    strstr(rel_pmdl, "box") || strstr(rel_pmdl, "casing") ||
@@ -594,7 +617,7 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
 
                 if (strstr(rel_pmdl, "headhuman") || (strstr(rel_pmdl, "characters/head/") && strstr(rel_pmdl, "head"))) {
                     bucket = 6; tag = "HEAD";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") ||
+                } else if (!is_bad_part && !is_bad_crea && (strstr(rel_pmdl, "creatures") || strstr(rel_pmdl, "securitron") ||
                                             strstr(rel_pmdl, "eyebot") || strstr(rel_pmdl, "cyberdog") ||
                                             strstr(rel_pmdl, "gecko") || strstr(rel_pmdl, "robot"))) {
                     bucket = 1; tag = "CREA";
@@ -616,7 +639,7 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
                                             strstr(rel_pmdl, "bed") || strstr(rel_pmdl, "table") ||
                                             strstr(rel_pmdl, "chair") || strstr(rel_pmdl, "shelf"))) {
                     bucket = 8; tag = "FURN";
-                } else if (!is_bad_part && (strstr(rel_pmdl, "architecture/goodsprings") ||
+                } else if (!is_bad_part && !is_bad_arch && (strstr(rel_pmdl, "architecture/goodsprings") ||
                                             strstr(rel_pmdl, "architecture/wasteland") ||
                                             strstr(rel_pmdl, "saloon") || strstr(rel_pmdl, "shack") ||
                                             strstr(rel_pmdl, "motel") || strstr(rel_pmdl, "ranch") ||

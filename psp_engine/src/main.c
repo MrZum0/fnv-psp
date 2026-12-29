@@ -9,7 +9,7 @@
 #include <psputility_avmodules.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 16);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 17);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048); /* Leave 2 MB headroom for PSP Media Engine AV PRX modules (62 MB user heap!) */
 

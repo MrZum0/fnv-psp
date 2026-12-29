@@ -776,10 +776,14 @@ static void build_boulder_city_exterior(EngineState *s, float ax, float az) {
 }
 
 static void build_sloan_quarry(EngineState *s, float ax, float az) {
-    add_prop(s, ax, az, -9.0f, 0.0f, -4.0f, 6.2f, 3.2f, 4.8f, 0.1f,  0xFF565E68u, 0, "SLOAN MINING SHACK");
-    add_prop(s, ax, az,  8.0f, 0.0f, -8.0f, 5.4f, 4.2f, 4.8f,-0.25f, 0xFF586472u, 2, "QUARRY CLIFF");
-    add_prop(s, ax, az, -6.0f, 0.0f,  8.5f, 4.4f, 2.2f, 0.3f, 0.3f,  0xFF3648A8u, 4, "DANGER: QUARRY ROAD");
+    add_prop(s, ax, az, -9.2f, 0.0f, -4.0f, 6.4f, 3.2f, 4.8f, 0.1f,  0xFF565E68u, 0, "SLOAN MINING SHACK");
+    add_prop(s, ax, az,  8.2f, 0.0f, -8.5f, 5.8f, 4.4f, 5.0f,-0.25f, 0xFF8A9AB0u, 2, "QUARRY CLIFF");
+    add_prop(s, ax, az, 12.0f, 0.0f, -2.5f, 4.2f, 2.8f, 3.6f, 0.4f,  0xFF8292A8u, 2, "QUARRY BOULDER");
+    add_prop(s, ax, az, -6.2f, 0.0f,  8.5f, 4.2f, 2.4f, 0.3f, 0.3f,  0xFF425468u, 4, "DANGER: QUARRY ROAD");
+    add_prop(s, ax, az, -13.5f,0.0f,  4.0f, 1.4f, 7.6f, 1.4f, 0.0f,  0xFF5E6A74u, 1, "POWER PYLON");
+    add_prop_styled(s, ax, az, 8.8f, 0.0f, 7.2f, 3.8f, 1.4f, 1.7f, -0.5f, 0xFF6E7A84u, 4, 21, INT_NONE, "RUSTED CORVEGA");
     add_prop(s, ax, az,  4.5f, 0.0f,  2.5f, 1.2f, 0.9f, 1.2f, 0.0f,  0xFF3C5C7Du, 5, "MINER TOOLBOX");
+    add_prop(s, ax, az, -14.0f,0.0f, -10.0f, 0.45f, 2.5f, 0.45f, 0.2f, 0xFF3E7245u, 3, NULL);
     add_actor(s, ax, az, "CHOMPS LEWIS",    0, 0, 0, -3.5f,  3.0f, 130, 3, 0.06f, 4);
     add_actor(s, ax, az, "YOUNG DEATHCLAW", 1, 0, 0,  6.5f, -9.5f, 155, 8, 0.15f, 7);
     add_actor(s, ax, az, "QUARRY RAIDER",   1, 0, 0, -1.5f, -12.0f, 85, 4, 0.08f, 5);
@@ -1054,11 +1058,14 @@ static void build_jacobstown(EngineState *s, float ax, float az) {
 
 static void build_goodsprings_cemetery(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  0.0f, 0.0f, -11.5f, 2.8f, 6.8f, 2.8f, 0.0f, 0xFF5C6C7Eu, 1, "WATER TOWER");
-    add_prop(s, ax, az, -5.0f, 0.0f,  -4.0f, 0.25f, 1.5f, 0.25f, 0.1f, 0xFF5A6878u, 4, "GRAVE MARKER");
-    add_prop(s, ax, az,  5.0f, 0.0f,  -4.5f, 0.25f, 1.5f, 0.25f,-0.1f, 0xFF5A6878u, 4, "GRAVE MARKER");
-    add_prop(s, ax, az,  0.0f, 0.0f,  -3.0f, 1.8f, 0.35f, 2.6f, 0.0f, 0xFF6A8098u, 2, "SHALLOW GRAVE");
+    add_prop(s, ax, az, -5.0f, 0.0f,  -4.0f, 0.85f, 1.55f, 0.25f, 0.12f, 0xFF6A7A88u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az,  5.0f, 0.0f,  -4.5f, 0.85f, 1.55f, 0.25f,-0.10f, 0xFF6A7A88u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az, -2.8f, 0.0f,  -7.2f, 0.85f, 1.45f, 0.25f, 0.06f, 0xFF6A7A88u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az,  3.2f, 0.0f,  -7.6f, 0.85f, 1.50f, 0.25f,-0.08f, 0xFF6A7A88u, 4, "GRAVE MARKER");
+    add_prop(s, ax, az,  0.0f, 0.0f,  -3.0f, 2.1f, 0.42f, 2.8f, 0.0f, 0xFF6A8098u, 2, "SHALLOW GRAVE");
     add_prop(s, ax, az,  3.5f, 0.0f,  -2.5f, 1.1f, 0.85f, 1.1f, 0.2f, 0xFF3E6082u, 5, "GRAVE STASH");
     add_prop(s, ax, az, -9.0f, 0.0f,   2.0f, 0.45f, 2.4f, 0.45f, 0.0f, 0xFF3E7245u, 3, NULL);
+    add_prop(s, ax, az,  9.5f, 0.0f,   3.0f, 0.45f, 2.6f, 0.45f, 0.5f, 0xFF3E7245u, 3, NULL);
     add_actor(s, ax, az, "BARK SCORPION",   1, 0, 0, -4.5f, -7.5f,  72, 3, 0.06f, 3);
     add_actor(s, ax, az, "RADSCORPION",     1, 0, 0,  5.5f, -8.0f,  95, 6, 0.10f, 4);
 }
@@ -1075,7 +1082,7 @@ static void build_primm_pass(EngineState *s, float ax, float az) {
 
 static void build_gibson_scrap_yard(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -8.0f, 0.0f, -8.0f, 6.4f, 3.2f, 4.8f, 0.08f, 0xFF566E88u, 0, "GIBSON SHACK");
-    add_prop_styled(s, ax, az, 6.5f, 0.0f, -6.5f, 3.8f, 1.4f, 1.8f, 0.4f, 0xFF56687Au, 4, 9, INT_NONE, "SCRAP SEDAN");
+    add_prop_styled(s, ax, az, 6.5f, 0.0f, -6.5f, 3.8f, 1.4f, 1.8f, 0.4f, 0xFF6A7880u, 4, 21, INT_NONE, "SCRAP SEDAN");
     add_prop_styled(s, ax, az, 4.2f, 0.0f, -2.5f, 1.6f, 1.1f, 0.85f, 0.0f, 0xFF566A7Au, 7, 19, INT_NONE, "SCRAP WORKBENCH");
     tag_last_prop(s, 0, 0, 4);
     add_prop(s, ax, az, -2.0f, 0.0f, -4.0f, 1.1f, 0.9f, 1.1f, 0.1f, 0xFF3E6082u, 5, "SCRAP PARTS CRATE");
@@ -1156,20 +1163,23 @@ static void scatter_desert_perimeter(EngineState *s, float cx, float cz) {
 }
 
 static void scatter_mojave_roadside_details(EngineState *s, float cx, float cz) {
-    static const float offsets[6][2] = {
-        {-18.0f, -14.0f}, { 18.0f, -16.0f}, {-20.0f, 12.0f},
-        { 22.0f,  10.0f}, {  0.0f, -28.0f}, {  0.0f, 26.0f}
+    static const float offsets[8][2] = {
+        {-16.0f, -14.0f}, { 16.0f, -18.0f}, {-20.0f, 12.0f}, { 20.0f,  10.0f},
+        { -9.0f, -29.0f}, { 11.0f,  26.0f}, {-26.0f, -2.0f}, { 25.0f,  -4.0f}
     };
-    for (int i = 0; i < 6 && s->prop_count < MAX_PROPS - 4; i++) {
+    for (int i = 0; i < 8 && s->prop_count < MAX_PROPS - 4; i++) {
         float wx = cx + offsets[i][0];
         float wz = cz + offsets[i][1];
-        if (world_road_proximity(wx, wz) > 0) wx += (offsets[i][0] >= 0.0f ? 8.0f : -8.0f);
-        if ((i % 3) == 0) {
-            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 1.4f, 8.2f, 1.4f, 0.0f, 0xFF5E6A74u, 1, "POWER PYLON");
-        } else if ((i % 3) == 1) {
-            add_prop_styled(s, wx, wz, 0.0f, 0.0f, 0.0f, 3.8f, 1.4f, 1.7f, 0.4f * (float)i, 0xFF56687Au, 4, 9, INT_NONE, "RUINED SEDAN");
+        if (world_road_proximity(wx, wz) > 0) wx += (offsets[i][0] >= 0.0f ? 8.5f : -8.5f);
+        if ((i % 4) == 0) {
+            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 1.2f, 7.6f, 1.2f, 0.0f, 0xFF5E6A74u, 1, "POWER PYLON");
+        } else if ((i % 4) == 1) {
+            /* v0.17.0: Style 21 rusted desert wrecked Corvega directly on sand (NO purple casino carpet!) */
+            add_prop_styled(s, wx, wz, 0.0f, 0.0f, 0.0f, 3.8f, 1.4f, 1.7f, 0.45f * (float)i, 0xFF6A7880u, 4, 21, INT_NONE, "RUSTED CORVEGA");
+        } else if ((i % 4) == 2) {
+            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 0.45f, 2.7f, 0.45f, 0.4f * (float)i, 0xFF3E6E44u, 3, NULL);
         } else {
-            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 0.45f, 2.7f, 0.45f, 0.0f, 0xFF3E6E44u, 3, NULL);
+            add_prop(s, wx, wz, 0.0f, 0.0f, 0.0f, 3.1f, 1.7f, 2.5f, 0.6f * (float)i, 0xFF72869Cu, 2, NULL);
         }
     }
 }
@@ -1331,17 +1341,21 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
 
     if (id == INT_DOC_MITCHELL) {
         snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "Doc Mitchell's House");
-        /* Cozy Mojave clinic: Exam Bed, Interactive Vigor Tester, Desk+Terminal, Couch, Shelves, Locked Safe */
-        add_prop_styled(s, 0.0f, 0.0f, -4.8f, 0.0f, -6.2f, 2.5f, 0.9f, 1.4f, 0.0f,  0xFF566E84u, 7, 1, INT_NONE, "EXAM BED");
+        /* Cozy Authentic FNV Doc Mitchell Clinic: Exam Bed + IV Stand, Vigor Tester, Desk+Terminal,
+         * Couch, Medicine Shelf, 1950s Kitchen Counter/Stove, Southwestern Rug & Medical Safe */
+        add_prop_styled(s, 0.0f, 0.0f, -5.0f, 0.0f, -6.5f, 2.5f, 0.9f, 1.4f, 0.0f,  0xFF566E84u, 7, 1, INT_NONE, "EXAM BED");
+        add_prop_styled(s, 0.0f, 0.0f, -3.2f, 0.0f, -7.8f, 0.9f, 2.1f, 0.6f, 0.0f,  0xFF8C9AA4u, 7, 22, INT_NONE, "IV STAND & CABINET");
         add_prop_styled(s, 0.0f, 0.0f,  5.6f, 0.0f, -5.6f, 0.95f, 2.1f, 0.75f, -0.55f, 0xFF324B3Au, 7, 2, INT_NONE, "VIGOR TESTER");
         tag_last_prop(s, 0, 0, 1); /* Opens full 3-page CharGen! */
-        add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -7.2f, 2.0f, 0.9f, 1.1f, 0.0f,  0xFF3A5474u, 7, 3, INT_NONE, "DOC DESK");
-        add_prop_styled(s, 0.0f, 0.0f,  3.2f, 0.0f, -7.2f, 0.85f, 1.45f, 0.75f, 0.0f, 0xFF385242u, 7, 17, INT_NONE, "CLINIC TERMINAL");
+        add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -7.4f, 2.0f, 0.9f, 1.1f, 0.0f,  0xFF3A5474u, 7, 3, INT_NONE, "DOC DESK");
+        add_prop_styled(s, 0.0f, 0.0f,  3.2f, 0.0f, -7.4f, 0.85f, 1.45f, 0.75f, 0.0f, 0xFF385242u, 7, 17, INT_NONE, "CLINIC TERMINAL");
         tag_last_prop(s, 1, 0, 2); /* Very Easy(0) RobCo Terminal Hacking! */
-        add_prop_styled(s, 0.0f, 0.0f, -5.6f, 0.0f, -1.2f, 2.1f, 0.9f, 1.0f, 1.57f, 0xFF385068u, 7, 4, INT_NONE, "CLINIC COUCH");
-        add_prop_styled(s, 0.0f, 0.0f,  6.8f, 0.0f, -1.4f, 1.6f, 2.0f, 0.6f, -1.57f,0xFF32465Cu, 7, 5, INT_NONE, "MEDICINE SHELF");
-        add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -2.2f, 4.8f, 0.04f, 3.8f, 0.0f, 0xFF324A6Eu, 8, 13, INT_NONE, "CLINIC RUG");
-        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -8.0f, 1.0f, 0.8f, 1.0f, 0.0f, 0xFF3E6082u, 5, "MEDICAL SAFE [EASY]");
+        add_prop_styled(s, 0.0f, 0.0f, -6.0f, 0.0f, -0.8f, 2.1f, 0.9f, 1.0f, 1.57f, 0xFF385068u, 7, 4, INT_NONE, "CLINIC COUCH");
+        add_prop_styled(s, 0.0f, 0.0f, -5.6f, 0.0f,  3.6f, 2.6f, 1.1f, 0.85f, 3.14f, 0xFFA2AEBAu, 7, 23, INT_NONE, "CLINIC KITCHEN");
+        add_prop_styled(s, 0.0f, 0.0f,  6.8f, 0.0f, -1.2f, 1.6f, 2.0f, 0.6f, -1.57f,0xFF32465Cu, 7, 5, INT_NONE, "MEDICINE SHELF");
+        add_prop_styled(s, 0.0f, 0.0f,  5.6f, 0.0f,  3.4f, 1.6f, 0.9f, 1.6f, 0.0f,  0xFF385272u, 7, 7, INT_NONE, "DINING TABLE");
+        add_prop_styled(s, 0.0f, 0.0f,  0.0f, 0.0f, -1.8f, 4.8f, 0.04f, 3.8f, 0.0f, 0xFF324A6Eu, 8, 13, INT_NONE, "CLINIC RUG");
+        add_prop(s, 0.0f, 0.0f,  5.8f, 0.0f, -8.2f, 1.0f, 0.8f, 1.0f, 0.0f, 0xFF3E6082u, 5, "MEDICAL SAFE [EASY]");
         tag_last_prop(s, 2, 0, 0); /* Easy(25) Lockpicking Safe! */
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E4D72u, 6, INT_NONE, "GOODSPRINGS");
         add_actor(s, 0.0f, 0.0f, "DOC MITCHELL", 0, 0, 1, 0.0f, -4.6f, 160, 4, 0.05f, 6);
@@ -2890,9 +2904,9 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             target_pose.pelvis_y -= 0.26f;
         } else if (target_st == ANIM_IDLE && s->idle_clip.loaded) {
             anim_sample_clip(&target_pose, &s->idle_clip, s->time_sec * 1.4f, s->player_recoil);
-        } else if ((target_st == ANIM_AIM_FIRE || target_st == ANIM_MELEE) && s->attack_clip.loaded) {
-            anim_sample_clip(&target_pose, &s->attack_clip, s->player_recoil * 3.14159f, s->player_recoil);
         } else {
+            /* Use crisp anatomical procedural poses for AIM_FIRE / RELOAD / MELEE
+             * so raw 1st-person/2ha .kf clips never flip arms overhead or drop pelvis! */
             anim_eval_pose(&target_pose, target_st, s->player_walk_phase, s->player_recoil, 0.0f, 0.0f, s->time_sec);
         }
         anim_blend_pose(&s->player_pose, &s->player_prev_pose, &target_pose, s->player_anim_blend);
@@ -3096,10 +3110,52 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     }
 
 update_camera: {
-        /* Overhauled Modern Over-the-Right-Shoulder 3rd-Person Camera (v0.15.0):
-         *  - Tight shoulder framing, dynamic fire zoom, raycast wall/prop collision pull-in,
-         *    and smooth exponential spring damping (zero wall clipping, zero camera snap!) */
+        /* Overhauled Modern Over-the-Right-Shoulder 3rd-Person Camera + Authentic FNV Dialogue Face-Zoom! */
         float dt_cam = (dt > 0.001f) ? dt : 0.033f;
+
+        if (s->mode == MODE_PLAY && s->dialogue.active &&
+            s->dialogue.actor_idx >= 0 && s->dialogue.actor_idx < s->enemy_count) {
+            ActorEntity *spk = &s->enemies[s->dialogue.actor_idx];
+            float dx = s->player_pos.x - spk->pos.x;
+            float dz = s->player_pos.z - spk->pos.z;
+            float d = sqrtf(dx * dx + dz * dz);
+            if (d < 0.1f) { dx = 0.0f; dz = 1.0f; d = 1.0f; }
+            float nx = dx / d, nz = dz / d;
+            spk->yaw = atan2f(dx, -dz);
+            s->player_yaw = atan2f(-dx, dz);
+            s->cam_yaw = s->player_yaw;
+
+            /* Authentic Fallout: New Vegas Conversation Camera: centered on speaker's upper chest/face! */
+            Vec3 dlg_look = { spk->pos.x, spk->pos.y + 1.42f, spk->pos.z };
+            Vec3 dlg_eye  = {
+                spk->pos.x + nx * 1.95f - nz * 0.24f,
+                spk->pos.y + 1.54f,
+                spk->pos.z + nz * 1.95f + nx * 0.24f
+            };
+            if (s->in_interior) {
+                if (dlg_eye.x < -7.45f) dlg_eye.x = -7.45f;
+                if (dlg_eye.x >  7.45f) dlg_eye.x =  7.45f;
+                if (dlg_eye.z < -8.95f) dlg_eye.z = -8.95f;
+                if (dlg_eye.z >  5.05f) dlg_eye.z =  5.05f;
+            }
+            if (!s->cam_inited) {
+                s->cam_smooth_eye = dlg_eye;
+                s->cam_smooth_look = dlg_look;
+                s->cam_inited = 1;
+            } else {
+                float a_d = 1.0f - expf(-10.0f * dt_cam);
+                s->cam_smooth_eye.x  += (dlg_eye.x  - s->cam_smooth_eye.x)  * a_d;
+                s->cam_smooth_eye.y  += (dlg_eye.y  - s->cam_smooth_eye.y)  * a_d;
+                s->cam_smooth_eye.z  += (dlg_eye.z  - s->cam_smooth_eye.z)  * a_d;
+                s->cam_smooth_look.x += (dlg_look.x - s->cam_smooth_look.x) * a_d;
+                s->cam_smooth_look.y += (dlg_look.y - s->cam_smooth_look.y) * a_d;
+                s->cam_smooth_look.z += (dlg_look.z - s->cam_smooth_look.z) * a_d;
+            }
+            s->cam_eye = s->cam_smooth_eye;
+            s->cam_look = s->cam_smooth_look;
+            return;
+        }
+
         float target_zoom = (s->mode == MODE_PLAY && (in->fire_held || s->player_recoil > 0.08f)) ? 0.42f : 0.0f;
         s->cam_fire_zoom += (target_zoom - s->cam_fire_zoom) * fminf(1.0f, dt_cam * 11.0f);
 

@@ -126,7 +126,7 @@ void dialogue_open_for_actor(EngineState *s, int actor_idx) {
     d->active = 1;
     d->actor_idx = actor_idx;
     d->selected = 0;
-    d->reveal_chars = 0.0f;
+    d->reveal_chars = 28.0f;
     d->option_count = 0;
     snprintf(d->speaker, sizeof(d->speaker), "%.27s", a->name);
     audio_play_sfx(SFX_UI_TICK);
@@ -719,7 +719,7 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         }
     }
 
-    d->reveal_chars = 0.0f;
+    d->reveal_chars = 28.0f;
     if (opt.closes && passed) {
         d->active = 0;
         audio_stop_voice();
@@ -731,7 +731,7 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
 void dialogue_update(EngineState *s, const InputState *in, float dt) {
     DialogueState *d = &s->dialogue;
     if (!d->active) return;
-    d->reveal_chars += dt * 48.0f;
+    d->reveal_chars += dt * 180.0f;
     if (in->part_next && d->option_count > 0) {
         d->selected = (d->selected + 1) % d->option_count;
         audio_play_sfx(SFX_UI_TICK);

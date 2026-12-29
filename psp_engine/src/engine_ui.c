@@ -365,44 +365,54 @@ static void draw_intro_overlay(const EngineState *s, uint32_t acc) {
 
 static void draw_title_screen(const EngineState *s, uint32_t acc) {
     char buf[88];
-    hud_rect(0, 0, 480, 272, 0x8C080604u);
-    hud_rect(0, 24, 480, 2, acc);
-    hud_rect(0, 244, 480, 2, acc);
-    hud_brackets(28, 36, 424, 196, 16, acc);
+    /* Authentic Fallout: New Vegas Title Screen over live 3D Mojave Sunset + NCR Ranger Vista! */
+    hud_rect(0, 0, 480, 20, 0xCC060402u);
+    hud_rect(0, 250, 480, 22, 0xCC060402u);
+    hud_rect(0, 20, 480, 1, (acc & 0x00FFFFFFu) | 0x80000000u);
+    hud_rect(0, 250, 480, 1, (acc & 0x00FFFFFFu) | 0x80000000u);
 
-    hud_text_shadow(74, 46, 3, acc, "FALLOUT");
-    hud_text_shadow(82, 70, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(72, 90, 1, acc, "PSP-2000/3000 ME + VFPU + RUST PORT  V0.16.0");
+    /* Subtle dark gradient card strictly behind title emblem & right-side FNV menu */
+    hud_rect(22, 34, 214, 62, 0x72080604u);
+    hud_rect(22, 34, 2, 62, acc);
+    hud_text_shadow(34, 42, 3, acc, "FALLOUT");
+    hud_text_shadow(38, 66, 2, 0xFFFFFFFFu, "NEW VEGAS");
+    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.17.0");
 
-    hud_rect(58, 108, 364, 48, 0xB80A0806u);
-    hud_frame(58, 108, 364, 48, acc);
-    snprintf(buf, sizeof(buf), "CORE: %.30s", fnv_rs_backend_name());
-    hud_text(68, 117, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "32-HUB MOJAVE  ACT III + 5 DLCS  WEATHER  SAVE V8");
-    hud_text(68, 134, 1, 0xFFD8D8D8u, buf);
+    /* Iconic Bottom-Right Fallout: New Vegas Menu Column */
+    int mx = 236, my = 158, mw = 224, mh = 76;
+    hud_rect(mx, my, mw, mh, 0xB80A0805u);
+    hud_brackets(mx, my, mw, mh, 10, acc);
 
     if (s->has_save_slot) {
         int best = -1;
         for (int i = 0; i < SAVE_SLOT_COUNT; i++) {
             if (s->save_metas[i].occupied) { best = i; break; }
         }
-        int y0 = 170, y1 = 192;
-        if (s->title_cursor == 0) hud_rect(76, y0 - 3, 328, 15, (acc & 0x00FFFFFFu) | 0x45000000u);
-        else                      hud_rect(76, y1 - 3, 328, 15, (acc & 0x00FFFFFFu) | 0x45000000u);
+        int y0 = my + 16, y1 = my + 42;
+        if (s->title_cursor == 0) hud_rect(mx + 8, y0 - 4, mw - 16, 18, (acc & 0x00FFFFFFu) | 0x48000000u);
+        else                      hud_rect(mx + 8, y1 - 4, mw - 16, 18, (acc & 0x00FFFFFFu) | 0x48000000u);
         if (best >= 0) {
-            snprintf(buf, sizeof(buf), "> CONTINUE  LVL %d - %.20s",
-                     (int)s->save_metas[best].level, s->save_metas[best].cell);
+            snprintf(buf, sizeof(buf), "%c CONTINUE (L%d %.12s)",
+                     s->title_cursor == 0 ? '>' : ' ', (int)s->save_metas[best].level, s->save_metas[best].cell);
         } else {
-            snprintf(buf, sizeof(buf), "> CONTINUE SAVED GAME");
+            snprintf(buf, sizeof(buf), "%c CONTINUE SAVED GAME", s->title_cursor == 0 ? '>' : ' ');
         }
-        hud_text(88, y0, 1, s->title_cursor == 0 ? 0xFFFFFFFFu : acc, buf);
-        hud_text(88, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, "> NEW GAME (PLAY OPENING CUTSCENE)");
+        hud_text_shadow(mx + 14, y0, 1, s->title_cursor == 0 ? 0xFFFFFFFFu : acc, buf);
+        snprintf(buf, sizeof(buf), "%c NEW GAME", s->title_cursor == 1 ? '>' : ' ');
+        hud_text_shadow(mx + 14, y1, 1, s->title_cursor == 1 ? 0xFFFFFFFFu : acc, buf);
+        hud_text(mx + 14, my + 62, 1, 0xFFD0C8BEu, "[UP/DN] SELECT   [START / R] CONFIRM");
     } else {
+        hud_rect(mx + 8, my + 18, mw - 16, 20, (acc & 0x00FFFFFFu) | 0x45000000u);
         if (((int)(s->time_sec * 2.5f) & 1) == 0) {
-            hud_text(110, 182, 1, 0xFFFFFFFFu, "PRESS [START] OR [R] TO BEGIN NEW GAME");
+            hud_text_shadow(mx + 18, my + 24, 1, 0xFFFFFFFFu, "> PRESS [START] OR [R] TO PLAY");
+        } else {
+            hud_text_shadow(mx + 18, my + 24, 1, acc, "> NEW GAME (OPENING SEQUENCE)");
         }
+        hud_text(mx + 14, my + 54, 1, 0xFFD0C8BEu, "32-HUB MOJAVE + ALL 5 DLCS");
     }
-    hud_text(74, 252, 1, acc, "THIRD-PERSON ONLY  R:FIRE  L:V.A.T.S.  SELECT:PIP-BOY");
+    hud_text(18, 7, 1, acc, "OBS / BETHESDA TRIBUTE   OPEN-SOURCE PSP PORT");
+    hud_text(388, 7, 1, 0xFFD0C8BEu, "30 FPS LOCKED");
+    hud_text(74, 258, 1, acc, "THIRD-PERSON ONLY  R:FIRE  L:V.A.T.S.  SELECT:PIP-BOY");
 }
 
 static void draw_chargen_overlay(const EngineState *s, uint32_t acc, uint32_t dim) {
@@ -930,40 +940,53 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_rect(475, 0, 5, 272, 0x751414FFu);
     }
 
-    /* 1. Clean Borderless Top-Left Location & Objective (NO heavy black box, NO truncation!) */
-    snprintf(buf, sizeof(buf), "%s", s->manifest.active_cell);
-    hud_text_shadow(12, 8, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "%.38s", s->quest.completed ? "QUEST COMPLETE" : s->quest.objective);
-    hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
+    int modal_open = (s->pipboy_open || s->dialogue.active || s->barter.active || s->levelup.active ||
+                      s->chargen.active || s->lockpick.active || s->hack.active || s->craft.active ||
+                      s->pickpocket.active || s->wait_ui.active || s->comp_wheel.active ||
+                      s->casino.active || s->paused) ? 1 : 0;
+    int top_banner_active = ((s->quest_toast_timer > 0.0f && s->quest_toast_title[0]) ||
+                             (s->vats.banner_timer > 0.0f && s->vats.last_banner[0]) ||
+                             (s->collar_timer > 0.1f)) ? 1 : 0;
 
-    /* Subtle Top-Right Level / Caps / FPS + Live Mojave Day/Night Clock & Light/Hardcore/AutoSave */
-    snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
-             (int)s->player_stats.level, (int)s->player_stats.caps,
-             s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
-    hud_text_shadow(348, 8, 1, acc, buf);
-    {
-        char clk[32];
-        engine_format_clock(s, clk, sizeof(clk));
-        const char *wtag = (s->weather == WEATHER_DUST_STORM) ? " DUST" :
-                           ((s->weather == WEATHER_ZION_RAIN) ? " RAIN" :
-                           ((s->weather == WEATHER_SIERRA_CLOUD) ? " CLOUD" : ""));
-        if (s->autosave_toast_timer > 0.0f) {
-            hud_text_shadow(384, 18, 1, 0xFFFFFFFFu, "AUTOSAVING...");
-        } else if (s->player_stats.hardcore) {
-            snprintf(buf, sizeof(buf), "H:%d F:%d S:%d%s",
-                     (int)s->player_stats.dehydration, (int)s->player_stats.starvation,
-                     (int)s->sleep_deprivation, (s->stimpak_hot_rem > 0.5f) ? " +HOT" : "");
-            uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600 ||
-                               s->sleep_deprivation >= 600) ? 0xFF4242FFu : acc;
-            hud_text_shadow(332, 18, 1, hc_col, buf);
-        } else {
-            snprintf(buf, sizeof(buf), "%s%s%s", clk, wtag, s->flashlight_on ? " [LIT]" : "");
-            hud_text_shadow(336, 18, 1, 0xFFE8E2D8u, buf);
+    /* 1. Clean Borderless Top-Left Location & Objective (capped at 29 chars so it NEVER touches Enemy HP bar!) */
+    if (!modal_open) {
+        snprintf(buf, sizeof(buf), "%.28s", s->manifest.active_cell);
+        hud_text_shadow(12, 8, 1, acc, buf);
+        snprintf(buf, sizeof(buf), "%.29s", s->quest.completed ? "QUEST COMPLETE" : s->quest.objective);
+        hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
+
+        /* Subtle Top-Right Level / Caps / FPS + Live Mojave Day/Night Clock & Light/Hardcore/AutoSave */
+        snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
+                 (int)s->player_stats.level, (int)s->player_stats.caps,
+                 s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
+        int tr_x = 468 - (int)strlen(buf) * 5;
+        if (tr_x < 312) tr_x = 312;
+        hud_text_shadow(tr_x, 8, 1, acc, buf);
+        {
+            char clk[32];
+            engine_format_clock(s, clk, sizeof(clk));
+            const char *wtag = (s->weather == WEATHER_DUST_STORM) ? " DUST" :
+                               ((s->weather == WEATHER_ZION_RAIN) ? " RAIN" :
+                               ((s->weather == WEATHER_SIERRA_CLOUD) ? " CLOUD" : ""));
+            if (s->autosave_toast_timer > 0.0f) {
+                snprintf(buf, sizeof(buf), "AUTOSAVING...");
+                hud_text_shadow(468 - (int)strlen(buf) * 5, 18, 1, 0xFFFFFFFFu, buf);
+            } else if (s->player_stats.hardcore) {
+                snprintf(buf, sizeof(buf), "H:%d F:%d S:%d%s",
+                         (int)s->player_stats.dehydration, (int)s->player_stats.starvation,
+                         (int)s->sleep_deprivation, (s->stimpak_hot_rem > 0.5f) ? " +HOT" : "");
+                uint32_t hc_col = (s->player_stats.dehydration >= 600 || s->player_stats.starvation >= 600 ||
+                                   s->sleep_deprivation >= 600) ? 0xFF4242FFu : acc;
+                hud_text_shadow(468 - (int)strlen(buf) * 5, 18, 1, hc_col, buf);
+            } else {
+                snprintf(buf, sizeof(buf), "%s%s%s", clk, wtag, s->flashlight_on ? " [LIT]" : "");
+                hud_text_shadow(468 - (int)strlen(buf) * 5, 18, 1, 0xFFE8E2D8u, buf);
+            }
         }
     }
 
     /* Dead Money Bomb Collar Speaker Warning Alert */
-    if (s->collar_timer > 0.1f && !s->pipboy_open && !s->paused) {
+    if (s->collar_timer > 0.1f && !modal_open) {
         int pulse = (((int)(s->time_sec * 8.0f)) & 1);
         uint32_t ccol = pulse ? 0xFF3838FFu : 0xFF2888FFu;
         hud_rect(108, 28, 264, 22, 0xDC1C0606u);
@@ -977,72 +1000,74 @@ void engine_ui_draw_hud(const EngineState *s) {
     }
 
     /* ReSA-PSP-DX / FNV-NX Live Performance, 6-Plane Rust Culler & Spike Telemetry (L+R+SELECT) */
-    if (s->perf_monitor) {
+    if (s->perf_monitor && !modal_open) {
         char ast[64], mst[48];
         audio_get_status(ast, sizeof(ast));
         media_get_status(mst, sizeof(mst));
-        hud_rect(246, 28, 224, 88, 0xD00A0805u);
-        hud_frame(246, 28, 224, 88, acc);
+        hud_rect(246, 32, 224, 88, 0xD00A0805u);
+        hud_frame(246, 32, 224, 88, acc);
         snprintf(buf, sizeof(buf), "%.30s", fnv_rs_backend_name());
-        hud_text(252, 33, 1, acc, buf);
+        hud_text(252, 37, 1, acc, buf);
         snprintf(buf, sizeof(buf), "FRM:%2.1f/%2.1fMS CPU:%2.1fMS",
                  (float)s->perf_frame_us_cur * 0.001f, (float)s->perf_frame_us_max * 0.001f,
                  (float)s->perf_cpu_us * 0.001f);
-        hud_text(252, 44, 1, 0xFFFFFFFFu, buf);
+        hud_text(252, 48, 1, 0xFFFFFFFFu, buf);
         snprintf(buf, sizeof(buf), "6-PL:%u/%u DROP:%u HUB:%d/32",
                  (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
                  (unsigned)s->perf_culled_props, (int)s->stream_plan.primary_hub + 1);
-        hud_text(252, 55, 1, 0xFFD8E4D8u, buf);
+        hud_text(252, 59, 1, 0xFFD8E4D8u, buf);
         snprintf(buf, sizeof(buf), "WTH:%.10s FOV:%d ACT:%u",
                  world_weather_name(s->weather), (int)(s->cfg_fov + 0.5f), (unsigned)s->perf_actors_visible);
-        hud_text(252, 66, 1, 0xFFE2D8C8u, buf);
+        hud_text(252, 70, 1, 0xFFE2D8C8u, buf);
         snprintf(buf, sizeof(buf), "%.38s", ast);
-        hud_text(252, 77, 1, acc, buf);
+        hud_text(252, 81, 1, acc, buf);
         snprintf(buf, sizeof(buf), "%.22s VRAM:%uKB",
                  mst, (unsigned)((512u * 272u * 6u + s->manifest.vram_tex_used_bytes) / 1024u));
-        hud_text(252, 88, 1, 0xFFD8D8D8u, buf);
-        hud_text(252, 100, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
+        hud_text(252, 92, 1, 0xFFD8D8D8u, buf);
+        hud_text(252, 104, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
     }
 
-    /* Faction Disguise Indicator + Reputation Toast / Level-Up Ready Prompt */
-    int dis_fac = crime_active_disguise_faction(s);
-    if (dis_fac >= 0) {
-        snprintf(buf, sizeof(buf), "[DISGUISED: %s]", fnv_faction_name((FnvFactionId)dis_fac));
-        hud_text_shadow(348, 28, 1, 0xFF55E0FFu, buf);
-    }
-    if (s->rep_toast_timer > 0.0f && s->rep_toast[0]) {
-        hud_rect(12, 29, 170, 12, 0x980A0805u);
-        hud_rect(12, 29, 2, 12, acc);
-        hud_text(18, 33, 1, acc, s->rep_toast);
-    } else if (s->player_stats.pending_skill_pts > 0 || s->player_stats.pending_perk_picks > 0) {
-        hud_rect(12, 29, 152, 12, 0x980A0805u);
-        hud_rect(12, 29, 2, 12, acc);
-        hud_text(18, 33, 1, 0xFFFFFFFFu, "[SELECT] LEVEL UP READY!");
-    }
-
-    /* Active Companion Party Chip under top-left objective! */
-    {
-        char party[64] = "";
-        for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
-            if (!s->companions[ci].recruited) continue;
-            if (party[0]) strncat(party, " + ", sizeof(party) - strlen(party) - 1);
-            strncat(party, companion_name(ci), sizeof(party) - strlen(party) - 1);
+    /* Right-aligned Faction Disguise Badge (NEVER clips past x=480!) + Non-overlapping Top-Left Chip */
+    if (!modal_open) {
+        int dis_fac = crime_active_disguise_faction(s);
+        if (dis_fac >= 0 && !s->perf_monitor) {
+            snprintf(buf, sizeof(buf), "[DISGUISED: %.15s]", fnv_faction_name((FnvFactionId)dis_fac));
+            int dx = 468 - (int)strlen(buf) * 5;
+            if (dx < 306) dx = 306;
+            hud_text_shadow(dx, 29, 1, 0xFF55E0FFu, buf);
         }
-        if (party[0] && !s->rep_toast[0] && s->rep_toast_timer <= 0.0f) {
-            snprintf(buf, sizeof(buf), "PARTY: %.34s", party);
-            hud_text_shadow(12, 28, 1, 0xFF78FF9Au, buf);
+        if (!top_banner_active) {
+            char party[64] = "";
+            for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+                if (!s->companions[ci].recruited) continue;
+                if (party[0]) strncat(party, " + ", sizeof(party) - strlen(party) - 1);
+                strncat(party, companion_name(ci), sizeof(party) - strlen(party) - 1);
+            }
+            if (s->rep_toast_timer > 0.0f && s->rep_toast[0]) {
+                hud_rect(12, 29, 176, 12, 0x980A0805u);
+                hud_rect(12, 29, 2, 12, acc);
+                snprintf(buf, sizeof(buf), "%.32s", s->rep_toast);
+                hud_text(18, 33, 1, acc, buf);
+            } else if (s->player_stats.pending_skill_pts > 0 || s->player_stats.pending_perk_picks > 0) {
+                hud_rect(12, 29, 146, 12, 0x980A0805u);
+                hud_rect(12, 29, 2, 12, acc);
+                hud_text(18, 33, 1, 0xFFFFFFFFu, "[SELECT] LEVEL UP READY!");
+            } else if (party[0]) {
+                snprintf(buf, sizeof(buf), "PARTY: %.24s", party);
+                hud_text_shadow(12, 29, 1, 0xFF78FF9Au, buf);
+            }
         }
     }
 
-    /* 2. Authentic FNV Top-Center Target Actor Health Bar (when aiming near an NPC or enemy!) */
-    if (!s->pipboy_open && !s->dialogue.active && !s->barter.active && !s->levelup.active &&
-        !s->comp_wheel.active && !s->casino.active &&
-        !s->vats.active && s->aim_target_idx >= 0 && s->aim_target_idx < s->enemy_count) {
+    /* 2. Authentic FNV Top-Center Target Actor Health Bar (strictly hidden under modals & banners!) */
+    if (!modal_open && !s->vats.active && !top_banner_active &&
+        s->aim_target_idx >= 0 && s->aim_target_idx < s->enemy_count) {
         const ActorEntity *t = &s->enemies[s->aim_target_idx];
         if (t->active && !t->dying) {
             uint32_t tc = t->is_hostile ? 0xFF4242FFu : acc;
-            int bx = 186, by = 10, bw = 108;
-            hud_text_shadow(bx + 2, by, 1, tc, t->name);
+            int bx = 184, by = 8, bw = 112;
+            snprintf(buf, sizeof(buf), "%.22s", t->name);
+            hud_text_shadow(bx + 2, by, 1, tc, buf);
             hud_rect(bx, by + 9, bw, 5, 0x80100C08u);
             int hw = (t->stats.hp_max > 0) ? (t->stats.hp * bw) / t->stats.hp_max : 0;
             if (hw > 0) hud_rect(bx, by + 9, hw, 5, tc);
@@ -1050,13 +1075,15 @@ void engine_ui_draw_hud(const EngineState *s) {
         }
     }
 
-    /* 3. Authentic FNV Open-Bracket Bottom-Left (HP + Compass) & Bottom-Right (AP + Ammo + CND) */
-    draw_fnv_bottom_left_hud(s, acc, dim);
-    draw_fnv_bottom_right_hud(s, acc);
+    /* 3. Authentic FNV Open-Bracket Bottom-Left (HP + Compass) & Bottom-Right (AP + Ammo + CND)
+     *    Strictly hidden while Dialogue, Pip-Boy, Barter, Casino, CharGen or Wait overlays are open! */
+    if (!modal_open) {
+        draw_fnv_bottom_left_hud(s, acc, dim);
+        draw_fnv_bottom_right_hud(s, acc);
+    }
 
     /* 4. Dynamic FNV Crosshair + Authentic [ HIDDEN / CAUTION / DANGER ] Stealth Indicator */
-    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active &&
-        !s->levelup.active && !s->comp_wheel.active && !s->casino.active) {
+    if (!modal_open && !s->vats.active) {
         int rx = 240, ry = 128;
         int gap = 4 + (int)(s->player_recoil * 5.0f);
         uint32_t rc = (s->hit_marker_timer > 0.0f) ? 0xFF4040FFu : acc;
@@ -1073,14 +1100,13 @@ void engine_ui_draw_hud(const EngineState *s) {
     }
 
     /* 5. Clean Authentic FNV Context Interact Prompt */
-    if (!s->vats.active && !s->pipboy_open && !s->dialogue.active && !s->barter.active &&
-        !s->levelup.active && !s->comp_wheel.active && !s->casino.active && s->interact_prompt[0]) {
-        int pw = 186;
+    if (!modal_open && !s->vats.active && s->interact_prompt[0]) {
+        int pw = 196;
         int px = 240 - pw / 2;
         hud_rect(px, 194, pw, 15, 0x980C0906u);
         hud_rect(px, 194, 2, 15, acc);
         hud_rect(px + pw - 2, 194, 2, 15, acc);
-        snprintf(buf, sizeof(buf), "[ACT] %.26s", s->interact_prompt);
+        snprintf(buf, sizeof(buf), "[ACT] %.28s", s->interact_prompt);
         hud_text_shadow(px + 8, 199, 1, 0xFFFFFFFFu, buf);
     }
 
@@ -1123,39 +1149,58 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text(20, 183, 1, acc, "[R] QUEUE / EXECUTE   [L] EXIT");
     }
 
-    /* 7. Authentic FNV Multi-Line Dialogue Panel */
+    /* 7. Authentic FNV Multi-Line Word-Wrapped Dialogue Panel (ZERO mid-word cutoff, ZERO HUD overlap!) */
     if (s->dialogue.active) {
         const DialogueState *d = &s->dialogue;
-        hud_rect(18, 138, 444, 124, 0xE60B0907u);
-        hud_rect(18, 138, 444, 1, acc);
-        hud_rect(18, 261, 444, 1, acc);
-        hud_text_shadow(28, 144, 1, acc, d->speaker);
+        hud_rect(14, 130, 452, 134, 0xEA0A0806u);
+        hud_brackets(14, 130, 452, 134, 10, acc);
+        hud_text_shadow(24, 136, 1, acc, d->speaker);
+        hud_text(330, 136, 1, dim, "[UP/DN] PICK  [R/ACT] SAY");
 
-        int max_c = (int)d->reveal_chars; if (max_c < 1) max_c = 1;
-        int slen = (int)strlen(d->subtitle); if (max_c > slen) max_c = slen;
-        char l1[72], l2[72];
-        int n1 = max_c < 68 ? max_c : 68;
-        memcpy(l1, d->subtitle, (size_t)n1); l1[n1] = '\0';
-        hud_text(28, 156, 1, 0xFFFFFFFFu, l1);
-        if (max_c > 68) {
-            int n2 = max_c - 68; if (n2 > 68) n2 = 68;
-            memcpy(l2, d->subtitle + 68, (size_t)n2); l2[n2] = '\0';
-            hud_text(28, 167, 1, 0xFFFFFFFFu, l2);
+        /* Clean word-wrapped subtitle across up to 3 lines (max 82 chars/line, never splits words!) */
+        int max_c = (int)d->reveal_chars;
+        if (max_c < 1) max_c = 1;
+        int slen = (int)strlen(d->subtitle);
+        if (max_c > slen) max_c = slen;
+        int pos = 0;
+        for (int line = 0; line < 3 && pos < max_c; line++) {
+            int rem = max_c - pos;
+            int take = rem;
+            if (take > 82) {
+                take = 82;
+                int sp = take;
+                while (sp > 20 && d->subtitle[pos + sp] != ' ') sp--;
+                if (sp > 20) take = sp;
+            } else if (pos + take < slen && d->subtitle[pos + take] != ' ') {
+                /* Wait cleanly at space boundary while streaming instead of showing cut-off word stub */
+                int sp = take;
+                while (sp > 0 && d->subtitle[pos + sp] != ' ') sp--;
+                if (sp > 0) take = sp;
+            }
+            if (take > 84) take = 84;
+            char lbuf[88];
+            memcpy(lbuf, d->subtitle + pos, (size_t)take);
+            lbuf[take] = '\0';
+            hud_text(24, 148 + line * 10, 1, 0xFFFFFFFFu, lbuf);
+            pos += take;
+            while (pos < max_c && d->subtitle[pos] == ' ') pos++;
         }
-        hud_rect(26, 180, 428, 1, dim);
+
+        hud_rect(22, 181, 436, 1, dim);
         for (int i = 0; i < d->option_count; i++) {
             const DlgOptionRam *opt = &d->options[i];
-            int oy = 188 + i * 16;
+            int oy = 188 + i * 17;
             int sel = (i == d->selected);
-            if (sel) hud_rect(26, oy - 3, 428, 13, (acc & 0x00FFFFFFu) | 0x42000000u);
+            if (sel) hud_rect(22, oy - 3, 436, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
             if (opt->skill_id > 0 && opt->skill_req > 0) {
                 int pv = dialogue_player_skill_value(&s->player_stats, opt->skill_id);
-                snprintf(buf, sizeof(buf), "[%s %d/%d] %.48s",
-                         dialogue_skill_name(opt->skill_id), pv, (int)opt->skill_req, opt->prompt);
+                snprintf(buf, sizeof(buf), "%c [%s %d/%d] %.60s",
+                         sel ? '>' : ' ', dialogue_skill_name(opt->skill_id), pv, (int)opt->skill_req, opt->prompt);
             } else {
-                snprintf(buf, sizeof(buf), "%.68s", opt->prompt);
+                snprintf(buf, sizeof(buf), "%c %.76s", sel ? '>' : ' ', opt->prompt);
             }
-            hud_text(32, oy, 1, sel ? 0xFFFFFFFFu : acc, buf);
+            if (strlen(buf) > 82) { buf[80] = '.'; buf[81] = '.'; buf[82] = '\0'; }
+            hud_text(26, oy, 1, sel ? 0xFFFFFFFFu : acc, buf);
         }
     }
 
