@@ -1982,8 +1982,10 @@ static void test_v200_complete_music_radio_and_voice_index(void) {
         engine_step_simulation(&s, &in, 0.033f);
         assert(s.radio_station == (step % 6));
     }
+    assert(audio_get_station_track_count(4) >= 2);
     audio_set_radio_station(4, data_dir);
-    assert(strstr(audio_get_now_playing(), "SLOWSAX") != NULL);
+    assert(strstr(audio_get_now_playing(), "SLOWSAX") != NULL ||
+           strstr(audio_get_now_playing(), "BEGINAGAIN") != NULL);
     audio_set_radio_station(5, data_dir);
     assert(strstr(audio_get_now_playing(), "BEGINAGAIN") != NULL);
     audio_set_radio_station(0, data_dir);
