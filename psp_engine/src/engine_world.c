@@ -708,6 +708,7 @@ static void build_primm_exterior(EngineState *s, float ax, float az) {
     add_actor(s, ax, az, "ESCAPED CONVICT", 1, 0, 0, -1.0f, -12.5f, 68, 2, 0.05f, 3);
     add_actor(s, ax, az, "BISON RAIDER",    1, 0, 0,  3.0f, -10.0f, 70, 3, 0.06f, 3);
     add_actor(s, ax, az, "JOHNSON NASH",    0, 0, 0,  5.5f,  3.2f, 120, 2, 0.05f, 3);
+    add_actor(s, ax, az, "DEPUTY BEAGLE",   0, 0, 0, -5.5f, -3.5f, 130, 4, 0.08f, 4);
     add_actor(s, ax, az, "ED-E (EYEBOT)",   0, 0, 0,  7.5f,  4.2f, 185, 16, 0.22f, 5);
     add_actor(s, ax, az, "LT. HAYES (NCR)", 0, 0, 0, -3.2f,  4.0f, 160, 6, 0.12f, 5);
 }
@@ -718,9 +719,10 @@ static void build_nipton_roadside(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -11.0f,0.0f,  6.0f, 3.8f, 2.0f, 3.2f,  0.3f, 0xFF546476u, 2, NULL);
     add_prop(s, ax, az,  10.0f,0.0f,  8.0f, 3.2f, 1.6f, 2.8f, -0.5f, 0xFF505E70u, 2, NULL);
     add_prop(s, ax, az,   0.0f,0.0f,  4.0f, 1.2f, 0.9f, 1.2f,  0.1f, 0xFF3C5C7Du, 5, "CARAVAN CRATE");
-    add_actor(s, ax, az, "VIPER GUNSLINGER",1, 0, 0, -4.0f, -2.0f, 80, 4, 0.08f, 4);
-    add_actor(s, ax, az, "VIPER SCOUT",     1, 0, 0,  5.5f, -5.5f, 72, 3, 0.06f, 4);
-    add_actor(s, ax, az, "MOJAVE GECKO",    1, 0, 0,  2.0f,  8.5f, 58, 1, 0.04f, 3);
+    add_actor(s, ax, az, "OLIVER SWANICK",  0, 0, 0,  1.8f,  6.2f,  85, 1, 0.02f, 2);
+    add_actor(s, ax, az, "VULPES INCULTA",  0, 0, 0, -5.2f, -4.2f, 165, 10, 0.14f, 7);
+    add_actor(s, ax, az, "VIPER GUNSLINGER",1, 0, 0,  7.0f, -6.5f,  80, 4, 0.08f, 4);
+    add_actor(s, ax, az, "MOJAVE GECKO",    1, 0, 0,  6.0f,  9.5f,  58, 1, 0.04f, 3);
 }
 
 static void build_novac_exterior(EngineState *s, float ax, float az) {
@@ -734,15 +736,18 @@ static void build_novac_exterior(EngineState *s, float ax, float az) {
     add_prop(s, ax, az, -11.5f, 0.0f, -4.0f,  4.6f, 3.2f, 13.0f, 0.0f, 0xFF567494u, 0, "DINO DEE-LITE MOTEL");
     add_prop(s, ax, az,  11.5f, 0.0f, -6.5f,  5.2f, 2.8f, 4.8f, -0.1f, 0xFF4A6882u, 0, "DINO BITE GIFT SHOP");
     add_prop(s, ax, az,  11.5f, 3.0f, -6.5f,  4.4f, 0.9f, 0.4f, -0.1f, 0xFF40C0FFu, 7, "NO VACANCY SIGN");
+    add_prop(s, ax, az,  -8.2f, 0.0f, -1.6f,  1.0f, 0.85f, 1.0f, 0.1f, 0xFF3E6082u, 5, "JEANNIE MAY'S SAFE");
+    tag_last_prop(s, 1, 0, 0); /* Very Easy (0) Safe holding Jeannie May's Bill of Sale! */
     add_prop(s, ax, az,  -4.0f, 0.0f,  2.5f,  1.1f, 0.9f, 1.1f,  0.2f, 0xFF3C5C7Du, 5, "MOTEL LOCKBOX");
     add_prop(s, ax, az,   7.5f, 0.0f, -12.0f, 1.1f, 0.9f, 1.1f, -0.1f, 0xFF3C5C7Du, 5, "RECON AMMO CRATE");
 
-    add_actor(s, ax, az, "MANNY VARGAS",    0, 0, 0, -5.5f,  1.2f, 150, 6, 0.12f, 5);
-    add_actor(s, ax, az, "CRAIG BOONE",     0, 0, 0, -2.5f, -5.0f, 180, 8, 0.15f, 6);
-    add_actor(s, ax, az, "CLIFF BRISCOE",   0, 1, 0,  6.5f, -3.2f, 110, 2, 0.05f, 3);
-    add_actor(s, ax, az, "VIPER GUNSLINGER",1, 0, 0,  8.5f, -14.0f, 80, 4, 0.08f, 4);
-    add_actor(s, ax, az, "NIGHTKIN STALKER",1, 0, 0, -8.5f, -15.5f, 105, 6, 0.10f, 5);
-    add_actor(s, ax, az, "MOJAVE GECKO",    1, 0, 0,  3.5f, -17.0f, 55, 1, 0.04f, 3);
+    add_actor(s, ax, az, "MANNY VARGAS",       0, 0, 0, -5.5f,  2.8f, 150, 6, 0.12f, 5);
+    add_actor(s, ax, az, "JEANNIE MAY CRAWFORD",0, 0, 0, -7.4f, -6.4f, 110, 2, 0.04f, 3);
+    add_actor(s, ax, az, "CRAIG BOONE",        0, 0, 0, -2.5f, -5.0f, 180, 8, 0.15f, 6);
+    add_actor(s, ax, az, "CLIFF BRISCOE",      0, 1, 0,  6.5f, -3.2f, 110, 2, 0.05f, 3);
+    add_actor(s, ax, az, "VIPER GUNSLINGER",   1, 0, 0,  8.5f, -14.0f, 80, 4, 0.08f, 4);
+    add_actor(s, ax, az, "NIGHTKIN STALKER",   1, 0, 0, -8.5f, -15.5f, 105, 6, 0.10f, 5);
+    add_actor(s, ax, az, "MOJAVE GECKO",       1, 0, 0,  3.5f, -17.0f, 55, 1, 0.04f, 3);
 }
 
 static void build_helios_roadside(EngineState *s, float ax, float az) {
@@ -839,10 +844,13 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         tag_last_prop(s, 0, 0, 6); /* station_kind=6: Dead Money Wall-Mounted Bomb Collar Speaker! */
         add_prop_styled(s, ax, az,  6.5f, 0.0f, -6.0f, 1.7f, 1.25f, 1.25f, 0.0f, 0xFF44D4FFu, 7, 25, INT_NONE, "SIERRA VAULT GOLD");
         tag_last_prop(s, 0, 0, 7); /* station_kind=7: 37 Gold Bars Vault Pedestal! */
+        add_prop_styled(s, ax, az,  4.2f, 0.0f, -6.2f, 0.90f, 1.55f, 0.80f, 0.0f, 0xFF386058u, 7, 17, INT_NONE, "ELIJAH HOLO TERMINAL");
+        tag_last_prop(s, 0, 0, 10); /* station_kind=10: Dead Money Elijah Vault Climax! */
         add_prop(s, ax, az,  2.5f, 0.0f, -5.0f,  1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "DEAN STASH");
         add_actor(s, ax, az, "GHOST HARVESTER", 1, 0, 0, -4.0f, -11.0f, 110, 5, 0.10f, 6);
         add_actor(s, ax, az, "GHOST TRAPPER",   1, 0, 0,  5.5f, -12.0f, 100, 4, 0.08f, 6);
         add_actor(s, ax, az, "DEAN DOMINO",     0, 0, 0, -3.5f,  3.0f,  150, 5, 0.10f, 6);
+        add_actor(s, ax, az, "CHRISTINE ROYCE", 0, 0, 0,  3.2f,  3.2f,  160, 6, 0.10f, 7);
     } else if (zone == ZONE_ZION) {
         s->weather = WEATHER_ZION_RAIN;
         s->weather_timer = 110.0f;
@@ -860,7 +868,10 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         add_prop(s, ax, az,  -7.5f, 0.0f,   3.5f, 0.65f, 4.0f, 0.65f, 0.3f, 0xFF326E3Eu, 3, "ZION PINE");
         add_prop(s, ax, az,   7.8f, 0.0f,   4.0f, 0.65f, 4.2f, 0.65f,-0.4f, 0xFF326E3Eu, 3, "ZION PINE");
         add_prop(s, ax, az,   3.4f, 0.0f,   1.8f, 1.1f, 0.9f, 1.1f, 0.0f, 0xFF3C5C7Du, 5, "SURVIVALIST CACHE");
+        add_prop_styled(s, ax, az, 5.2f, 0.0f, 1.6f, 0.85f, 1.45f, 0.75f, -0.3f, 0xFF385242u, 7, 17, INT_NONE, "SURVIVALIST TERMINAL");
+        tag_last_prop(s, 0, 0, 11); /* station_kind=11: Randall Clark's Survivalist Terminal Log! */
         add_actor(s, ax, az, "JOSHUA GRAHAM",     0, 0, 0, -2.8f,  2.8f, 250, 12, 0.20f, 9);
+        add_actor(s, ax, az, "DANIEL (NEW CANAAN)",0, 0, 0, 2.2f,  3.8f, 170,  6, 0.10f, 7);
         add_actor(s, ax, az, "WHITE LEGS SCOUT",  1, 0, 0, -4.5f, -10.5f, 95, 4, 0.08f, 6);
         add_actor(s, ax, az, "WHITE LEGS HUNTER", 1, 0, 0,  5.0f, -11.5f, 105, 5, 0.10f, 6);
     } else if (zone == ZONE_BIG_MT) {
@@ -876,6 +887,7 @@ static void build_dlc_zone(EngineState *s, ZoneId zone) {
         add_actor(s, ax, az, "DR. KLEIN",      0, 0, 0,  0.0f,  2.2f, 200, 10, 0.18f, 8);
         add_actor(s, ax, az, "DR. 0",          0, 0, 0, -3.2f,  1.4f, 180,  9, 0.16f, 8);
         add_actor(s, ax, az, "DR. DALA",       0, 0, 0,  3.2f,  1.4f, 180,  9, 0.16f, 8);
+        add_actor(s, ax, az, "DR. MOBIUS (HOLO)",0, 0, 0, 0.0f, -4.2f, 240, 12, 0.20f, 9);
         add_actor(s, ax, az, "LOBOTOMITE",     1, 0, 0, -4.5f, -9.5f, 105, 5, 0.10f, 6);
         add_actor(s, ax, az, "X-42 ROBOSCORP", 1, 0, 0,  5.2f, -10.5f, 180, 12, 0.18f, 9);
     } else {
@@ -1017,10 +1029,15 @@ static void build_hoover_dam(EngineState *s, float ax, float az) {
 static void build_the_fort(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  0.0f, 0.0f, -13.5f, 10.5f, 5.2f, 7.2f, 0.0f, 0xFF34287Cu, 0, "CAESAR'S PAVILION");
     add_prop(s, ax, az, -11.0f,0.0f,  -6.0f,  5.6f, 4.2f, 5.2f, 0.0f, 0xFF3E2E68u, 0, "WEATHER STATION");
+    add_prop_styled(s, ax, az, -7.2f, 0.0f, -3.2f, 0.90f, 1.55f, 0.80f, 0.45f, 0xFF385A4Cu, 7, 17, INT_NONE, "SECURITRON VAULT");
+    tag_last_prop(s, 0, 0, 9); /* station_kind=9: Act II Securitron Mk II Upgrade vs. Destroy! */
     add_prop(s, ax, az,  10.5f,0.0f,  -5.5f,  6.4f, 3.2f, 6.4f, 0.0f, 0xFF60544Cu, 4, "FORT ARENA PIT");
     add_prop(s, ax, az,  0.0f, 0.0f,  -3.5f,  1.2f, 0.9f, 1.2f, 0.0f, 0xFF3E6082u, 5, "PRAETORIAN CHEST");
-    add_actor(s, ax, az, "CENTURION SILUS",   1, 0, 0, -4.0f, -3.5f, 195, 16, 0.20f, 10);
-    add_actor(s, ax, az, "PRAETORIAN GUARD",  1, 0, 0,  4.5f, -4.5f, 210, 18, 0.20f, 10);
+    int guards_hostile = (s->player_stats.factions[FNV_FAC_LEGION].infamy >= 45 &&
+                          !(s->story_mask4 & STORY4_MARK_OF_CAESAR)) ? 1 : 0;
+    add_actor(s, ax, az, "CAESAR",            0, 0, 0,  0.0f, -7.5f, 260, 14, 0.20f, 10);
+    add_actor(s, ax, az, "CENTURION SILUS",   guards_hostile, 0, 0, -4.0f, -3.5f, 195, 16, 0.20f, 10);
+    add_actor(s, ax, az, "PRAETORIAN GUARD",  guards_hostile, 0, 0,  4.5f, -4.5f, 210, 18, 0.20f, 10);
 }
 
 static void build_camp_golf(EngineState *s, float ax, float az) {
@@ -1941,6 +1958,19 @@ int engine_try_interact(EngineState *s) {
                 audio_play_sfx(SFX_GUNSHOT);
                 return 1;
             }
+            if (p->station_kind == 9 || p->station_kind == 10) {
+                /* Act II Securitron Vault Terminal OR Dead Money Elijah Holo Terminal! */
+                dialogue_open_station(s, (int)p->station_kind);
+                return 1;
+            }
+            if (p->station_kind == 11) {
+                /* Honest Hearts: Randall Clark's Survivalist Terminal Log! */
+                p->looted = 1;
+                story_notes_unlock(s, NOTE_SURVIVALIST_LOG);
+                fnv_award_xp(&s->player_stats, 100);
+                audio_play_sfx(SFX_UI_TICK);
+                return 1;
+            }
         }
     }
     /* 2b. Casino Tables (Blackjack, Roulette, Slots) & Saloon Caravan Poker Tables! */
@@ -1988,6 +2018,11 @@ int engine_try_interact(EngineState *s) {
             p->looted = 1;
             world_mem_mark_looted(s, p->persist_key);
             if (p->is_owned) crime_apply_karma(s, -15, "STOLEN ITEM");
+            if (strstr(p->label, "JEANNIE MAY")) {
+                quest_on_story4_beat(s, STORY4_BOONE_BILL_OF_SALE);
+            } else if (strstr(p->label, "GRAVE STASH")) {
+                story_notes_unlock(s, NOTE_CEMETERY_CLUE);
+            }
             quest_on_looted_crate(s);
             return 1;
         }
@@ -2279,6 +2314,9 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
 
     snprintf(path, sizeof(path), "%s/dialogue.pdlg", data_dir);
     dialogue_load_pdlg(s, path, str_blob, str_offsets, str_count, str_blob_sz);
+
+    snprintf(path, sizeof(path), "%s/story_notes.pnot", data_dir);
+    story_notes_load_pnot(s, path, str_blob, str_offsets, str_count, str_blob_sz);
 
     /* Load optional retail ESM LAND heightmap archive (mojave_land.plnd) for real Mojave topography! */
     snprintf(path, sizeof(path), "%s/mojave_land.plnd", data_dir);
@@ -2730,12 +2768,21 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->reload_pressed) engine_repair_active_weapon(s);
             if (in->interact_pressed || in->fire_pressed) engine_consume_food_water(s);
         } else if (s->pipboy_tab == 2) {
-            if (in->part_next && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
-            if (in->part_prev && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->quest_count - 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
-            if ((in->interact_pressed || in->fire_pressed) && s->pipboy_cursor < s->quest_count) {
-                s->active_quest_idx = s->pipboy_cursor;
-                quest_sync_active(s);
+            if (in->vats_pressed || in->swap_weapon_pressed) {
+                s->pipboy_data_subtab = 1 - s->pipboy_data_subtab;
+                s->pipboy_cursor = 0;
                 audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pipboy_data_subtab == 0) {
+                if (in->part_next && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
+                if (in->part_prev && s->quest_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->quest_count - 1) % s->quest_count; audio_play_sfx(SFX_UI_TICK); }
+                if ((in->interact_pressed || in->fire_pressed) && s->pipboy_cursor < s->quest_count) {
+                    s->active_quest_idx = s->pipboy_cursor;
+                    quest_sync_active(s);
+                    audio_play_sfx(SFX_UI_TICK);
+                }
+            } else {
+                if (in->part_next && s->story_note_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->story_note_count; audio_play_sfx(SFX_UI_TICK); }
+                if (in->part_prev && s->story_note_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->story_note_count - 1) % s->story_note_count; audio_play_sfx(SFX_UI_TICK); }
             }
         } else if (s->pipboy_tab == 3) {
             if (in->part_next && s->travel_cell_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->travel_cell_count; audio_play_sfx(SFX_UI_TICK); }
@@ -2965,6 +3012,9 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             else if (p->station_kind == 6) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "SPEAKER DISABLED" : "DISABLE: COLLAR SPEAKER");
             else if (p->station_kind == 7) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CLAIM: SIERRA VAULT GOLD");
             else if (p->station_kind == 8) snprintf(s->interact_prompt, sizeof(s->interact_prompt), p->looted ? "WARHEAD DETONATED" : "DETONATE: DIVIDE WARHEAD");
+            else if (p->station_kind == 9) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "ACCESS: SECURITRON VAULT");
+            else if (p->station_kind == 10) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CONFRONT: FATHER ELIJAH");
+            else if (p->station_kind == 11) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "READ: SURVIVALIST LOG");
             else snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CRAFT: %.20s", p->label);
             break;
         }

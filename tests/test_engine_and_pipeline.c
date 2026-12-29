@@ -1607,6 +1607,250 @@ static void test_v180_retail_base_and_all_dlc_visual_parity(void) {
     printf("[PASS] v0.18.0 Retail Base + All 5 DLC Visual Overhaul (Sierra Madre/Zion/Big MT Think Tank Trio/Divide, Strip/Dam/Water, 12 Armors & Save v8)\n");
 }
 
+static void test_v190_deep_story_dialogue_notes_and_esm_pipeline(void) {
+    const char *dir = "/tmp/fnv_v190_test";
+    const char *out = "/tmp/fnv_v190_out";
+    (void)mkdir(dir, 0755);
+    (void)mkdir(out, 0755);
+
+    /* 1. Retail ESM Pipeline: INFO ANAM + CTDA GetIsID speaker_form_id, All 13 Skills (Explosives!), & story_notes.pnot! */
+    assert(system("./pipeline_core/fnv-pipeline selftest-fixture --out /tmp/fnv_v190_test > /dev/null") == 0);
+    assert(system("./pipeline_core/fnv-pipeline parse-esm /tmp/fnv_v190_out /tmp/fnv_v190_test/FalloutNV.esm > /dev/null") == 0);
+
+    /* Verify binary story_notes.pnot extracted retail NOTE + TERM records! */
+    {
+        char pnot_p[256];
+        snprintf(pnot_p, sizeof(pnot_p), "%s/story_notes.pnot", out);
+        FILE *fn = fopen(pnot_p, "rb");
+        assert(fn != NULL);
+        FnvPspPnotHeader nh;
+        assert(fread(&nh, sizeof(nh), 1, fn) == 1 && nh.magic == FNVPSP_MAGIC_PNOT && nh.note_count >= 2u);
+        fclose(fn);
+    }
+
+    /* Verify binary dialogue.pdlg carries speaker_form_id + Explosives (skill_id=8) check! */
+    char pdlg_p[256];
+    snprintf(pdlg_p, sizeof(pdlg_p), "%s/dialogue.pdlg", out);
+    FILE *fp = fopen(pdlg_p, "rb");
+    assert(fp != NULL);
+    FnvPspPdlgHeader dh;
+    assert(fread(&dh, sizeof(dh), 1, fp) == 1 && dh.magic == FNVPSP_MAGIC_PDLG && dh.line_count >= 2u);
+    fseek(fp, (long)(dh.topic_count * sizeof(FnvPspDlgTopic)), SEEK_CUR);
+    int saw_speaker = 0, saw_explosives = 0;
+    for (uint32_t i = 0; i < dh.line_count; i++) {
+        FnvPspDlgLine ln;
+        assert(fread(&ln, sizeof(ln), 1, fp) == 1);
+        if (ln.speaker_form_id == 0x00001003u) saw_speaker++;
+        if (ln.skill_id == 8u && ln.skill_req == 25u) saw_explosives = 1;
+    }
+    fclose(fp);
+    assert(saw_speaker >= 2 && saw_explosives == 1);
+
+    /* Load into engine: verify story_notes.pnot + speaker-matched retail dialogue.pdlg injection on Doc Mitchell! */
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", dir);
+    assert(engine_load_data_assets(&s, out) == 0);
+    assert(s.manifest.story_note_count >= 2u);
+    assert(s.story_note_count >= NOTE_CANONICAL_COUNT + 2);
+    assert(story_notes_has(&s, NOTE_MOJAVE_ORDER) == 1);
+    assert(s.dialogue.loaded_speaker_lines >= 2);
+    s.mode = MODE_PLAY;
+
+    /* 2. All 13 Original FNV Skills in Dialogue + Doc Mitchell Multi-Turn Branching & Retail Line Injection! */
+    for (uint8_t sid = 1; sid <= 13; sid++) {
+        assert(dialogue_skill_name(sid)[0] != '\0');
+    }
+    assert(strcmp(dialogue_skill_name(8), "EXPLOSIVES") == 0);
+    s.player_stats.medicine_skill = 35;
+    s.player_stats.explosives_skill = 30;
+    s.player_stats.speech_skill = 65;
+    s.player_stats.science_skill = 55;
+    s.player_stats.sneak_skill = 45;
+    s.player_stats.survival_skill = 40;
+
+    int doc_i = find_actor_by_substr(&s, "DOC MITCHELL");
+    assert(doc_i >= 0);
+    dialogue_open_for_actor(&s, doc_i);
+    assert(s.dialogue.active == 1 && s.dialogue.node_id == 0);
+    /* Verify retail speaker-matched dialogue.pdlg topic was injected right onto Doc Mitchell! */
+    int has_retail_topic = 0;
+    for (int i = 0; i < s.dialogue.option_count; i++) {
+        if (strstr(s.dialogue.options[i].prompt, "town") || strstr(s.dialogue.options[i].prompt, "Easy Pete")) {
+            has_retail_topic = 1;
+        }
+    }
+    assert(has_retail_topic == 1);
+    /* Branch Node 0 -> Node 1 (Who shot me?) -> unlock Goodsprings Cemetery Clue! */
+    dialogue_select_option(&s, 0);
+    assert(s.dialogue.active == 1 && s.dialogue.node_id == 1);
+    dialogue_select_option(&s, 0); /* Cemetery clue -> back to Node 0 */
+    assert(story_notes_has(&s, NOTE_CEMETERY_CLUE) == 1 && s.dialogue.node_id == 0);
+    /* Branch Node 0 -> Node 2 (Goodsprings & Clinic) -> pass [MEDICINE 25] check! */
+    dialogue_select_option(&s, 3);
+    assert(s.dialogue.active == 1 && s.dialogue.node_id == 2);
+    dialogue_select_option(&s, 0);
+    assert((s.story_mask4 & STORY4_DOC_MED_SUPPLIES) != 0);
+    s.dialogue.active = 0;
+
+    /* 3. Primm Deputy Beagle Rescue & Holotape! */
+    int i_primm = find_travel_cell_by_substr(&s, "Primm");
+    assert(i_primm >= 0 && engine_travel_to_cell(&s, i_primm) == 0);
+    int bgl = find_actor_by_substr(&s, "DEPUTY BEAGLE");
+    assert(bgl >= 0);
+    dialogue_open_for_actor(&s, bgl);
+    dialogue_select_option(&s, 0); /* Node 0 -> Node 1 + Beagle's Holotape! */
+    assert((s.story_mask4 & STORY4_BEAGLE_RESCUED) != 0 && story_notes_has(&s, NOTE_BEAGLE_TAPE) == 1);
+    assert(s.dialogue.node_id == 1);
+    s.dialogue.active = 0;
+
+    /* 4. Nipton: Oliver Swanick Lottery + Vulpes Inculta (Cold, Cold Heart) + Ranger Ghost Report! */
+    int i_nip = find_travel_cell_by_substr(&s, "Nipton");
+    assert(i_nip >= 0 && engine_travel_to_cell(&s, i_nip) == 0);
+    int olv = find_actor_by_substr(&s, "OLIVER SWANICK");
+    int vlp = find_actor_by_substr(&s, "VULPES INCULTA");
+    assert(olv >= 0 && vlp >= 0);
+    dialogue_open_for_actor(&s, olv);
+    assert(strstr(s.dialogue.subtitle, "LOTTERY") != NULL);
+    dialogue_select_option(&s, 0); /* Multi-turn Node 0 -> Node 1 */
+    assert((s.story_mask4 & STORY4_NIPTON_SPOKE_OLIVER) != 0 && s.dialogue.node_id == 1);
+    s.dialogue.active = 0;
+    dialogue_open_for_actor(&s, vlp);
+    dialogue_select_option(&s, 0); /* Cold, Cold Heart + Nipton Warning Note! */
+    assert((s.story_mask4 & STORY4_NIPTON_VULPES_MET) != 0 && story_notes_has(&s, NOTE_NIPTON_WARNING) == 1);
+    s.dialogue.active = 0;
+    int i_out = find_travel_cell_by_substr(&s, "Outpost");
+    assert(i_out >= 0 && engine_travel_to_cell(&s, i_out) == 0);
+    int rgh = find_actor_by_substr(&s, "RANGER GHOST");
+    assert(rgh >= 0);
+    dialogue_open_for_actor(&s, rgh);
+    dialogue_select_option(&s, 0); /* Report Nipton to Ranger Ghost! */
+    assert((s.story_mask4 & STORY4_NIPTON_REPORTED_NCR) != 0);
+    s.dialogue.active = 0;
+
+    /* 5. Novac: One for My Baby Real Detective Arc (Jeannie May's Safe -> Bill of Sale -> Boone)! */
+    int i_nov = find_travel_cell_by_substr(&s, "Novac");
+    assert(i_nov >= 0 && engine_travel_to_cell(&s, i_nov) == 0);
+    assert(find_actor_by_substr(&s, "JEANNIE MAY") >= 0);
+    int safe_i = -1;
+    for (int i = 0; i < s.prop_count; i++) if (strstr(s.props[i].label, "JEANNIE MAY'S SAFE")) safe_i = i;
+    assert(safe_i >= 0);
+    /* Unlock & loot Jeannie May's Safe -> obtains Bill of Sale! */
+    s.props[safe_i].lock_level = 0;
+    s.player_pos = s.props[safe_i].pos;
+    assert(engine_try_interact(&s) == 1);
+    assert((s.story_mask4 & STORY4_BOONE_BILL_OF_SALE) != 0 && story_notes_has(&s, NOTE_BILL_OF_SALE) == 1);
+    int boone = find_actor_by_substr(&s, "CRAIG BOONE");
+    assert(boone >= 0);
+    dialogue_open_for_actor(&s, boone);
+    assert(strstr(s.dialogue.options[0].prompt, "BILL OF SALE") != NULL);
+    dialogue_select_option(&s, 0);
+    assert((s.story_mask4 & STORY4_JEANNIE_EXPOSED) != 0 && s.quests[5].completed == 1);
+    s.dialogue.active = 0;
+
+    /* 6. The Tops: Swank Evidence Branch + Benny Fleeing to Caesar's Fort + Mark of Caesar! */
+    int i_strip = find_travel_cell_by_substr(&s, "Strip");
+    assert(i_strip >= 0 && engine_travel_to_cell(&s, i_strip) == 0);
+    int swk = find_actor_by_substr(&s, "SWANK");
+    assert(swk >= 0);
+    dialogue_open_for_actor(&s, swk);
+    dialogue_select_option(&s, 0); /* Node 0 -> Node 1 (evidence!) */
+    assert(s.dialogue.node_id == 1);
+    dialogue_select_option(&s, 0); /* Present Benny's lighter & Beagle's tape! */
+    assert((s.story_mask4 & STORY4_SWANK_CONVINCED) != 0);
+    engine_enter_interior_id(&s, INT_THE_TOPS, "The Tops Casino");
+    int bny = find_actor_by_substr(&s, "BENNY");
+    assert(bny >= 0);
+    dialogue_open_for_actor(&s, bny);
+    assert(strstr(s.dialogue.subtitle, "Swank") != NULL);
+    dialogue_select_option(&s, 2); /* Let Benny escape to Caesar's Fort! */
+    assert((s.story_mask4 & STORY4_BENNY_FLED_FORT) != 0 && (s.story_mask4 & STORY4_MARK_OF_CAESAR) != 0);
+    assert(story_notes_has(&s, NOTE_MARK_OF_CAESAR) == 1);
+
+    /* 7. The Fort: CAESAR Multi-Turn Audience + Securitron Vault Terminal Upgrade Mk II! */
+    int i_fort = find_travel_cell_by_substr(&s, "The Fort");
+    assert(i_fort >= 0 && engine_travel_to_cell(&s, i_fort) == 0);
+    int csr = find_actor_by_substr(&s, "CAESAR");
+    assert(csr >= 0);
+    dialogue_open_for_actor(&s, csr);
+    dialogue_select_option(&s, 0); /* Hegelian Dialectics -> Node 1 */
+    assert((s.story_mask4 & STORY4_CAESAR_MET) != 0 && s.dialogue.node_id == 1);
+    dialogue_select_option(&s, 1); /* Back to Node 0 */
+    dialogue_select_option(&s, 3); /* Claim Chip & Maria from Benny at The Fort! */
+    assert(s.has_platinum_chip == 1);
+    s.dialogue.active = 0;
+
+    dialogue_open_station(&s, 9); /* Securitron Vault Terminal beneath Weather Station */
+    assert(s.dialogue.active == 1 && strstr(s.dialogue.speaker, "SECURITRON VAULT") != NULL);
+    dialogue_select_option(&s, 0); /* Upgrade Securitron Mk II Army! */
+    assert(s.securitron_vault_state == 1 && (s.story_mask4 & STORY4_VAULT_UPGRADED) != 0);
+
+    /* 8. All 4 Story DLCs: Christine + Elijah Trap, Daniel Zion Evacuation, Mobius Spared, Ulysses 4-Way Silo! */
+    int i_dm = find_travel_cell_by_substr(&s, "Villa Piazza");
+    assert(i_dm >= 0 && engine_travel_to_cell(&s, i_dm) == 0);
+    int chr = find_actor_by_substr(&s, "CHRISTINE");
+    assert(chr >= 0);
+    dialogue_open_for_actor(&s, chr);
+    dialogue_select_option(&s, 0); /* Decode hand-signals w/ Medicine 25 */
+    assert((s.story_mask4 & STORY4_CHRISTINE_MET) != 0 && story_notes_has(&s, NOTE_VERA_TAPE) == 1);
+    s.dialogue.active = 0;
+    dialogue_open_station(&s, 10); /* Elijah Holo Terminal */
+    dialogue_select_option(&s, 0); /* Trap Father Elijah inside Vault w/ Sneak 30! */
+    assert(s.elijah_fate == 1 && (s.story_mask4 & STORY4_ELIJAH_TRAPPED) != 0 && s.quests[27].completed == 1);
+
+    int i_hh = find_travel_cell_by_substr(&s, "Sorrows Camp");
+    assert(i_hh >= 0 && engine_travel_to_cell(&s, i_hh) == 0);
+    int dan = find_actor_by_substr(&s, "DANIEL");
+    assert(dan >= 0);
+    dialogue_open_for_actor(&s, dan);
+    dialogue_select_option(&s, 1); /* Evacuate the Sorrows safely w/ Daniel! */
+    assert(s.zion_ending_choice == 2 && (s.story_mask4 & STORY4_ZION_EVAC_DANIEL) != 0 && story_notes_has(&s, NOTE_SURVIVALIST_LOG) == 1);
+
+    int i_owb = find_travel_cell_by_substr(&s, "The Think Tank");
+    assert(i_owb >= 0 && engine_travel_to_cell(&s, i_owb) == 0);
+    int mob = find_actor_by_substr(&s, "MOBIUS");
+    assert(mob >= 0);
+    dialogue_open_for_actor(&s, mob);
+    dialogue_select_option(&s, 0); /* Learn Forbidden Zone plot twist -> Node 1 */
+    assert(s.dialogue.node_id == 1 && story_notes_has(&s, NOTE_MOBIUS_BROADCAST) == 1);
+    dialogue_select_option(&s, 0); /* Spare Dr. Mobius! */
+    assert((s.story_mask4 & STORY4_MOBIUS_SPARED) != 0 && s.quests[29].completed == 1);
+
+    int i_lr = find_travel_cell_by_substr(&s, "Hopeville Silo");
+    assert(i_lr >= 0 && engine_travel_to_cell(&s, i_lr) == 0);
+    int uly = find_actor_by_substr(&s, "ULYSSES");
+    assert(uly >= 0);
+    dialogue_open_for_actor(&s, uly);
+    dialogue_select_option(&s, 2); /* [SPEECH 50] -> Node 2 4-way missile decision! */
+    assert(s.dialogue.node_id == 2);
+    dialogue_select_option(&s, 0); /* [PEACE] Let ED-E disarm all Divide ICBMs! */
+    assert(s.divide_missile_choice == 1 && (s.story_mask4 & STORY4_DIVIDE_DISARMED) != 0 && s.quests[30].completed == 1);
+
+    /* 9. Choice-Reactive 6-Slide Ending Slideshow + Save v9 Round-Trip! */
+    ending_open(&s, 3); /* Mr. House Victory */
+    assert(strstr(s.ending_ui.bodies[2], "Securitron Mk II") != NULL);
+    assert(strstr(s.ending_ui.bodies[2], "Boone") != NULL);
+    assert(strstr(s.ending_ui.bodies[4], "Elijah trapped") != NULL);
+    assert(strstr(s.ending_ui.bodies[4], "Sorrows evacuated") != NULL);
+    assert(strstr(s.ending_ui.bodies[4], "Mobius spared") != NULL);
+    assert(strstr(s.ending_ui.bodies[4], "disarmed by ED-E") != NULL);
+
+    const char *sv9 = "/tmp/fnv_v190_test/slot_v9_story.fnvsav";
+    assert(save_write_slot(&s, sv9) == 0);
+    EngineState s2;
+    engine_init_defaults(&s2);
+    snprintf(s2.save_path, sizeof(s2.save_path), "%s/slot0.fnvsav", dir);
+    assert(save_read_slot(&s2, sv9) == 0);
+    assert(s2.story_mask4 == s.story_mask4 && s2.notes_mask == s.notes_mask);
+    assert(s2.securitron_vault_state == 1 && s2.zion_ending_choice == 2 &&
+           s2.elijah_fate == 1 && s2.divide_missile_choice == 1);
+    assert(story_notes_has(&s2, NOTE_BILL_OF_SALE) == 1 && story_notes_has(&s2, NOTE_ULYSSES_LOG) == 1);
+
+    engine_free_assets(&s);
+    engine_free_assets(&s2);
+    printf("[PASS] v0.19.0 Deep Story Integration (ESM Speaker/13-Skill/PNOT, Multi-Turn Cast, Caesar/Vulpes/Boone/Vault/DLCs, Notes Codex & Save v9)\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -1617,6 +1861,7 @@ int main(int argc, char **argv) {
     test_v160_cross_port_cull_alpha_weather_dlc_ending_and_cfg();
     test_v170_video_overhaul_rigs_anims_world_and_dialogue();
     test_v180_retail_base_and_all_dlc_visual_parity();
+    test_v190_deep_story_dialogue_notes_and_esm_pipeline();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

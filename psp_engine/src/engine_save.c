@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 8u
+#define FNV_SAVE_VERSION 9u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -43,6 +43,12 @@ typedef struct FnvSaveSnapshot {
     uint32_t        story_mask;
     uint32_t        story_mask2;
     uint32_t        story_mask3;
+    uint32_t        story_mask4;
+    uint32_t        notes_mask;
+    uint8_t         securitron_vault_state;
+    uint8_t         zion_ending_choice;
+    uint8_t         elijah_fate;
+    uint8_t         divide_missile_choice;
     uint32_t        discovered_mask;
     int32_t         has_platinum_chip;
     int32_t         star_caps;
@@ -183,6 +189,12 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.story_mask = s->story_mask;
     snap.story_mask2 = s->story_mask2;
     snap.story_mask3 = s->story_mask3;
+    snap.story_mask4 = s->story_mask4;
+    snap.notes_mask = s->notes_mask;
+    snap.securitron_vault_state = s->securitron_vault_state;
+    snap.zion_ending_choice = s->zion_ending_choice;
+    snap.elijah_fate = s->elijah_fate;
+    snap.divide_missile_choice = s->divide_missile_choice;
     snap.discovered_mask = s->discovered_mask;
     snap.has_platinum_chip = s->has_platinum_chip;
     snap.star_caps = s->star_caps;
@@ -234,6 +246,17 @@ int save_read_slot(EngineState *s, const char *save_path) {
     s->story_mask = snap.story_mask;
     s->story_mask2 = snap.story_mask2;
     s->story_mask3 = snap.story_mask3;
+    s->story_mask4 = snap.story_mask4;
+    s->notes_mask = snap.notes_mask;
+    s->securitron_vault_state = snap.securitron_vault_state;
+    s->zion_ending_choice = snap.zion_ending_choice;
+    s->elijah_fate = snap.elijah_fate;
+    s->divide_missile_choice = snap.divide_missile_choice;
+    for (int ni = 0; ni < s->story_note_count && ni < MAX_STORY_NOTES; ni++) {
+        if (!s->story_notes[ni].is_retail_esm && s->story_notes[ni].canonical_id < NOTE_CANONICAL_COUNT) {
+            s->story_notes[ni].unlocked = (s->notes_mask & (1u << s->story_notes[ni].canonical_id)) ? 1u : 0u;
+        }
+    }
     s->discovered_mask = snap.discovered_mask;
     s->has_platinum_chip = snap.has_platinum_chip;
     s->star_caps = snap.star_caps;

@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.18.0")
+                    Text("FNV PSP Builder v0.19.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,8 +456,10 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.18.0)",
+            SectionCard("Current Implementation Status (v0.19.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("Deep Story Integration, Multi-Turn Branching Dialogue, Retail ESM Story Extraction & Notes Codex", "Working (v0.19.0)", .green,
+                           "Major narrative leap toward retail FNV: esm_tool.c now extracts INFO ANAM & CTDA GetIsID speaker FormIDs, all 13 FNV dialogue skills (incl. Explosives/Lockpick/Sneak/Survival/Melee/Energy/Unarmed), and retail NOTE/TERM lore into story_notes.pnot; dialogue_load_pdlg() injects up to 256 speaker-matched retail ESM lines straight into matching NPCs; full multi-turn branching dialogue trees (node_id) across the entire story cast with 10 newly added iconic story characters & terminals (Deputy Beagle in Primm, Oliver Swanick & Vulpes Inculta Cold, Cold Heart in Nipton, Jeannie May Crawford & Safe Bill of Sale detective arc for Boone's One for My Baby in Novac, Swank evidence branch + Benny fleeing to The Fort + Mark of Caesar, CAESAR + Securitron Vault Terminal Upgrade vs. Destroy at The Fort, Christine Royce & Father Elijah Vault Trap Terminal in Dead Money, Daniel + Survivalist Terminal Zion choice in Honest Hearts, Dr. Mobius Hologram plot twist in Old World Blues, and Ulysses' 4-way Divide Missile Silo decision); Pip-Boy DATA -> NOTES & HOLOTAPES codex reader (12 canonical + retail ESM notes), choice-reactive 6-slide Ending Slideshow & Save v9!")
                 roadmapRow("Complete Retail Base + All 5 DLC Visual Overhaul (hcnawbRdLoY Reference Parity)", "Working (v0.18.0)", .green,
                            "Direct visual parity pass across Base Game + all 4 Story DLCs: Art-Deco Strip Casinos (Tops, Gomorrah, Vikki & Vance w/ neon marquees, porte-cocheres & palms), Hoover Dam fluted parapet + Winged Figures + Lake Mead, shimmering animated water planes (Goodsprings Source, Virgin River + wooden Footbridge, Lake Mead, Colorado River), Dinky open toothy sniper jaw, Doc Mitchell sunbeams/wall clock/eye chart/Radiation King Radio/Fire Hose cabinet; Dead Money Spanish Villa colonnade, fountain, bell tower, casino spire, Collar Speaker (style 24), 37 Gold Bars (style 25) & Ghost People Hazmat rigs; Honest Hearts Navajo cliffs, Zion Pines, Sorrows teepee camp & Joshua Graham bandaged SLCPD rig; Old World Blues Geodesic Think Tank Dome, Tesla Coils (style 26), Atomic Mainframes (style 27) & floating Think Tank brain-in-biogel-jar trio (Dr. Klein, Dr. 0, Dr. Dala); Lonesome Road Hopeville Silo cyan strip lights, Collapsed I-15 Overpass, ICBM Warhead (style 28) & Ulysses Old World Flag Duster; 4 DLC Armors (12 total), 5 DLC 3D weapons, red [STEAL] prompt + WG/VAL tooltip, top-right Dialogue speaker plate & Pip-Boy Model 3000 bezel.")
                 roadmapRow("Gameplay Fidelity, Creature Rigs, Seamless Mojave Terrain & HUD/Dialogue Overhaul", "Working (v0.17.0)", .green,
@@ -470,11 +472,11 @@ struct ContentView: View {
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.19.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.20.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.19.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming & FaceGen", "Next (v0.19.0)", .orange,
+                roadmapRow("v0.20.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming, Radiant AI & FaceGen", "Next (v0.20.0)", .orange,
                            "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
-                roadmapRow("v0.20.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.20)", .orange,
+                roadmapRow("v0.21.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.21)", .orange,
                            "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing + DLC temporary companions; Mysterious Broadcast station & exact per-INFO FormID voice mapping.")
                 roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
                            "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")

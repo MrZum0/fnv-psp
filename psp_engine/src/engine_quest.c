@@ -106,7 +106,7 @@ void quest_init_defaults(EngineState *s) {
            "Ringo is hiding from Joe Cobb's Powder Gangers in Goodsprings.", 0, 10, 5, 0);
     q_add_obj(&s->quests[2], "Talk to Ringo in Goodsprings", 1, 0);
     q_add_obj(&s->quests[2], "Convince Chet for Militia Armor (Barter)", 1, 1);
-    q_add_obj(&s->quests[2], "Ask Easy Pete for Dynamite (Repair)", 1, 1);
+    q_add_obj(&s->quests[2], "Ask Easy Pete for Dynamite (Explosives)", 1, 1);
     q_add_obj(&s->quests[2], "Recruit Trudy at Prospector Saloon", 1, 1);
     q_add_obj(&s->quests[2], "Defeat Joe Cobb's Powder Gangers (0/3)", 1, 0);
 
@@ -126,11 +126,12 @@ void quest_init_defaults(EngineState *s) {
     q_add_obj(&s->quests[4], "Reprogram Primm Slimm (Science) OR...", 1, 0);
     q_add_obj(&s->quests[4], "Convince Lt. Hayes for NCR Martial Law", 1, 1);
 
-    /* [5] One for My Baby (Hub 7: Novac) */
+    /* [5] One for My Baby (Hub 7: Novac — Authentic Detective Investigation!) */
     init_q(&s->quests[5], 0x000F0C24u, "One for My Baby",
-           "1st Recon sniper Craig Boone stands watch inside Dinky the T-Rex.", 7, 10, 2, 0);
+           "1st Recon sniper Craig Boone seeks proof of who sold his wife Carla.", 7, 10, 3, 0);
     q_add_obj(&s->quests[5], "Speak with Craig Boone in Novac", 1, 0);
-    q_add_obj(&s->quests[5], "Earn Boone's trust / clear Novac threats", 1, 0);
+    q_add_obj(&s->quests[5], "Search Jeannie May's Safe (Bill of Sale)", 1, 0);
+    q_add_obj(&s->quests[5], "Present proof to Boone / earn 1st Recon Beret", 1, 0);
 
     /* [6] Come Fly With Me (Hub 8: REPCONN Test Site) */
     init_q(&s->quests[6], 0x000E78B9u, "Come Fly With Me",
@@ -164,9 +165,10 @@ void quest_init_defaults(EngineState *s) {
 
     /* [11] For the Republic / Render Unto Caesar (Hub 20: Hoover Dam / Hub 21: The Fort) */
     init_q(&s->quests[11], 0x00136166u, "For the Republic / Caesar",
-           "Major powers gather at Hoover Dam and The Fort for New Vegas.", 20, 10, 2, 0);
-    q_add_obj(&s->quests[11], "Travel to Hoover Dam or Caesar's Fort", 1, 0);
-    q_add_obj(&s->quests[11], "Report to Ranger Grant or Centurion", 1, 0);
+           "Meet Caesar at The Fort & decide the Securitron Vault or report to Hoover Dam.", 20, 10, 3, 0);
+    q_add_obj(&s->quests[11], "Meet Caesar at The Fort or Ranger Grant at Dam", 1, 0);
+    q_add_obj(&s->quests[11], "Decide Securitron Vault (Upgrade OR Destroy)", 1, 0);
+    q_add_obj(&s->quests[11], "Seal your Act II Mojave Faction Alliance", 1, 0);
 
     /* === v0.14.0 Flagship Mojave Side Quests, Vaults & Companion Quests ([12..25]) === */
 
@@ -300,10 +302,15 @@ void quest_init_defaults(EngineState *s) {
 
 void quest_hydrate_log_entry(EngineState *s, uint32_t form_id, uint16_t is_obj, const char *text) {
     if (!s || !text || !text[0] || form_id == 0) return;
+    size_t tlen = strlen(text);
+    if (tlen < 8) return;
     for (int i = 0; i < s->quest_count; i++) {
         if (s->quests[i].form_id == form_id) {
-            if (!is_obj && strlen(text) >= 12) {
+            if (!is_obj && tlen >= 12) {
                 snprintf(s->quests[i].journal_note, sizeof(s->quests[i].journal_note), "%.67s", text);
+            } else if (is_obj && s->quests[i].obj_count > 0 && !s->quests[i].completed) {
+                snprintf(s->quests[i].objectives[0].text, sizeof(s->quests[i].objectives[0].text), "%.43s", text);
+                refresh_quest_headline(&s->quests[i]);
             }
             return;
         }
@@ -686,6 +693,7 @@ void quest_on_story_beat(EngineState *s, uint32_t story_bit) {
     if (newly_set) save_autosave(s);
 }
 
+
 static void complete_side_q(EngineState *s, int qi, const char *summary, int xp, int caps, int *leveled) {
     if (qi < 0 || qi >= s->quest_count || s->quests[qi].completed) return;
     s->quests[qi].stage = 100;
@@ -774,6 +782,7 @@ void quest_on_story2_beat(EngineState *s, uint32_t story2_bit) {
     if (newly_set) save_autosave(s);
 }
 
+
 void ending_open(EngineState *s, uint8_t faction) {
     if (!s) return;
     EndingSlideState *e = &s->ending_ui;
@@ -814,10 +823,21 @@ void ending_open(EngineState *s, uint8_t faction) {
                  "Doc Mitchell's patient walked out of a shallow grave and reshaped the Mojave Wasteland on their own neutral terms.");
     }
 
-    /* Slide 2: Mojave Factions, Nellis & Brotherhood Epilogue */
-    snprintf(e->titles[2], sizeof(e->titles[2]), "THE MOJAVE FACTIONS");
-    snprintf(e->bodies[2], sizeof(e->bodies[2]),
-             "From Nellis Air Force Base and Hidden Valley's Brotherhood bunker to Freeside and Novac, every Mojave faction remembered your choices.");
+    /* Slide 2: Mojave Factions, Nipton, Novac & Securitron Vault Epilogue */
+    snprintf(e->titles[2], sizeof(e->titles[2]), "THE MOJAVE FACTIONS & VAULT");
+    if (s->securitron_vault_state == 1) {
+        snprintf(e->bodies[2], sizeof(e->bodies[2]),
+                 "Upgrading the Fort's Securitron Mk II army reshaped the Mojave.%s%s",
+                 (s->story_mask4 & STORY4_JEANNIE_EXPOSED) ? " Boone found justice in Novac." : "",
+                 (s->story_mask4 & STORY4_NIPTON_VULPES_SLAIN) ? " Vulpes Inculta fell at Nipton." : " Word of Nipton spread across the wasteland.");
+    } else if (s->securitron_vault_state == 2) {
+        snprintf(e->bodies[2], sizeof(e->bodies[2]),
+                 "With Mr. House's Fort Securitron Vault reduced to rubble, Caesar's banners dominated the eastern Colorado.%s",
+                 (s->story_mask4 & STORY4_JEANNIE_EXPOSED) ? " In Novac, Jeannie May's betrayal was exposed." : "");
+    } else {
+        snprintf(e->bodies[2], sizeof(e->bodies[2]),
+                 "From Nellis Air Force Base and Hidden Valley's Brotherhood bunker to Freeside, Nipton and Novac, every Mojave faction remembered your choices.");
+    }
 
     /* Slide 3: Companions Epilogue */
     snprintf(e->titles[3], sizeof(e->titles[3]), "COMPANIONS OF THE ROAD");
@@ -829,11 +849,20 @@ void ending_open(EngineState *s, uint8_t faction) {
              : "Through gunfire and desert nights, the allies met along I-15 and US-95 remembered the Courier who changed their fates.",
              loyal_cnt);
 
-    /* Slide 4: 5-DLC Epilogue (Sierra Madre, Zion, Big MT, The Divide, GRA) */
+    /* Slide 4: 5-DLC Epilogue (Dynamic per Elijah / Zion / Mobius / Divide Missile Choices!) */
     snprintf(e->titles[4], sizeof(e->titles[4]), "BEYOND THE MOJAVE (5 DLCS)");
+    const char *dm_s = (s->elijah_fate == 1) ? "Elijah trapped in Vault" :
+                       ((s->elijah_fate == 2) ? "Elijah defeated" : "Sierra Madre");
+    const char *hh_s = (s->zion_ending_choice == 2) ? "Sorrows evacuated w/ Daniel" :
+                       ((s->zion_ending_choice == 1) ? "White Legs crushed w/ Joshua" : "Zion Canyon");
+    const char *owb_s = (s->story_mask4 & STORY4_MOBIUS_SPARED) ? "Mobius spared" : "Big MT Think Tank";
+    const char *lr_s = (s->divide_missile_choice == 1) ? "Divide ICBMs disarmed by ED-E" :
+                       ((s->divide_missile_choice == 2) ? "Legion struck from Divide" :
+                       ((s->divide_missile_choice == 3) ? "NCR struck from Divide" :
+                       ((s->divide_missile_choice == 4) ? "Bear & Bull struck from Divide" : "The Divide")));
     snprintf(e->bodies[4], sizeof(e->bodies[4]),
-             "Sierra Madre (%d gold bars), Zion Canyon, Big MT's Think Tank, and The Divide (%d warheads) echoed with the Courier's footprints.",
-             (int)s->gold_bars_taken, (int)s->warheads_detonated);
+             "%s (%d gold) | %s | %s | %s.",
+             dm_s, (int)s->gold_bars_taken, hh_s, owb_s, lr_s);
 
     /* Slide 5: Final Title Card */
     snprintf(e->titles[5], sizeof(e->titles[5]), "AND SO THE COURIER'S ROAD ENDED...");
@@ -945,6 +974,166 @@ void quest_on_story3_beat(EngineState *s, uint32_t story3_bit) {
     if (newly_set) save_autosave(s);
 }
 
+void quest_on_story4_beat(EngineState *s, uint32_t story4_bit) {
+    if (!s || story4_bit == 0) return;
+    int newly_set = ((s->story_mask4 & story4_bit) == 0);
+    s->story_mask4 |= story4_bit;
+    int leveled = 0;
+
+    if (story4_bit == STORY4_DOC_MED_SUPPLIES && newly_set) {
+        FnvInventoryItem it;
+        memset(&it, 0, sizeof(it));
+        snprintf(it.name, sizeof(it.name), "STIMPAK");
+        it.kind = FNV_ITEM_AID; it.quantity = 2; it.value = 75;
+        fnv_inv_add(&s->inventory, &it);
+        snprintf(it.name, sizeof(it.name), "DOCTOR'S BAG");
+        it.kind = FNV_ITEM_AID; it.quantity = 1; it.weight = 1.0f; it.value = 55;
+        fnv_inv_add(&s->inventory, &it);
+        leveled |= fnv_award_xp(&s->player_stats, 60);
+    }
+    if (story4_bit == STORY4_NIPTON_SPOKE_OLIVER && newly_set) {
+        leveled |= fnv_award_xp(&s->player_stats, 45);
+        show_quest_toast(s, "NIPTON ENCOUNTER", "Oliver Swanick Won the Lottery!");
+    }
+    if (story4_bit == STORY4_NIPTON_VULPES_MET && newly_set) {
+        story_notes_unlock(s, NOTE_NIPTON_WARNING);
+        leveled |= fnv_award_xp(&s->player_stats, 90);
+        show_quest_toast(s, "COLD, COLD HEART", "Report Nipton to Ranger Ghost at Outpost");
+    }
+    if (story4_bit == STORY4_NIPTON_REPORTED_NCR && newly_set) {
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 30, 0);
+        s->player_stats.caps += 140;
+        leveled |= fnv_award_xp(&s->player_stats, 220);
+        show_quest_toast(s, "QUEST COMPLETED", "Cold, Cold Heart (+NCR Rep & 140C)");
+    }
+    if (story4_bit == STORY4_NIPTON_VULPES_SLAIN && newly_set) {
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 25, 0);
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_LEGION, 0, 45);
+        leveled |= fnv_award_xp(&s->player_stats, 250);
+        show_quest_toast(s, "NIPTON AVENGED", "Vulpes Inculta Eliminated!");
+    }
+    if (story4_bit == STORY4_BEAGLE_RESCUED && newly_set) {
+        story_notes_unlock(s, NOTE_BEAGLE_TAPE);
+        leveled |= fnv_award_xp(&s->player_stats, 110);
+        show_quest_toast(s, "PRIMM INTEL", "Deputy Beagle's Holotape Obtained");
+    }
+    if (story4_bit == STORY4_BOONE_BILL_OF_SALE && newly_set) {
+        story_notes_unlock(s, NOTE_BILL_OF_SALE);
+        if (s->quest_count > 5) s->quests[5].objectives[1].status = 2;
+        leveled |= fnv_award_xp(&s->player_stats, 100);
+        show_quest_toast(s, "CLUE FOUND", "Bill of Sale: Take Proof to Boone!");
+    }
+    if (story4_bit == STORY4_JEANNIE_EXPOSED && newly_set) {
+        if (s->quest_count > 5) {
+            s->quests[5].objectives[0].status = 2;
+            s->quests[5].objectives[1].status = 2;
+            s->quests[5].objectives[2].status = 2;
+        }
+        quest_on_story_beat(s, STORY_BOONE_BERET);
+        show_quest_toast(s, "ONE FOR MY BABY", "Jeannie May Exposed to Craig Boone!");
+    }
+    if (story4_bit == STORY4_SWANK_CONVINCED && newly_set) {
+        story_notes_unlock(s, NOTE_BENNY_NOTE);
+        leveled |= fnv_award_xp(&s->player_stats, 140);
+        show_quest_toast(s, "THE TOPS", "Swank Disarmed Benny's Bodyguards!");
+    }
+    if (story4_bit == STORY4_BENNY_FLED_FORT && newly_set) {
+        s->story_mask4 |= STORY4_MARK_OF_CAESAR;
+        story_notes_unlock(s, NOTE_MARK_OF_CAESAR);
+        leveled |= fnv_award_xp(&s->player_stats, 160);
+        show_quest_toast(s, "BENNY ESCAPED!", "Track Benny to Caesar's Fort (Mark of Caesar)");
+    }
+    if (story4_bit == STORY4_MARK_OF_CAESAR && newly_set) {
+        story_notes_unlock(s, NOTE_MARK_OF_CAESAR);
+        s->player_stats.factions[FNV_FAC_LEGION].infamy = 0;
+        show_quest_toast(s, "MARK OF CAESAR", "Safe Passage to Caesar's Fort Granted");
+    }
+    if (story4_bit == STORY4_CAESAR_MET && newly_set) {
+        if (s->quest_count > 11) s->quests[11].objectives[0].status = 2;
+        leveled |= fnv_award_xp(&s->player_stats, 150);
+    }
+    if (story4_bit == STORY4_VAULT_UPGRADED && newly_set) {
+        s->securitron_vault_state = 1;
+        if (s->quest_count > 11) s->quests[11].objectives[1].status = 2;
+        s->player_stats.caps += 400;
+        leveled |= fnv_award_xp(&s->player_stats, 500);
+        rpg_add_faction_rep(s, FNV_FAC_STRIP, 50, 0);
+        show_quest_toast(s, "SECURITRON VAULT", "Mk II Securitron Army Activated!");
+        quest_on_story_beat(s, STORY_DAM_OR_FORT);
+    }
+    if (story4_bit == STORY4_VAULT_DESTROYED && newly_set) {
+        s->securitron_vault_state = 2;
+        if (s->quest_count > 11) s->quests[11].objectives[1].status = 2;
+        s->player_stats.caps += 400;
+        leveled |= fnv_award_xp(&s->player_stats, 500);
+        rpg_add_faction_rep(s, FNV_FAC_LEGION, 60, 0);
+        show_quest_toast(s, "RENDER UNTO CAESAR", "Securitron Vault Destroyed for Caesar!");
+        quest_on_story_beat(s, STORY_DAM_OR_FORT);
+    }
+    if (story4_bit == STORY4_CHRISTINE_MET && newly_set) {
+        story_notes_unlock(s, NOTE_VERA_TAPE);
+        leveled |= fnv_award_xp(&s->player_stats, 140);
+        show_quest_toast(s, "SIERRA MADRE", "Christine Decoded: Trap Elijah in Vault!");
+    }
+    if (story4_bit == STORY4_ELIJAH_TRAPPED && newly_set) {
+        s->elijah_fate = 1;
+        quest_on_story3_beat(s, STORY3_DM_VAULT_DONE);
+        show_quest_toast(s, "DEAD MONEY", "Father Elijah Trapped in Sierra Vault!");
+    }
+    if (story4_bit == STORY4_ELIJAH_DEFEATED && newly_set) {
+        s->elijah_fate = 2;
+        quest_on_story3_beat(s, STORY3_DM_VAULT_DONE);
+        show_quest_toast(s, "DEAD MONEY", "Father Elijah Defeated at Vault!");
+    }
+    if (story4_bit == STORY4_ZION_CRUSH_LEGS && newly_set) {
+        s->zion_ending_choice = 1;
+        quest_on_story3_beat(s, STORY3_HH_ZION_DONE);
+        show_quest_toast(s, "HONEST HEARTS", "Crushed White Legs w/ Joshua Graham!");
+    }
+    if (story4_bit == STORY4_ZION_EVAC_DANIEL && newly_set) {
+        s->zion_ending_choice = 2;
+        quest_on_story3_beat(s, STORY3_HH_ZION_DONE);
+        show_quest_toast(s, "HONEST HEARTS", "Evacuated Sorrows Safely w/ Daniel!");
+    }
+    if (story4_bit == STORY4_MOBIUS_SPARED && newly_set) {
+        story_notes_unlock(s, NOTE_MOBIUS_BROADCAST);
+        quest_on_story3_beat(s, STORY3_OWB_MOBIUS_DONE);
+        show_quest_toast(s, "OLD WORLD BLUES", "Spared Dr. Mobius & Saved the Mojave!");
+    }
+    if (story4_bit == STORY4_DIVIDE_DISARMED && newly_set) {
+        s->divide_missile_choice = 1;
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 40, 0);
+        rpg_add_faction_rep(s, FNV_FAC_LEGION, 40, 0);
+        quest_on_story3_beat(s, STORY3_LR_ULYSSES_DONE);
+        show_quest_toast(s, "LONESOME ROAD", "ED-E Disarmed the Divide ICBMs!");
+    }
+    if (story4_bit == STORY4_DIVIDE_STRUCK_LEG && newly_set) {
+        s->divide_missile_choice = 2;
+        rpg_add_faction_rep(s, FNV_FAC_NCR, 50, 0);
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_LEGION, 0, 80);
+        quest_on_story3_beat(s, STORY3_LR_ULYSSES_DONE);
+        show_quest_toast(s, "LONESOME ROAD", "Divide Missiles Struck Caesar's Legion!");
+    }
+    if (story4_bit == STORY4_DIVIDE_STRUCK_NCR && newly_set) {
+        s->divide_missile_choice = 3;
+        rpg_add_faction_rep(s, FNV_FAC_LEGION, 50, 0);
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_NCR, 0, 80);
+        quest_on_story3_beat(s, STORY3_LR_ULYSSES_DONE);
+        show_quest_toast(s, "LONESOME ROAD", "Divide Missiles Struck NCR Long 15!");
+    }
+    if (story4_bit == STORY4_DIVIDE_STRUCK_BOTH && newly_set) {
+        s->divide_missile_choice = 4;
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_NCR, 0, 80);
+        fnv_faction_add_rep(&s->player_stats, FNV_FAC_LEGION, 0, 80);
+        quest_on_story3_beat(s, STORY3_LR_ULYSSES_DONE);
+        show_quest_toast(s, "LONESOME ROAD", "Struck Both Bear & Bull from The Divide!");
+    }
+
+    quest_sync_active(s);
+    check_levelup_banner(s, leveled);
+    if (newly_set) save_autosave(s);
+}
+
 void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     int leveled = fnv_award_xp(&s->player_stats, 75);
     ZoneId z = s->current_zone;
@@ -963,6 +1152,10 @@ void quest_on_named_kill(EngineState *s, const char *enemy_name) {
     if (enemy_name && strstr(enemy_name, "BENNY")) {
         s->story_mask |= STORY_BENNY_DEFEATED;
         quest_on_story_beat(s, STORY_GOT_CHIP);
+        return;
+    }
+    if (enemy_name && strstr(enemy_name, "VULPES")) {
+        quest_on_story4_beat(s, STORY4_NIPTON_VULPES_SLAIN);
         return;
     }
 

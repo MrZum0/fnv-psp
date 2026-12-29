@@ -1338,15 +1338,52 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
 
     const char *info_txt = "That was Victor, the local Securitron. Powder Gangers are stirring up trouble outside.";
     const char *info_prm = "Tell me about the town.";
+    uint32_t doc_fid = base_id + 3;
     uint8_t ctda[24];
     memset(ctda, 0, sizeof(ctda));
     float sreq = 25.0f; memcpy(ctda + 4, &sreq, 4);
     uint16_t func_gav = 14; memcpy(ctda + 8, &func_gav, 2);
     int32_t av_speech = 45; memcpy(ctda + 12, &av_speech, 4);
+    write_sub(&buf, &len, "ANAM", &doc_fid, 4);
     write_sub(&buf, &len, "NAM1", info_txt, (uint16_t)(strlen(info_txt) + 1));
     write_sub(&buf, &len, "RNAM", info_prm, (uint16_t)(strlen(info_prm) + 1));
     write_sub(&buf, &len, "CTDA", ctda, sizeof(ctda));
     write_rec(f, "INFO", base_id + 31, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Second INFO line using CTDA GetIsID (func=72) + Explosives 25 (av=35) skill check */
+    const char *info2_txt = "Easy Pete keeps old blasting sticks buried by the schoolhouse if you know safe priming.";
+    const char *info2_prm = "Ask about Easy Pete's dynamite stash.";
+    uint8_t ctda_id[24]; memset(ctda_id, 0, sizeof(ctda_id));
+    float one = 1.0f; memcpy(ctda_id + 4, &one, 4);
+    uint16_t func_gid = 72; memcpy(ctda_id + 8, &func_gid, 2);
+    memcpy(ctda_id + 12, &doc_fid, 4);
+    uint8_t ctda_exp[24]; memset(ctda_exp, 0, sizeof(ctda_exp));
+    float ereq = 25.0f; memcpy(ctda_exp + 4, &ereq, 4);
+    memcpy(ctda_exp + 8, &func_gav, 2);
+    int32_t av_exp = 35; memcpy(ctda_exp + 12, &av_exp, 4);
+    write_sub(&buf, &len, "NAM1", info2_txt, (uint16_t)(strlen(info2_txt) + 1));
+    write_sub(&buf, &len, "RNAM", info2_prm, (uint16_t)(strlen(info2_prm) + 1));
+    write_sub(&buf, &len, "CTDA", ctda_id, sizeof(ctda_id));
+    write_sub(&buf, &len, "CTDA", ctda_exp, sizeof(ctda_exp));
+    write_rec(f, "INFO", base_id + 32, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Retail NOTE + TERM story lore records -> story_notes.pnot */
+    const char *note_title = "Mojave Express Delivery Order";
+    const char *note_body  = "Courier Six: deliver the Platinum Chip to New Vegas Strip. Signed Johnson Nash, Primm.";
+    write_sub(&buf, &len, "EDID", "MojaveOrder06", 14);
+    write_sub(&buf, &len, "FULL", note_title, (uint16_t)(strlen(note_title) + 1));
+    write_sub(&buf, &len, "TNAM", note_body, (uint16_t)(strlen(note_body) + 1));
+    write_rec(f, "NOTE", base_id + 50, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    const char *term_title = "Goodsprings Clinic Terminal";
+    const char *term_body  = "Patient survived two 9mm cranial slugs. Issued Vault 21 jumpsuit and Pip-Boy 3000.";
+    write_sub(&buf, &len, "EDID", "DocClinicTerm", 14);
+    write_sub(&buf, &len, "FULL", term_title, (uint16_t)(strlen(term_title) + 1));
+    write_sub(&buf, &len, "DESC", term_body, (uint16_t)(strlen(term_body) + 1));
+    write_rec(f, "TERM", base_id + 51, buf, (uint32_t)len, 0);
     free(buf); buf = NULL; len = 0;
 
     /* Emit sample REFR (placed static) and ACHR (placed NPC) inside the cell */

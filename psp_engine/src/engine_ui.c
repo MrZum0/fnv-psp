@@ -376,7 +376,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
     hud_rect(22, 34, 2, 62, acc);
     hud_text_shadow(34, 42, 3, acc, "FALLOUT");
     hud_text_shadow(38, 66, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.18.0");
+    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.19.0");
 
     /* Iconic Bottom-Right Fallout: New Vegas Menu Column */
     int mx = 236, my = 158, mw = 224, mh = 76;
@@ -1172,18 +1172,18 @@ void engine_ui_draw_hud(const EngineState *s) {
             hud_rect(bx + bw - 2, 18, 2, 16, acc);
             hud_text_shadow(bx + 8, 23, 1, acc, d->speaker);
         }
-        hud_rect(14, 130, 452, 134, 0xEA0A0806u);
-        hud_brackets(14, 130, 452, 134, 10, acc);
-        hud_text_shadow(24, 136, 1, acc, d->speaker);
-        hud_text(330, 136, 1, dim, "[UP/DN] PICK  [R/ACT] SAY");
+        hud_rect(14, 114, 452, 150, 0xEC0A0806u);
+        hud_brackets(14, 114, 452, 150, 10, acc);
+        hud_text_shadow(24, 120, 1, acc, d->speaker);
+        hud_text(330, 120, 1, dim, "[UP/DN] PICK  [R/ACT] SAY");
 
-        /* Clean word-wrapped subtitle across up to 3 lines (max 82 chars/line, never splits words!) */
+        /* Clean word-wrapped subtitle across up to 4 lines (max 82 chars/line, never splits words!) */
         int max_c = (int)d->reveal_chars;
         if (max_c < 1) max_c = 1;
         int slen = (int)strlen(d->subtitle);
         if (max_c > slen) max_c = slen;
         int pos = 0;
-        for (int line = 0; line < 3 && pos < max_c; line++) {
+        for (int line = 0; line < 4 && pos < max_c; line++) {
             int rem = max_c - pos;
             int take = rem;
             if (take > 82) {
@@ -1201,20 +1201,20 @@ void engine_ui_draw_hud(const EngineState *s) {
             char lbuf[88];
             memcpy(lbuf, d->subtitle + pos, (size_t)take);
             lbuf[take] = '\0';
-            hud_text(24, 148 + line * 10, 1, 0xFFFFFFFFu, lbuf);
+            hud_text(24, 132 + line * 10, 1, 0xFFFFFFFFu, lbuf);
             pos += take;
             while (pos < max_c && d->subtitle[pos] == ' ') pos++;
         }
 
-        hud_rect(22, 181, 436, 1, dim);
+        hud_rect(22, 175, 436, 1, dim);
         for (int i = 0; i < d->option_count; i++) {
             const DlgOptionRam *opt = &d->options[i];
-            int oy = 188 + i * 17;
+            int oy = 181 + i * 16;
             int sel = (i == d->selected);
-            if (sel) hud_rect(22, oy - 3, 436, 14, (acc & 0x00FFFFFFu) | 0x45000000u);
+            if (sel) hud_rect(22, oy - 3, 436, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
             if (opt->skill_id > 0 && opt->skill_req > 0) {
                 int pv = dialogue_player_skill_value(&s->player_stats, opt->skill_id);
-                snprintf(buf, sizeof(buf), "%c [%s %d/%d] %.60s",
+                snprintf(buf, sizeof(buf), "%c [%s %d/%d] %.58s",
                          sel ? '>' : ' ', dialogue_skill_name(opt->skill_id), pv, (int)opt->skill_req, opt->prompt);
             } else {
                 snprintf(buf, sizeof(buf), "%c %.76s", sel ? '>' : ' ', opt->prompt);
@@ -1359,46 +1359,100 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(42, 180, 1, acc, "[UP]STIM [DN]WPN [TRI]MOD [L]ARM [CR]HLM [RLD]REP");
         } else if (s->pipboy_tab == 2) {
-            /* Authentic Fallout: New Vegas Split-Pane Multi-Objective Quest Log! */
-            int sel_q = (s->pipboy_cursor >= 0 && s->pipboy_cursor < s->quest_count) ? s->pipboy_cursor : s->active_quest_idx;
-            const FnvQuestState *sq = &s->quests[sel_q];
-            snprintf(buf, sizeof(buf), "QUESTS(%d) STAR:%d CARAVAN:%d",
-                     s->quest_count, s->star_caps, s->caravan_wins);
-            hud_text(42, 54, 1, 0xFFFFFFFFu, buf);
-            hud_rect(210, 52, 1, 132, dim);
+            if (s->pipboy_data_subtab == 0) {
+                /* Authentic Fallout: New Vegas Split-Pane Multi-Objective Quest Log! */
+                int sel_q = (s->pipboy_cursor >= 0 && s->pipboy_cursor < s->quest_count) ? s->pipboy_cursor : s->active_quest_idx;
+                const FnvQuestState *sq = &s->quests[sel_q];
+                snprintf(buf, sizeof(buf), "QUESTS(%d) [L]NOTES STAR:%d",
+                         s->quest_count, s->star_caps);
+                hud_text(42, 54, 1, 0xFFFFFFFFu, buf);
+                hud_rect(210, 52, 1, 132, dim);
 
-            /* Left Pane: Scrollable 12-Quest List */
-            int start = (sel_q >= 7) ? (sel_q - 6) : 0;
-            int shown = 0;
-            for (int qi = start; qi < s->quest_count && shown < 8; qi++, shown++) {
-                int qy = 68 + shown * 14;
-                int sel = (qi == sel_q);
-                if (sel) hud_rect(38, qy - 2, 168, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
-                const char *st_ch = s->quests[qi].failed ? "!" : (s->quests[qi].completed ? "X" : (qi == s->active_quest_idx ? "*" : " "));
-                snprintf(buf, sizeof(buf), "[%s] %.21s", st_ch, s->quests[qi].title);
-                hud_text(40, qy, 1, s->quests[qi].completed ? dim : (sel ? 0xFFFFFFFFu : acc), buf);
+                int start = (sel_q >= 7) ? (sel_q - 6) : 0;
+                int shown = 0;
+                for (int qi = start; qi < s->quest_count && shown < 8; qi++, shown++) {
+                    int qy = 68 + shown * 14;
+                    int sel = (qi == sel_q);
+                    if (sel) hud_rect(38, qy - 2, 168, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+                    const char *st_ch = s->quests[qi].failed ? "!" : (s->quests[qi].completed ? "X" : (qi == s->active_quest_idx ? "*" : " "));
+                    snprintf(buf, sizeof(buf), "[%s] %.21s", st_ch, s->quests[qi].title);
+                    hud_text(40, qy, 1, s->quests[qi].completed ? dim : (sel ? 0xFFFFFFFFu : acc), buf);
+                }
+
+                snprintf(buf, sizeof(buf), "%.28s", sq->title);
+                hud_text(216, 54, 1, acc, buf);
+                snprintf(buf, sizeof(buf), "ID:%08X  STAGE:%u", (unsigned)sq->form_id, (unsigned)sq->stage);
+                hud_text(216, 65, 1, dim, buf);
+                snprintf(buf, sizeof(buf), "%.36s", sq->journal_note);
+                hud_text(216, 77, 1, 0xFFE2DCD0u, buf);
+                hud_rect(216, 87, 224, 1, dim);
+
+                int oy = 92;
+                for (int oi = 0; oi < sq->obj_count && oy < 178; oi++) {
+                    const FnvQuestObjective *ob = &sq->objectives[oi];
+                    if (ob->status == 0) continue;
+                    const char *mk = (ob->status == 2) ? "[X]" : ((ob->status == 3) ? "[-]" : "[ ]");
+                    snprintf(buf, sizeof(buf), "%s %s%.28s", mk, ob->optional ? "(OPT) " : "", ob->text);
+                    uint32_t oc = (ob->status == 2) ? dim : ((ob->status == 3) ? 0xFF4848FFu : 0xFFFFFFFFu);
+                    hud_text(216, oy, 1, oc, buf);
+                    oy += 13;
+                }
+                hud_text(42, 188, 1, acc, "[UP/DN] QUEST   [R/ACT] TRACK   [L/TRI] NOTES & HOLOTAPES");
+            } else {
+                /* v0.19.0 Pip-Boy DATA -> NOTES & HOLOTAPES Story Codex Reader! */
+                int ncnt = s->story_note_count;
+                int sel_n = (ncnt > 0 && s->pipboy_cursor >= 0 && s->pipboy_cursor < ncnt) ? s->pipboy_cursor : 0;
+                int unlocked_cnt = 0;
+                for (int ni = 0; ni < ncnt; ni++) if (s->story_notes[ni].unlocked) unlocked_cnt++;
+                snprintf(buf, sizeof(buf), "NOTES(%d/%d) [L]QUESTS", unlocked_cnt, ncnt);
+                hud_text(42, 54, 1, 0xFFFFFFFFu, buf);
+                hud_rect(206, 52, 1, 132, dim);
+
+                int start = (sel_n >= 7) ? (sel_n - 6) : 0;
+                int shown = 0;
+                for (int ni = start; ni < ncnt && shown < 8; ni++, shown++) {
+                    const StoryNoteRam *nt = &s->story_notes[ni];
+                    int ny = 68 + shown * 14;
+                    int sel = (ni == sel_n);
+                    if (sel) hud_rect(38, ny - 2, 164, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+                    const char *tag = nt->is_retail_esm ? "E" : (nt->is_terminal ? "T" : (nt->unlocked ? "*" : "?"));
+                    snprintf(buf, sizeof(buf), "[%s] %.21s", tag, nt->unlocked ? nt->title : "UNDISCOVERED CLUE");
+                    hud_text(40, ny, 1, !nt->unlocked ? dim : (sel ? 0xFFFFFFFFu : acc), buf);
+                }
+
+                if (ncnt > 0) {
+                    const StoryNoteRam *sn = &s->story_notes[sel_n];
+                    snprintf(buf, sizeof(buf), "%.30s", sn->unlocked ? sn->title : "LOCKED STORY NOTE");
+                    hud_text(212, 54, 1, acc, buf);
+                    snprintf(buf, sizeof(buf), "%s  ID:%08X",
+                             sn->is_retail_esm ? "RETAIL ESM" : (sn->is_terminal ? "TERMINAL LOG" : "HOLOTAPE / NOTE"),
+                             (unsigned)sn->form_id);
+                    hud_text(212, 65, 1, dim, buf);
+                    hud_rect(212, 76, 228, 1, dim);
+
+                    const char *body = sn->unlocked ? sn->body
+                                                    : "Explore Goodsprings, Primm, Nipton, Novac, The Tops, The Fort & DLC zones to uncover this story note.";
+                    int blen = (int)strlen(body);
+                    int bp = 0;
+                    for (int ln = 0; ln < 8 && bp < blen; ln++) {
+                        int take = blen - bp;
+                        if (take > 42) {
+                            take = 42;
+                            int sp = take;
+                            while (sp > 14 && body[bp + sp] != ' ') sp--;
+                            if (sp > 14) take = sp;
+                        }
+                        char lbuf[48];
+                        if (take > 44) take = 44;
+                        memcpy(lbuf, body + bp, (size_t)take);
+                        lbuf[take] = '\0';
+                        hud_text(212, 82 + ln * 12, 1, sn->unlocked ? 0xFFFFFFFFu : dim, lbuf);
+                        bp += take;
+                        while (bp < blen && body[bp] == ' ') bp++;
+                    }
+                }
+                hud_text(42, 188, 1, acc, "[UP/DN] READ NOTE/HOLOTAPE    [L/TRI] BACK TO QUESTS");
             }
-
-            /* Right Pane: Selected Quest FormID, Journal Note & Multi-Stage Objective Checklist! */
-            snprintf(buf, sizeof(buf), "%.28s", sq->title);
-            hud_text(216, 54, 1, acc, buf);
-            snprintf(buf, sizeof(buf), "ID:%08X  STAGE:%u", (unsigned)sq->form_id, (unsigned)sq->stage);
-            hud_text(216, 65, 1, dim, buf);
-            snprintf(buf, sizeof(buf), "%.36s", sq->journal_note);
-            hud_text(216, 77, 1, 0xFFE2DCD0u, buf);
-            hud_rect(216, 87, 224, 1, dim);
-
-            int oy = 92;
-            for (int oi = 0; oi < sq->obj_count && oy < 178; oi++) {
-                const FnvQuestObjective *ob = &sq->objectives[oi];
-                if (ob->status == 0) continue;
-                const char *mk = (ob->status == 2) ? "[X]" : ((ob->status == 3) ? "[-]" : "[ ]");
-                snprintf(buf, sizeof(buf), "%s %s%.28s", mk, ob->optional ? "(OPT) " : "", ob->text);
-                uint32_t oc = (ob->status == 2) ? dim : ((ob->status == 3) ? 0xFF4848FFu : 0xFFFFFFFFu);
-                hud_text(216, oy, 1, oc, buf);
-                oy += 13;
-            }
-            hud_text(42, 188, 1, acc, "[UP/DN] SELECT QUEST   [R/ACT] TRACK ACTIVE QUEST");
         } else if (s->pipboy_tab == 3) {
             int mx0 = 42, my0 = 56, mw = 168, mh = 122;
             hud_rect(mx0, my0, mw, mh, 0xCC060805u);

@@ -20,7 +20,8 @@
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS      40
-#define MAX_DLG_CHOICES     4
+#define MAX_DLG_CHOICES     5
+#define MAX_STORY_NOTES     32
 #define MAX_VENDOR_STOCK    14
 #define MAX_ZONES           10
 #define MAX_CAT_MODELS      32
@@ -129,6 +130,59 @@ typedef enum InteriorId {
 #define STORY3_GRA_CHALL_2      (1u << 11) /* 2-Star: Kill a Deathclaw/Super Mutant/Boss */
 #define STORY3_GRA_CHALL_3      (1u << 12) /* 3-Star: Complete a DLC or Hoover Dam finale */
 
+/* v0.19.0 Deep Story Integration, Nipton, Novac Detective, Fort Vault & DLC Branching (`story_mask4`) */
+#define STORY4_NIPTON_SPOKE_OLIVER (1u << 0)  /* Oliver Swanick lottery encounter */
+#define STORY4_NIPTON_VULPES_MET   (1u << 1)  /* Vulpes Inculta Cold, Cold Heart speech */
+#define STORY4_NIPTON_REPORTED_NCR (1u << 2)  /* Reported Nipton atrocities to Ranger Ghost */
+#define STORY4_NIPTON_VULPES_SLAIN (1u << 3)  /* Executed Vulpes Inculta at Nipton */
+#define STORY4_BEAGLE_RESCUED      (1u << 4)  /* Spoke with Deputy Beagle in Primm */
+#define STORY4_BOONE_BILL_OF_SALE  (1u << 5)  /* Found Jeannie May's Bill of Sale in Novac safe */
+#define STORY4_JEANNIE_EXPOSED     (1u << 6)  /* Exposed Jeannie May to Craig Boone (One for My Baby) */
+#define STORY4_SWANK_CONVINCED     (1u << 7)  /* Convinced Swank to disarm Benny's guards at The Tops */
+#define STORY4_BENNY_FLED_FORT     (1u << 8)  /* Benny escaped The Tops to Caesar's Fort */
+#define STORY4_MARK_OF_CAESAR      (1u << 9)  /* Received Mark of Caesar safe passage */
+#define STORY4_CAESAR_MET          (1u << 10) /* Spoke with Caesar inside Caesar's Pavilion */
+#define STORY4_VAULT_UPGRADED      (1u << 11) /* Upgraded Securitron Mk II Army beneath The Fort */
+#define STORY4_VAULT_DESTROYED     (1u << 12) /* Destroyed Securitron Vault for Caesar */
+#define STORY4_CHRISTINE_MET       (1u << 13) /* Decoded Christine Royce's hand signals (Dead Money) */
+#define STORY4_ELIJAH_TRAPPED      (1u << 14) /* Trapped Father Elijah inside Sierra Madre Vault */
+#define STORY4_ELIJAH_DEFEATED     (1u << 15) /* Defeated Father Elijah in Sierra Madre Vault */
+#define STORY4_ZION_CRUSH_LEGS     (1u << 16) /* Sided with Joshua Graham to crush White Legs */
+#define STORY4_ZION_EVAC_DANIEL    (1u << 17) /* Sided with Daniel to evacuate the Sorrows */
+#define STORY4_MOBIUS_SPARED       (1u << 18) /* Spared Dr. Mobius in Big MT Forbidden Zone */
+#define STORY4_DIVIDE_DISARMED     (1u << 19) /* ED-E sacrificed to disarm Divide ICBMs */
+#define STORY4_DIVIDE_STRUCK_LEG   (1u << 20) /* Struck Caesar's Legion with Divide ICBMs */
+#define STORY4_DIVIDE_STRUCK_NCR   (1u << 21) /* Struck NCR I-15 with Divide ICBMs */
+#define STORY4_DIVIDE_STRUCK_BOTH  (1u << 22) /* Struck both NCR & Legion with Divide ICBMs */
+#define STORY4_DOC_MED_SUPPLIES    (1u << 23) /* Passed Doc Mitchell [Medicine 25] clinic check */
+
+/* 12 Canonical Collectible Story Notes & Holotapes (`notes_mask` bits 0..11) */
+typedef enum CanonicalNoteId {
+    NOTE_MOJAVE_ORDER     = 0,
+    NOTE_CEMETERY_CLUE    = 1,
+    NOTE_BEAGLE_TAPE      = 2,
+    NOTE_NIPTON_WARNING   = 3,
+    NOTE_BILL_OF_SALE     = 4,
+    NOTE_BENNY_NOTE       = 5,
+    NOTE_MARK_OF_CAESAR   = 6,
+    NOTE_HOUSE_DOSSIER    = 7,
+    NOTE_VERA_TAPE        = 8,
+    NOTE_SURVIVALIST_LOG  = 9,
+    NOTE_MOBIUS_BROADCAST = 10,
+    NOTE_ULYSSES_LOG      = 11,
+    NOTE_CANONICAL_COUNT  = 12
+} CanonicalNoteId;
+
+typedef struct StoryNoteRam {
+    uint8_t  unlocked;
+    uint8_t  is_terminal;
+    uint8_t  is_retail_esm;
+    uint8_t  canonical_id; /* 0..11 built-in canonical note, 255 = retail ESM NOTE/TERM */
+    uint32_t form_id;
+    char     title[40];
+    char     body[220];
+} StoryNoteRam;
+
 typedef enum WeatherKind {
     WEATHER_CLEAR        = 0,
     WEATHER_DUST_STORM   = 1, /* Mojave amber dust storm + wind particles + tighter fog */
@@ -142,7 +196,7 @@ typedef struct EndingSlideState {
     int   slide_count;
     uint8_t faction; /* 1=NCR, 2=Legion, 3=House, 4=Yes Man */
     char  titles[6][44];
-    char  bodies[6][132];
+    char  bodies[6][196];
 } EndingSlideState;
 
 typedef struct Vec3 {
@@ -460,20 +514,27 @@ typedef struct FastTravelCell {
 } FastTravelCell;
 
 typedef struct DlgOptionRam {
-    char    prompt[64];
-    char    response[120];
-    uint8_t skill_id;   /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
+    char    prompt[68];
+    char    response[220];
+    uint8_t skill_id;    /* 0=none, 1..13 all original FNV skills */
     uint8_t skill_req;
     uint8_t closes;
-    uint8_t action;     /* 0=none, 1=barter, 2=doc_heal, 3=reward, 4=story_beat, 5=attack_actor, 6=benny_chip */
-    uint8_t story_beat; /* STORY_* bit index (0..9) to trigger when action==4 */
+    uint8_t action;      /* 0=none, 1=barter, 2=doc_heal, 3=reward, 4=story_beat, 5=attack_actor, 6=benny_chip,
+                            7=chargen, 8=recruit_comp, 9=story2_beat, 10=casino, 11=story3_beat, 12=story4_beat,
+                            13=goto_node, 14=securitron_vault_action, 15=elijah_vault_action */
+    uint8_t story_beat;  /* STORY_* / STORY2_* / STORY3_* / STORY4_* bit index or sub-action */
+    uint8_t next_node;   /* Multi-turn dialogue branch node to display on selection (0 = stay/close) */
+    uint8_t note_unlock; /* 0=none, 1..12 unlocks CanonicalNoteId (note_unlock - 1) */
+    uint8_t pad;
 } DlgOptionRam;
 
 typedef struct DialogueState {
     int          active;
     int          actor_idx;
+    int          node_id;        /* Multi-turn conversation tree node (0=root, 1..7=follow-up branches) */
+    int          station_dialog; /* 0=NPC actor, 9=Securitron Vault Terminal, 10=Elijah Vault Terminal */
     char         speaker[28];
-    char         subtitle[128];
+    char         subtitle[240];
     float        reveal_chars;
     int          selected;
     int          option_count;
@@ -481,6 +542,7 @@ typedef struct DialogueState {
     int          loaded_topics;
     int          loaded_lines;
     int          loaded_qlogs;
+    int          loaded_speaker_lines;
     int          has_spoken_intro;
 } DialogueState;
 
@@ -599,6 +661,7 @@ typedef struct WorldManifestSummary {
     uint32_t dlg_topic_count;
     uint32_t dlg_line_count;
     uint32_t quest_log_count;
+    uint32_t story_note_count;
     char     active_world[40];
     char     active_cell[40];
     char     quest_titles[MAX_LOADED_QUESTS][40];
@@ -634,6 +697,7 @@ typedef struct EngineState {
     int                  pipboy_open;
     int                  pipboy_tab;       /* 0=STATS, 1=ITEMS, 2=DATA, 3=MAP, 4=RADIO */
     int                  pipboy_subtab;    /* STATS: 0=CND/RAD, 1=SPECIAL/SKILLS, 2=PERKS/REPUTATION */
+    int                  pipboy_data_subtab;/* DATA: 0=QUESTS, 1=NOTES & HOLOTAPES */
     int                  pipboy_cursor;
     int                  radio_station;    /* 0=OFF, 1=RADIO NEW VEGAS, 2=MOJAVE MUSIC */
     int                  in_interior;
@@ -662,6 +726,14 @@ typedef struct EngineState {
     uint32_t             story_mask;       /* STORY_* progression flags */
     uint32_t             story_mask2;      /* STORY2_* v0.14.0 side quests, Vaults & loyalty flags */
     uint32_t             story_mask3;      /* STORY3_* v0.16.0 Act III Hoover Dam, 5-DLC & GRA flags */
+    uint32_t             story_mask4;      /* STORY4_* v0.19.0 deep story arcs, Nipton, Fort Vault & DLC choices */
+    uint32_t             notes_mask;       /* Bitmask of unlocked CanonicalNoteId (0..11) */
+    uint8_t              securitron_vault_state; /* 0=untouched, 1=upgraded Mk II, 2=destroyed */
+    uint8_t              zion_ending_choice;     /* 0=none, 1=crush White Legs, 2=evacuate w/ Daniel */
+    uint8_t              elijah_fate;            /* 0=none, 1=trapped in Vault, 2=defeated */
+    uint8_t              divide_missile_choice;  /* 0=none, 1=disarmed ED-E, 2=Legion, 3=NCR, 4=Both */
+    StoryNoteRam         story_notes[MAX_STORY_NOTES];
+    int                  story_note_count;
     uint32_t             discovered_mask;  /* Bitmask of discovered ZoneIds */
     int                  has_platinum_chip;
     int                  star_caps;        /* Sunset Sarsaparilla Star Bottle Caps (Legend of the Star!) */
@@ -1008,9 +1080,16 @@ int         casino_caravan_start(EngineState *s);
 int         casino_caravan_play_card(EngineState *s, int hand_idx, int lane_idx);
 void        quest_on_story2_beat(EngineState *s, uint32_t story2_bit);
 
-/* Dialogue (engine_dialogue.c) */
+/* Dialogue & Story Notes Codex (engine_dialogue.c) */
 void dialogue_init(EngineState *s);
+void story_notes_init(EngineState *s);
+void story_notes_unlock(EngineState *s, int canonical_id);
+int  story_notes_has(const EngineState *s, int canonical_id);
+void story_notes_load_pnot(EngineState *s, const char *pnot_path,
+                           const uint8_t *str_blob, const uint32_t *str_offsets,
+                           uint32_t str_count, uint32_t str_blob_sz);
 void dialogue_open_for_actor(EngineState *s, int actor_idx);
+void dialogue_open_station(EngineState *s, int station_kind);
 void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
                         const uint8_t *str_blob, const uint32_t *str_offsets,
                         uint32_t str_count, uint32_t str_blob_sz);
@@ -1018,6 +1097,7 @@ void dialogue_select_option(EngineState *s, int choice_idx);
 void dialogue_update(EngineState *s, const InputState *in, float dt);
 const char *dialogue_skill_name(uint8_t skill_id);
 int  dialogue_player_skill_value(const FnvActorStats *st, uint8_t skill_id);
+void quest_on_story4_beat(EngineState *s, uint32_t story4_bit);
 
 /* Input */
 void engine_input_poll_defaults(ControlConfig *cfg);

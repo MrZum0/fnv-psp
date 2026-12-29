@@ -90,17 +90,37 @@ static void normalize_modl_to_pmdl(const char *raw, size_t raw_len, char *out, s
     }
 }
 
-/* Map FNV ActorValue indices from CTDA conditions to compact PSP dialogue skill IDs */
+/* Map all 13 FNV ActorValue skill indices from CTDA conditions to compact PSP dialogue skill IDs */
 static uint8_t av_to_skill_id(int32_t av) {
     switch (av) {
-        case 45: return 1; /* Speech */
-        case 41: return 2; /* Guns */
-        case 39: return 3; /* Medicine */
-        case 32: return 4; /* Barter */
-        case 43: return 5; /* Science */
-        case 42: return 6; /* Repair */
+        case 45: return 1;  /* Speech */
+        case 41: return 2;  /* Guns */
+        case 39: return 3;  /* Medicine */
+        case 32: return 4;  /* Barter */
+        case 43: return 5;  /* Science */
+        case 42: return 6;  /* Repair */
+        case 34: return 7;  /* Energy Weapons */
+        case 35: return 8;  /* Explosives */
+        case 37: return 9;  /* Lockpick */
+        case 38: return 10; /* Melee Weapons */
+        case 44: return 11; /* Sneak */
+        case 46: return 12; /* Survival */
+        case 47: return 13; /* Unarmed */
         default: return 0;
     }
+}
+
+static int is_printable_note_text(const uint8_t *sd, uint32_t slen) {
+    if (!sd || slen < 6u) return 0;
+    size_t n = strnlen((const char *)sd, slen);
+    if (n < 6u) return 0;
+    size_t printable = 0;
+    for (size_t i = 0; i < n && i < 64u; i++) {
+        uint8_t c = sd[i];
+        if ((c >= 32u && c <= 126u) || c == '\n' || c == '\r' || c == '\t') printable++;
+    }
+    size_t checked = (n < 64u) ? n : 64u;
+    return (printable * 10u >= checked * 8u) ? 1 : 0;
 }
 
 typedef struct IndexBuilder {
@@ -122,6 +142,8 @@ typedef struct IndexBuilder {
     uint32_t              line_count, line_cap;
     FnvPspQuestLogEntry  *qlogs;
     uint32_t              qlog_count, qlog_cap;
+    FnvPspStoryNoteEntry *notes;
+    uint32_t              note_count, note_cap;
     FnvPspLandCell       *lands;
     uint32_t              land_count, land_cap;
     uint32_t              current_world_id;
@@ -170,6 +192,10 @@ static void ib_add_line(IndexBuilder *ib, const FnvPspDlgLine *l) {
 static void ib_add_qlog(IndexBuilder *ib, const FnvPspQuestLogEntry *ql) {
     IB_GROW(ib->qlogs, ib->qlog_count, ib->qlog_cap, 60000u, FnvPspQuestLogEntry);
     ib->qlogs[ib->qlog_count++] = *ql;
+}
+static void ib_add_note(IndexBuilder *ib, const FnvPspStoryNoteEntry *nt) {
+    IB_GROW(ib->notes, ib->note_count, ib->note_cap, 8192u, FnvPspStoryNoteEntry);
+    ib->notes[ib->note_count++] = *nt;
 }
 static void ib_add_land(IndexBuilder *ib, const FnvPspLandCell *lc) {
     IB_GROW(ib->lands, ib->land_count, ib->land_cap, 4096u, FnvPspLandCell);
@@ -312,6 +338,8 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
     uint32_t modl_id = UINT32_MAX;
     uint32_t nam1_id = UINT32_MAX;
     uint32_t rnam_id = UINT32_MAX;
+    uint32_t note_body_id = UINT32_MAX;
+    uint32_t speaker_form_id = 0;
     uint32_t qsti_id = 0;
     int16_t gx = 0, gy = 0;
     uint16_t cell_flags = 0;
@@ -378,16 +406,31 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             }
         } else if (memcmp(type, "DIAL", 4) == 0 && memcmp(st, "QSTI", 4) == 0 && slen == 4) {
             qsti_id = rd_u32(sd);
+        } else if (memcmp(type, "NOTE", 4) == 0) {
+            if (memcmp(st, "TNAM", 4) == 0 && note_body_id == UINT32_MAX && is_printable_note_text(sd, slen)) {
+                note_body_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
+            }
+        } else if (memcmp(type, "TERM", 4) == 0) {
+            if ((memcmp(st, "DESC", 4) == 0 || memcmp(st, "ITXT", 4) == 0) &&
+                note_body_id == UINT32_MAX && is_printable_note_text(sd, slen)) {
+                note_body_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
+            }
         } else if (memcmp(type, "INFO", 4) == 0) {
             if (memcmp(st, "NAM1", 4) == 0 && slen > 0) {
                 nam1_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
             } else if (memcmp(st, "RNAM", 4) == 0 && slen > 0) {
                 rnam_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
+            } else if (memcmp(st, "ANAM", 4) == 0 && slen == 4) {
+                speaker_form_id = rd_u32(sd);
             } else if (memcmp(st, "CTDA", 4) == 0 && slen >= 16) {
                 /* FNV CTDA: op(u8), pad[3], value(f32), func(u16), pad[2], param1(i32) */
                 float val = rd_f32(sd + 4);
                 uint16_t func = rd_u16(sd + 8);
                 int32_t p1 = rd_i32(sd + 12);
+                /* 72 = GetIsID (speaker NPC/CREA FormID) */
+                if (func == 72u && speaker_form_id == 0u && p1 != 0) {
+                    speaker_form_id = (uint32_t)p1;
+                }
                 /* 14 = GetActorValue, 449 = GetPermActorValue */
                 if ((func == 14u || func == 449u) && val > 0.0f && val <= 100.0f) {
                     uint8_t sid = av_to_skill_id(p1);
@@ -419,6 +462,17 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
         t.quest_form_id = qsti_id;
         t.flags = rec_flags;
         ib_add_topic(ib, &t);
+    } else if (memcmp(type, "NOTE", 4) == 0 || memcmp(type, "TERM", 4) == 0) {
+        uint32_t title_id = (full_id != UINT32_MAX) ? full_id : edid_id;
+        if (title_id != UINT32_MAX && note_body_id != UINT32_MAX) {
+            FnvPspStoryNoteEntry nt;
+            memset(&nt, 0, sizeof(nt));
+            nt.form_id = form_id;
+            nt.title_str_id = title_id;
+            nt.body_str_id = note_body_id;
+            nt.is_terminal = (memcmp(type, "TERM", 4) == 0) ? 1u : 0u;
+            ib_add_note(ib, &nt);
+        }
     } else if (memcmp(type, "INFO", 4) == 0) {
         ib->stats->info_lines++;
         if (nam1_id != UINT32_MAX) {
@@ -426,6 +480,7 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             memset(&ln, 0, sizeof(ln));
             ln.form_id = form_id;
             ln.topic_form_id = (ib->current_topic_idx >= 0) ? ib->topics[ib->current_topic_idx].form_id : 0u;
+            ln.speaker_form_id = speaker_form_id;
             ln.text_str_id = nam1_id;
             ln.prompt_str_id = rnam_id;
             ln.skill_id = skill_id;
@@ -482,7 +537,8 @@ static int is_placed_model_type(const char type[4]) {
     static const char *const kTypes[] = {
         "WRLD", "CELL", "NPC_", "CREA", "WEAP", "ARMO", "STAT", "SCOL",
         "MSTT", "ACTI", "CONT", "DOOR", "FURN", "TREE", "LIGH", "MISC",
-        "BOOK", "ALCH", "AMMO", "TACT", "KEYM", "FLOR", "QUST", "DIAL", "INFO"
+        "BOOK", "ALCH", "AMMO", "TACT", "KEYM", "FLOR", "QUST", "DIAL", "INFO",
+        "NOTE", "TERM"
     };
     for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++) {
         if (memcmp(type, kTypes[i], 4) == 0) return 1;
@@ -725,6 +781,19 @@ int esm_build_index(const char * const *esm_paths,
         stats->quest_logs = ib.qlog_count;
     }
 
+    if (ib.note_count > 0) {
+        snprintf(p, sizeof(p), "%s/story_notes.pnot", out_dir);
+        FILE *fp_not = fopen(p, "wb");
+        if (fp_not) {
+            FnvPspPnotHeader nh = { FNVPSP_MAGIC_PNOT, FNVPSP_FMT_VERSION, ib.note_count, 0 };
+            fwrite(&nh, 1, sizeof(nh), fp_not);
+            fwrite(ib.notes, sizeof(FnvPspStoryNoteEntry), ib.note_count, fp_not);
+            fclose(fp_not);
+            stats->story_notes = ib.note_count;
+            fnv_emit_log("Exported %u retail ESM NOTE/TERM story lore records -> story_notes.pnot", ib.note_count);
+        }
+    }
+
     if (ib.land_count > 0) {
         snprintf(p, sizeof(p), "%s/mojave_land.plnd", out_dir);
         FILE *fp_lnd = fopen(p, "wb");
@@ -741,6 +810,6 @@ int esm_build_index(const char * const *esm_paths,
     free(ib.strings.blob); free(ib.strings.offsets);
     free(ib.plugins); free(ib.cells); free(ib.entities);
     free(ib.refs); free(ib.asset_map);
-    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.lands);
+    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.notes); free(ib.lands);
     return rc;
 }

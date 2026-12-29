@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 17
+#define FNVPSP_VERSION_MINOR 19
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -28,6 +28,7 @@ extern "C" {
 #define FNVPSP_MAGIC_PANM 0x4D4E4150u /* "PANM" - baked PSP bone-palette animation */
 #define FNVPSP_MAGIC_PMAP 0x50414D50u /* "PMAP" - FormID -> .pmdl/.ptex/name lookup table */
 #define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
+#define FNVPSP_MAGIC_PNOT 0x544F4E50u /* "PNOT" - retail NOTE & TERM story codex & holotape archive */
 #define FNVPSP_MAGIC_PLND 0x444E4C50u /* "PLND" - ESM LAND 33x33 -> 9x9 Mojave heightmap tiles */
 #define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
@@ -303,7 +304,7 @@ typedef struct FnvPspDlgLine {
     uint32_t speaker_form_id; /* Associated NPC/CREA if known */
     uint32_t text_str_id;     /* INFO NAM1 response text in strings.ptxt */
     uint32_t prompt_str_id;   /* INFO RNAM player prompt if present */
-    uint8_t  skill_id;        /* 0=none, 1=Speech, 2=Guns, 3=Medicine, 4=Barter, 5=Science, 6=Repair */
+    uint8_t  skill_id;        /* 0=none, 1=Speech, 2=Guns, 3=Med, 4=Barter, 5=Sci, 6=Rep, 7=Energy, 8=Exp, 9=Lock, 10=Melee, 11=Sneak, 12=Surv, 13=Unarmed */
     uint8_t  skill_req;       /* Required skill threshold (0..100) */
     uint16_t quest_stage;     /* Optional stage trigger */
 } FnvPspDlgLine;
@@ -314,6 +315,25 @@ typedef struct FnvPspQuestLogEntry {
     uint16_t is_objective;    /* 1=NNAM objective, 0=CNAM journal log */
     uint32_t text_str_id;     /* Text in strings.ptxt */
 } FnvPspQuestLogEntry;
+
+/*
+ * Retail story notes, holotapes & terminal lore archive (story_notes.pnot):
+ * Extracted from TES4/FNV NOTE (FULL/TNAM) and TERM (FULL/DESC/ITXT) records.
+ */
+typedef struct FnvPspPnotHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PNOT */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t note_count;
+    uint32_t reserved;
+} FnvPspPnotHeader;
+
+typedef struct FnvPspStoryNoteEntry {
+    uint32_t form_id;
+    uint32_t title_str_id; /* NOTE/TERM FULL in strings.ptxt */
+    uint32_t body_str_id;  /* NOTE TNAM or TERM DESC/ITXT in strings.ptxt */
+    uint8_t  is_terminal;  /* 0=NOTE/Holotape, 1=TERM Terminal Entry */
+    uint8_t  pad[3];
+} FnvPspStoryNoteEntry;
 
 /*
  * Compact retail ESM LAND heightmap archive (mojave_land.plnd):

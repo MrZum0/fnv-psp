@@ -307,6 +307,9 @@ void lockpick_update(EngineState *s, const InputState *in, float dt) {
                 world_mem_mark_unlocked(s, p->persist_key);
                 world_mem_mark_looted(s, p->persist_key);
                 if (p->is_owned) crime_apply_karma(s, -25, "STOLE FROM OWNED SAFE");
+                if (strstr(p->label, "JEANNIE MAY")) {
+                    quest_on_story4_beat(s, STORY4_BOONE_BILL_OF_SALE);
+                }
             }
             int caps = 35 + lp->lock_level * 22;
             s->player_stats.caps += caps;

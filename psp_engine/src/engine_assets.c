@@ -1743,7 +1743,8 @@ void assets_bind_character_models(EngineState *s) {
         } else if (strstr(e->name, "BENNY")) {
             e->model_idx = s->cached_benny_slot;
         } else if (strstr(e->name, "DR. KLEIN") || strstr(e->name, "DR. 0") || strstr(e->name, "DR. DALA") ||
-                   strstr(e->name, "GHOST ") || strstr(e->name, "JOSHUA GRAHAM") || strstr(e->name, "ULYSSES")) {
+                   strstr(e->name, "DR. MOBIUS") || strstr(e->name, "GHOST ") ||
+                   strstr(e->name, "JOSHUA GRAHAM") || strstr(e->name, "ULYSSES")) {
             e->model_idx = -1; /* Dedicated high-detail DLC sculpted character rigs! */
         } else if (e->is_doctor || strstr(e->name, "DOC MITCHELL") || strstr(e->name, "ARCADE")) {
             e->model_idx = s->cached_doctor_slot;

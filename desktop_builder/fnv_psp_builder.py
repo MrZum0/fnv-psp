@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -452,7 +452,27 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.18.0 (COMPLETE BASE GAME + ALL 5 DLC RETAIL VISUAL PARITY OVERHAUL) ===\n"
+            "=== IMPLEMENTED IN v0.19.0 (DEEP STORY INTEGRATION, MULTI-TURN DIALOGUE & NOTES CODEX) ===\n"
+            "  * Retail ESM Story Extraction (esm_tool.c -> dialogue.pdlg + story_notes.pnot):\n"
+            "    - Extracts INFO ANAM & CTDA GetIsID speaker FormIDs so retail ESM dialogue lines bind to\n"
+            "      their real NPC speakers (up to 256 cached lines injected live per matching NPC!).\n"
+            "    - Maps ALL 13 original FNV skills in CTDA & dialogue (fixing Easy Pete to [EXPLOSIVES 25],\n"
+            "      plus Medicine, Sneak, Survival, Lockpick, Melee, Energy Weapons & Unarmed checks!).\n"
+            "    - Extracts retail NOTE & TERM records into story_notes.pnot + hydrates QUST NNAM/CNAM logs!\n"
+            "  * Multi-Turn Branching Dialogue Trees & 10 Iconic Story Characters / Terminals:\n"
+            "    - Primm: Deputy Beagle rescue & holotape trail. Nipton: Oliver Swanick ('WHO WON THE\n"
+            "      LOTTERY?!') & Vulpes Inculta (Cold, Cold Heart speech + Ranger Ghost NCR report!).\n"
+            "    - Novac: Authentic One for My Baby detective arc — Jeannie May Crawford & Jeannie May's\n"
+            "      Safe holding the Bill of Sale proving Carla was sold to the Legion -> confront Boone!\n"
+            "    - Strip & The Fort: Swank evidence branch (disarms Benny's guards), Benny fleeing to\n"
+            "      The Fort + Mark of Caesar, CAESAR in Caesar's Pavilion (Hegelian Dialectics, tumor\n"
+            "      [Medicine 40] diagnosis) & Securitron Vault Terminal (Upgrade Mk II vs. Destroy Vault!).\n"
+            "    - All 4 Story DLC Choices: Christine Royce + Father Elijah Holo Terminal (Trap Elijah vs.\n"
+            "      Fight!), Daniel + Survivalist Terminal (Evacuate Sorrows vs. Crush White Legs!), Dr.\n"
+            "      Mobius Hologram Forbidden Zone twist (Spare Mobius!) & Ulysses' 4-way Divide Silo!\n"
+            "  * Pip-Boy 3000 DATA -> NOTES & HOLOTAPES Codex (12 canonical + retail ESM notes),\n"
+            "    choice-reactive 6-Slide Ending Slideshow & Save v9 persistence!\n\n"
+            "=== BUILT ATOP v0.18.0 (COMPLETE BASE GAME + ALL 5 DLC RETAIL VISUAL PARITY OVERHAUL) ===\n"
             "  * All 4 Story DLCs Visually Rebuilt to Match Retail Fallout: New Vegas:\n"
             "    - Dead Money (Sierra Madre): Spanish terracotta Villa colonnade, fountain, bell tower, looming\n"
             "      crimson Casino spire, Bomb Collar Speaker (style 24), 37 Gold Bars pedestal (style 25) &\n"
@@ -475,10 +495,10 @@ class FnvPspBuilderApp:
             "  * Built atop v0.11-0.17.0: Articulated Mojave Creature Rigs, seamless desert terrain, 3D Sunset\n"
             "    Title Screen, 6-plane Rust culler, 3D Weather, Act III Hoover Dam (32 quests) & 333 MHz ME Radio.\n\n"
             "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.19.0] 1:1 Full World (~187 Locations), XTEL Interiors, Swimming & FaceGen: Stream all ~187\n"
+            "  [v0.20.0] 1:1 Full World (~187 Locations), XTEL Interiors, Swimming & FaceGen: Stream all ~187\n"
             "            Mojave cells & hundreds of enterable XTEL interiors straight from FalloutNV.esm;\n"
             "            Swimming & Radiant AI schedules; FaceGen NPC faces + .lip sync; ~120+ weapons & ~88 perks.\n"
-            "  [v0.20.0] 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity: Multi-cell\n"
+            "  [v0.21.0] 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity: Multi-cell\n"
             "            Sierra Madre/Zion/Big MT/Divide streaming, companion inventory sharing & per-INFO voice.\n"
             "  [v1.0.0]  1:1 fnv_decomp + Clean-Room GECK Script VM Certification: Direct MIPS\n"
             "            fnv_decomp logic + SCPT/CTDA/DIAL/INFO/QUST bytecode VM running every retail\n"

@@ -660,7 +660,8 @@ static int actor_is_cyberdog(const char *name) {
 }
 
 static int actor_is_think_tank(const char *name) {
-    return (name && (strstr(name, "DR. KLEIN") || strstr(name, "DR. 0") || strstr(name, "DR. DALA"))) ? 1 : 0;
+    return (name && (strstr(name, "DR. KLEIN") || strstr(name, "DR. 0") ||
+                     strstr(name, "DR. DALA") || strstr(name, "DR. MOBIUS"))) ? 1 : 0;
 }
 
 static int actor_is_ghost_person(const char *name) {
@@ -932,6 +933,16 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
             hair_c = 0xFF282020u; skin_abgr = 0xFF5660A8u;
         } else if (strstr(actor_name, "DEAN DOMINO")) {
             hair_c = 0xFF28282Eu; skin_abgr = 0xFF727C8Au;
+        } else if (strstr(actor_name, "CAESAR")) {
+            hair_c = 0xFF8C8C94u; has_hat = 1; hat_c = 0xFF38B8F0u; /* Imperial Gold Laurel Wreath! */
+        } else if (strstr(actor_name, "VULPES")) {
+            has_hat = 1; hat_c = 0xFF566E84u; /* Iconic Legion Vexillarius Coyote/Wolf Hood! */
+        } else if (strstr(actor_name, "DANIEL")) {
+            has_hat = 1; hat_c = 0xFF68A2C6u; /* New Canaanite Straw Hat */
+        } else if (strstr(actor_name, "CHRISTINE")) {
+            hair_c = 0xFF201E1Cu;
+        } else if (strstr(actor_name, "BEAGLE")) {
+            has_hat = 1; hat_c = 0xFF324664u;
         }
     }
 
@@ -1130,6 +1141,7 @@ static void draw_think_tank_rig(const EngineState *s, Vec3 pos, float yaw, const
     uint32_t jar_c = 0xFFE68838u; /* Dr. Klein: Cobalt-Blue Biogel */
     if (name && strstr(name, "DR. 0"))    jar_c = 0xFFD456A8u; /* Dr. 0: Violet-Purple Biogel */
     if (name && strstr(name, "DR. DALA")) jar_c = 0xFF56DC68u; /* Dr. Dala: Lime-Green Biogel */
+    if (name && strstr(name, "MOBIUS"))   jar_c = 0xFF4258F4u; /* Dr. Mobius: Crimson-Orange Hologram */
     if (tint != 0xFFFFFFFFu && tint != 0xFF707070u) jar_c = tint;
 
     /* Hovering cyan propulsion cone + retro-futuristic brushed steel thruster ring */
@@ -3955,7 +3967,8 @@ void engine_gfx_render_frame(const EngineState *s) {
                 if (strstr(e->name, "DOC MITCHELL")) tint = 0xFFE4DDD4u;
                 else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER")) tint = 0xFFCBD4B8u;
                 else if (strstr(e->name, "LEGION") || strstr(e->name, "LANIUS") || strstr(e->name, "CENTURION") ||
-                         strstr(e->name, "PRAETORIAN") || strstr(e->name, "DEAD SEA")) tint = 0xFFA4A4E0u;
+                         strstr(e->name, "PRAETORIAN") || strstr(e->name, "DEAD SEA") ||
+                         strstr(e->name, "CAESAR") || strstr(e->name, "VULPES")) tint = 0xFFA4A4E0u;
                 else if (strstr(e->name, "BENNY")) tint = 0xFFF0F0F0u;
                 else if (e->is_hostile) tint = 0xFFDCC4B8u;
             }
@@ -3967,7 +3980,10 @@ void engine_gfx_render_frame(const EngineState *s) {
             if (strstr(e->name, "DOC MITCHELL")) tc = 0xFFB8B4A8u;
             else if (strstr(e->name, "BENNY")) tc = 0xFFDCDCE0u;
             else if (strstr(e->name, "NCR") || strstr(e->name, "BOONE") || strstr(e->name, "RANGER")) tc = 0xFF48667Eu;
-            else if (strstr(e->name, "LEGION") || strstr(e->name, "LANIUS") || strstr(e->name, "CENTURION")) tc = 0xFF36349Cu;
+            else if (strstr(e->name, "LEGION") || strstr(e->name, "LANIUS") || strstr(e->name, "CENTURION") ||
+                     strstr(e->name, "CAESAR") || strstr(e->name, "VULPES")) tc = 0xFF36349Cu;
+            else if (strstr(e->name, "DANIEL")) tc = 0xFFDAD8D0u;
+            else if (strstr(e->name, "CHRISTINE")) tc = 0xFF42546Cu;
             if (e->dying) tc = 0xFF3B3B3Bu;
             else if (e->hit_flash_timer > 0.0f) tc = 0xFF4040FFu;
             else if (is_vats_sel) tc = 0xFF45FF70u;
