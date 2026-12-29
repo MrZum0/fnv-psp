@@ -95,6 +95,8 @@ typedef struct PipelineStats {
     uint32_t audio_skipped;
     uint32_t audio_failed;
     uint32_t audio_cataloged;
+    uint32_t music_tracks_indexed;
+    uint32_t voice_lines_indexed;
     uint32_t sfx_wav_baked;
     uint64_t audio_dst_bytes;
     uint64_t total_output_bytes;
@@ -201,7 +203,17 @@ int esm_build_index(const char * const *esm_paths,
                     const char *out_dir,
                     PipelineStats *stats);
 
-/* Audio transcoding hook (WAV/MP3/OGG via parallel posix_spawn ffmpeg with -nostdin & timeout) */
+/* Audio transcoding hook (WAV/MP3/OGG/XWM via parallel posix_spawn ffmpeg with -nostdin & timeout) */
+int audio_optimize_roots_ex(const char * const *src_roots,
+                            const char * const *dst_roots,
+                            size_t root_count,
+                            int sample_rate,
+                            int bitrate_kbps,
+                            int channels, /* 1=mono (voice), 2=stereo (music/radio) */
+                            int enable_ffmpeg,
+                            int audio_limit,
+                            PipelineStats *stats);
+
 int audio_optimize_roots(const char * const *src_roots,
                          const char * const *dst_roots,
                          size_t root_count,
@@ -211,7 +223,7 @@ int audio_optimize_roots(const char * const *src_roots,
                          int audio_limit,
                          PipelineStats *stats);
 
-/* Build data/audio_catalog.txt (Radio/Ambient/SFX/Voice) + pre-decoded 22kHz mono PCM SFX WAVs */
+/* Build full data/audio_catalog.txt (all Base+5 DLC music & 6 radio stations), data/voice_index.pvox (ALL voice lines) & SFX WAVs */
 int audio_build_catalog_and_sfx(const char *data_out,
                                 int enable_ffmpeg,
                                 PipelineStats *stats);

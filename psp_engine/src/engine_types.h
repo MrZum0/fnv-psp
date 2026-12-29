@@ -298,6 +298,19 @@ typedef struct CasinoState {
     char    banner[64];
 } CasinoState;
 
+typedef enum MusicContext {
+    MUS_CTX_TITLE         = 0,
+    MUS_CTX_MOJAVE        = 1,
+    MUS_CTX_INTERIOR      = 2,
+    MUS_CTX_COMBAT        = 3,
+    MUS_CTX_DEAD_MONEY    = 4,
+    MUS_CTX_HONEST_HEARTS = 5,
+    MUS_CTX_OWB           = 6,
+    MUS_CTX_LONESOME_ROAD = 7,
+    MUS_CTX_ENDING        = 8,
+    MUS_CTX_COUNT         = 9
+} MusicContext;
+
 typedef enum SfxId {
     SFX_GUNSHOT  = 0,
     SFX_VATS_IN  = 1,
@@ -526,6 +539,7 @@ typedef struct DlgOptionRam {
     uint8_t next_node;   /* Multi-turn dialogue branch node to display on selection (0 = stay/close) */
     uint8_t note_unlock; /* 0=none, 1..12 unlocks CanonicalNoteId (note_unlock - 1) */
     uint8_t pad;
+    uint32_t info_form_id; /* Optional retail ESM INFO FormID for exact 1:1 voice-line playback! */
 } DlgOptionRam;
 
 typedef struct DialogueState {
@@ -1009,19 +1023,30 @@ int  save_read_index(EngineState *s, int slot_idx);
 int  save_autosave(EngineState *s);
 int  save_load_latest(EngineState *s);
 
-/* Audio — PSP 333 MHz Media Engine sceMp3 + Pure-Integer RAM SFX Mixer (engine_audio.c) */
-void        engine_audio_init(void);
-void        engine_audio_shutdown(void);
-void        audio_load_catalog(const char *data_dir);
-void        audio_play_sfx(SfxId sfx);
-void        audio_set_radio_station(int station, const char *data_dir);
-void        audio_skip_track(void);
-void        audio_play_voice_for_actor(const char *actor_name);
-void        audio_stop_voice(void);
-void        audio_render_block(int16_t *stereo_out, int frames);
-void        audio_get_status(char *out_buf, size_t out_sz);
-const char *audio_get_now_playing(void);
-int         audio_me_active(void);
+/* Audio — PSP 333 MHz Media Engine sceMp3 (All Base+DLC Music, 6 Radio Stations + DJs, All 65k+ Voice Lines via voice_index.pvox) */
+void         engine_audio_init(void);
+void         engine_audio_shutdown(void);
+void         audio_load_catalog(const char *data_dir);
+void         audio_play_sfx(SfxId sfx);
+void         audio_set_radio_station(int station, const char *data_dir);
+void         audio_set_music_context(MusicContext ctx);
+MusicContext audio_get_music_context(void);
+void         audio_skip_track(void);
+void         audio_play_voice_for_info(uint32_t info_form_id, const char *actor_name);
+void         audio_play_voice_for_actor(const char *actor_name);
+void         audio_stop_voice(void);
+int          audio_lookup_voice_by_info(uint32_t info_form_id, char *out_rel, size_t out_sz);
+int          audio_lookup_voice_by_role(int role_id, uint32_t index, char *out_rel, size_t out_sz);
+int          audio_actor_to_voice_role(const char *actor_name);
+uint32_t     audio_get_total_voice_lines(void);
+uint32_t     audio_get_total_music_tracks(void);
+int          audio_get_station_track_count(int station);
+int          audio_get_context_track_count(MusicContext ctx);
+const char  *audio_get_last_voice_rel(void);
+void         audio_render_block(int16_t *stereo_out, int frames);
+void         audio_get_status(char *out_buf, size_t out_sz);
+const char  *audio_get_now_playing(void);
+int          audio_me_active(void);
 
 /* Video — PSP 333 MHz Media Engine sceMpeg Hardware Cutscene Engine (engine_media.c) */
 void        media_init(const char *data_dir);

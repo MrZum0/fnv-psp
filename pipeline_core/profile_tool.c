@@ -290,7 +290,7 @@ static void collect_audio_cb(const char *name, int is_dir, uint64_t sz, uint64_t
         fnv_emit_progress(84, msg);
     }
 
-    if (is_xwm) {
+    if (is_xwm && !c->use_ffmpeg) {
         job_list_push(c->fast_jobs, spath, NULL, AUD_ACT_SKIP);
         (*c->total_queued)++;
         return;
@@ -476,13 +476,14 @@ static int spawn_ffmpeg_one(const char *ff_path,
                             const char *dst_mp3,
                             const char *rate_str,
                             const char *br_str,
+                            const char *ch_str,
                             int *out_timed_out) {
     ensure_parent_dir(dst_mp3);
     char *argv[] = {
         (char *)ff_path,
         "-nostdin", "-y", "-loglevel", "error", "-threads", "1",
         "-i", (char *)src_path,
-        "-vn", "-ac", "2", "-ar", (char *)rate_str, "-b:a", (char *)br_str,
+        "-vn", "-ac", (char *)ch_str, "-ar", (char *)rate_str, "-b:a", (char *)br_str,
         "-write_xing", "0", "-id3v2_version", "0",
         "-compression_level", "7", "-f", "mp3",
         (char *)dst_mp3,
@@ -505,10 +506,11 @@ static int spawn_ffmpeg_batch(const char *ff_path,
                               int count,
                               const char *rate_str,
                               const char *br_str,
+                              const char *ch_str,
                               int *out_timed_out) {
     if (count <= 0) return 0;
     if (count == 1) {
-        return spawn_ffmpeg_one(ff_path, jobs[0].src_path, jobs[0].dst_mp3, rate_str, br_str, out_timed_out);
+        return spawn_ffmpeg_one(ff_path, jobs[0].src_path, jobs[0].dst_mp3, rate_str, br_str, ch_str, out_timed_out);
     }
 
     char map_strs[AUDIO_BATCH_SIZE][12];
@@ -535,7 +537,7 @@ static int spawn_ffmpeg_batch(const char *ff_path,
         argv[argc++] = map_strs[i];
         argv[argc++] = "-vn";
         argv[argc++] = "-ac";
-        argv[argc++] = "2";
+        argv[argc++] = (char *)ch_str;
         argv[argc++] = "-ar";
         argv[argc++] = (char *)rate_str;
         argv[argc++] = "-b:a";
@@ -560,6 +562,7 @@ typedef struct AudioPoolCtx {
     const char   *ff_path;
     char          rate_str[16];
     char          br_str[16];
+    char          ch_str[8];
     size_t        total_all_jobs;
     size_t        next_idx;
     size_t        done_count;
@@ -629,7 +632,7 @@ static void audio_worker_loop(AudioPoolCtx *ctx) {
         const AudioJob *batch = &ctx->encode_jobs->items[start];
         int timed_out = 0;
         int br = spawn_ffmpeg_batch(ctx->ff_path, batch, batch_n,
-                                    ctx->rate_str, ctx->br_str, &timed_out);
+                                    ctx->rate_str, ctx->br_str, ctx->ch_str, &timed_out);
 
         uint32_t ok_n = 0, fail_n = 0;
         uint64_t bytes_n = 0;
@@ -646,7 +649,7 @@ static void audio_worker_loop(AudioPoolCtx *ctx) {
                     /* Rare partial output: fall back to single-file encode */
                     int s_to = 0;
                     if (spawn_ffmpeg_one(ctx->ff_path, batch[i].src_path, batch[i].dst_mp3,
-                                         ctx->rate_str, ctx->br_str, &s_to) == 0) {
+                                         ctx->rate_str, ctx->br_str, ctx->ch_str, &s_to) == 0) {
                         ok_n++;
                         bytes_n += fs_file_size(batch[i].dst_mp3);
                     } else {
@@ -661,7 +664,7 @@ static void audio_worker_loop(AudioPoolCtx *ctx) {
                 if (fnv_is_cancelled()) break;
                 int s_to = 0;
                 if (spawn_ffmpeg_one(ctx->ff_path, batch[i].src_path, batch[i].dst_mp3,
-                                     ctx->rate_str, ctx->br_str, &s_to) == 0) {
+                                     ctx->rate_str, ctx->br_str, ctx->ch_str, &s_to) == 0) {
                     ok_n++;
                     bytes_n += fs_file_size(batch[i].dst_mp3);
                 } else {
@@ -697,21 +700,19 @@ static void *audio_worker_entry(void *arg) {
 }
 #endif
 
-int audio_optimize_roots(const char * const *src_roots,
-                         const char * const *dst_roots,
-                         size_t root_count,
-                         int sample_rate,
-                         int bitrate_kbps,
-                         int enable_ffmpeg,
-                         int audio_limit,
-                         PipelineStats *stats) {
+int audio_optimize_roots_ex(const char * const *src_roots,
+                            const char * const *dst_roots,
+                            size_t root_count,
+                            int sample_rate,
+                            int bitrate_kbps,
+                            int channels,
+                            int enable_ffmpeg,
+                            int audio_limit,
+                            PipelineStats *stats) {
     /* Sony PSP hardware sceMp3 strictly requires MPEG-1 Layer III (32000/44100/48000 Hz) */
     if (sample_rate < 32000) sample_rate = 44100;
-    if (bitrate_kbps < 64) bitrate_kbps = 96;
-
-    /* Sony PSP hardware sceMp3 strictly requires MPEG-1 Layer III (32000/44100/48000 Hz) */
-    if (sample_rate < 32000) sample_rate = 44100;
-    if (bitrate_kbps < 64) bitrate_kbps = 96;
+    if (channels != 1 && channels != 2) channels = 2;
+    if (bitrate_kbps < 40) bitrate_kbps = (channels == 1) ? 48 : 96;
 
     char ff_path[1024];
     ff_path[0] = '\0';
@@ -754,6 +755,7 @@ int audio_optimize_roots(const char * const *src_roots,
     ctx.total_all_jobs = total_queued;
     snprintf(ctx.rate_str, sizeof(ctx.rate_str), "%d", sample_rate);
     snprintf(ctx.br_str, sizeof(ctx.br_str), "%dk", bitrate_kbps);
+    snprintf(ctx.ch_str, sizeof(ctx.ch_str), "%d", channels);
     ctx.last_emit_ms = now_ms();
 #ifdef _WIN32
     InitializeCriticalSection(&ctx.mu);
@@ -814,13 +816,13 @@ int audio_optimize_roots(const char * const *src_roots,
         }
     }
 
-    stats->audio_converted = ctx.converted;
-    stats->audio_skipped = ctx.skipped;
-    stats->audio_failed = ctx.failed;
-    stats->audio_dst_bytes = ctx.dst_bytes;
+    stats->audio_converted += ctx.converted;
+    stats->audio_skipped += ctx.skipped;
+    stats->audio_failed += ctx.failed;
+    stats->audio_dst_bytes += ctx.dst_bytes;
 
-    fnv_emit_log("Audio pass complete: %u ready (%u fast-copied MP3, %u batched ffmpeg), %u skipped, %u failed.",
-                 ctx.converted, ctx.fast_copied, ctx.converted - ctx.fast_copied, ctx.skipped, ctx.failed);
+    fnv_emit_log("Audio pass complete (%dch %dk): %u ready (%u fast-copied MP3, %u batched ffmpeg), %u skipped, %u failed.",
+                 channels, bitrate_kbps, ctx.converted, ctx.fast_copied, ctx.converted - ctx.fast_copied, ctx.skipped, ctx.failed);
 
 #ifdef _WIN32
     DeleteCriticalSection(&ctx.mu);
@@ -832,22 +834,106 @@ int audio_optimize_roots(const char * const *src_roots,
     return fnv_is_cancelled() ? -1 : 0;
 }
 
+int audio_optimize_roots(const char * const *src_roots,
+                         const char * const *dst_roots,
+                         size_t root_count,
+                         int sample_rate,
+                         int bitrate_kbps,
+                         int enable_ffmpeg,
+                         int audio_limit,
+                         PipelineStats *stats) {
+    return audio_optimize_roots_ex(src_roots, dst_roots, root_count,
+                                   sample_rate, bitrate_kbps, 2,
+                                   enable_ffmpeg, audio_limit, stats);
+}
+
 /* ============================================================================
- * v0.13.5 Audio Catalog Builder & Pre-Decoded 22 kHz Mono PCM SFX WAV Cache
- * Indexes every retail Radio New Vegas, Mojave Music, Inon Zur Ambient,
- * SFX (9 core slots) & NPC Voice file into data/audio_catalog.txt so PSP's
- * 333 MHz Media Engine (sceMp3) & RAM SFX mixer play authentic FNV audio!
+ * v0.20.0 COMPLETE Retail Music Catalog + Sorted Binary Voice Index (`voice_index.pvox`)
+ *  - Indexes 100% of original Base Game + all 5 DLC music tracks across all 6 Radio
+ *    Stations (RNV, Mojave Music, Black Mountain, Mysterious Broadcast, Sierra Madre)
+ *    & 9 Dynamic Context Scores (Title, Mojave Explore, Combat, Interior, 4 DLCs, Ending)
+ *    with ZERO 40-track truncation!
+ *  - Indexes ALL ~65,000+ retail Base + DLC voice lines into sorted binary `voice_index.pvox`
+ *    parsing exact Bethesda 8-hex INFO FormIDs + 48 Character/DLC/DJ VoiceType roles!
  * ============================================================================ */
 
-typedef struct AudCatCtx {
-    const char *data_out;
-    FILE       *cat_fp;
-    uint32_t    rnv_n, moj_n, amb_n;
-    uint32_t    sfx_n[9];
-    char        sfx_src[9][2048];
-    uint32_t    vox_n[9];
-    uint32_t    total_written;
-} AudCatCtx;
+typedef struct VoxBuilder {
+    FnvPspVoiceEntry *entries;
+    uint32_t          count;
+    uint32_t          cap;
+    uint32_t          exact_id_count;
+    char             *blob;
+    uint32_t          blob_len;
+    uint32_t          blob_cap;
+} VoxBuilder;
+
+static uint32_t vox_add_str(VoxBuilder *vb, const char *s) {
+    size_t len = strlen(s);
+    while (vb->blob_len + len + 1 > vb->blob_cap) {
+        uint32_t nc = vb->blob_cap ? vb->blob_cap * 2u : 65536u;
+        char *nb = (char *)realloc(vb->blob, nc);
+        if (!nb) return UINT32_MAX;
+        vb->blob = nb;
+        vb->blob_cap = nc;
+    }
+    uint32_t off = vb->blob_len;
+    memcpy(vb->blob + off, s, len + 1);
+    vb->blob_len += (uint32_t)(len + 1);
+    return off;
+}
+
+static void vox_push(VoxBuilder *vb, uint32_t info_fid, uint16_t role_id,
+                     uint8_t resp_idx, uint8_t dlc_bit, const char *rel) {
+    if (vb->count >= 250000u) return;
+    if (vb->count == vb->cap) {
+        uint32_t nc = vb->cap ? vb->cap * 2u : 1024u;
+        FnvPspVoiceEntry *ne = (FnvPspVoiceEntry *)realloc(vb->entries, nc * sizeof(FnvPspVoiceEntry));
+        if (!ne) return;
+        vb->entries = ne;
+        vb->cap = nc;
+    }
+    uint32_t off = vox_add_str(vb, rel);
+    if (off == UINT32_MAX) return;
+    FnvPspVoiceEntry *e = &vb->entries[vb->count++];
+    e->info_form_id = info_fid;
+    e->path_offset = off;
+    e->role_id = role_id;
+    e->resp_idx = resp_idx;
+    e->dlc_bit = dlc_bit;
+    if (info_fid != 0u) vb->exact_id_count++;
+}
+
+static int is_hex_digit(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+/* Parse Bethesda retail voice filename: "<quest>_<topic>_<8hexInfoFormID>_<respIdx>.mp3" */
+static uint32_t parse_bethesda_voice_formid(const char *filename, uint8_t *out_resp) {
+    if (out_resp) *out_resp = 1;
+    if (!filename) return 0;
+    const char *dot = strrchr(filename, '.');
+    size_t len = dot ? (size_t)(dot - filename) : strlen(filename);
+    if (len < 10) return 0;
+    /* Walk backward from end: expect _<digits> preceded by _<8 hex digits> */
+    const char *last_u = NULL;
+    for (size_t i = len; i > 0; i--) {
+        if (filename[i - 1] == '_') { last_u = filename + i - 1; break; }
+    }
+    if (!last_u) return 0;
+    if (last_u + 1 < filename + len && isdigit((unsigned char)last_u[1]) && out_resp) {
+        *out_resp = (uint8_t)atoi(last_u + 1);
+    }
+    if ((size_t)(last_u - filename) < 8) return 0;
+    const char *hex = last_u - 8;
+    if (hex > filename && hex[-1] != '_') return 0;
+    for (int k = 0; k < 8; k++) {
+        if (!is_hex_digit(hex[k])) return 0;
+    }
+    char hbuf[9];
+    memcpy(hbuf, hex, 8);
+    hbuf[8] = '\0';
+    return (uint32_t)strtoul(hbuf, NULL, 16);
+}
 
 static int str_has_ci(const char *hay, const char *needle) {
     if (!hay || !needle || !*needle) return 0;
@@ -860,6 +946,81 @@ static int str_has_ci(const char *hay, const char *needle) {
     }
     return 0;
 }
+
+static uint16_t classify_voice_role_48(const char *rel) {
+    /* Radio DJs first so Mr. New Vegas & Tabitha never get lumped into generic roles! */
+    if (str_has_ci(rel, "mrnewvegas") || str_has_ci(rel, "mr_new_vegas") || str_has_ci(rel, "radionv")) return VOX_MR_NEW_VEGAS;
+    if (str_has_ci(rel, "tabitha") || str_has_ci(rel, "rhonda") || str_has_ci(rel, "blackmountain")) return VOX_TABITHA_BMR;
+    /* Named Base Game & Companion VoiceTypes */
+    if (str_has_ci(rel, "docmitchell") || str_has_ci(rel, "mitchell") || str_has_ci(rel, "vdoc") || str_has_ci(rel, "cg01")) return VOX_DOC_MITCHELL;
+    if (str_has_ci(rel, "victor") || str_has_ci(rel, "securitron") || str_has_ci(rel, "vsec")) return VOX_VICTOR;
+    if (str_has_ci(rel, "yesman") || str_has_ci(rel, "yes_man")) return VOX_YES_MAN;
+    if (str_has_ci(rel, "benny")) return VOX_BENNY;
+    if (str_has_ci(rel, "mrhouse") || str_has_ci(rel, "house") || str_has_ci(rel, "lucky38")) return VOX_MR_HOUSE;
+    if (str_has_ci(rel, "sunny")) return VOX_SUNNY_SMILES;
+    if (str_has_ci(rel, "trudy")) return VOX_TRUDY;
+    if (str_has_ci(rel, "easypete") || str_has_ci(rel, "pete")) return VOX_EASY_PETE;
+    if (str_has_ci(rel, "chet")) return VOX_CHET;
+    if (str_has_ci(rel, "ringo")) return VOX_RINGO;
+    if (str_has_ci(rel, "nash")) return VOX_JOHNSON_NASH;
+    if (str_has_ci(rel, "beagle")) return VOX_DEPUTY_BEAGLE;
+    if (str_has_ci(rel, "primmslim") || str_has_ci(rel, "protectron")) return VOX_PRIMM_SLIMM;
+    if (str_has_ci(rel, "swanick") || str_has_ci(rel, "oliver")) return VOX_OLIVER_SWANICK;
+    if (str_has_ci(rel, "vulpes")) return VOX_VULPES;
+    if (str_has_ci(rel, "caesar")) return VOX_CAESAR;
+    if (str_has_ci(rel, "lanius") || str_has_ci(rel, "legate")) return VOX_LANIUS;
+    if (str_has_ci(rel, "boone")) return VOX_BOONE;
+    if (str_has_ci(rel, "jeannie") || str_has_ci(rel, "crawford")) return VOX_JEANNIE_MAY;
+    if (str_has_ci(rel, "manny") || str_has_ci(rel, "vargas")) return VOX_MANNY_VARGAS;
+    if (str_has_ci(rel, "briscoe") || str_has_ci(rel, "cliff")) return VOX_CLIFF_BRISCOE;
+    if (str_has_ci(rel, "jasonbright") || str_has_ci(rel, "bright")) return VOX_JASON_BRIGHT;
+    if (str_has_ci(rel, "fantastic")) return VOX_FANTASTIC;
+    if (str_has_ci(rel, "jessup")) return VOX_JESSUP;
+    if (str_has_ci(rel, "swank")) return VOX_SWANK;
+    if (str_has_ci(rel, "theking") || str_has_ci(rel, "vking")) return VOX_THE_KING;
+    if (str_has_ci(rel, "pearl") || str_has_ci(rel, "boomer")) return VOX_PEARL;
+    if (str_has_ci(rel, "mcnamara") || str_has_ci(rel, "brotherhood")) return VOX_MCNAMARA;
+    if (str_has_ci(rel, "papakhan") || str_has_ci(rel, "khan")) return VOX_PAPA_KHAN;
+    if (str_has_ci(rel, "marcus")) return VOX_MARCUS;
+    if (str_has_ci(rel, "veronica")) return VOX_VERONICA;
+    if (str_has_ci(rel, "cass")) return VOX_CASS;
+    if (str_has_ci(rel, "arcade") || str_has_ci(rel, "gannon")) return VOX_ARCADE;
+    if (str_has_ci(rel, "raul")) return VOX_RAUL;
+    if (str_has_ci(rel, "lily")) return VOX_LILY;
+    if (str_has_ci(rel, "eyebot") || str_has_ci(rel, "ede")) return VOX_EDE;
+    if (str_has_ci(rel, "cyberdog") || str_has_ci(rel, "rex")) return VOX_REX;
+    /* All 4 Story DLC Named Cast VoiceTypes */
+    if (str_has_ci(rel, "deandomino") || str_has_ci(rel, "dean")) return VOX_DEAN_DOMINO;
+    if (str_has_ci(rel, "christine") || str_has_ci(rel, "vera")) return VOX_CHRISTINE;
+    if (str_has_ci(rel, "elijah")) return VOX_ELIJAH;
+    if (str_has_ci(rel, "joshua") || str_has_ci(rel, "graham") || str_has_ci(rel, "burned")) return VOX_JOSHUA_GRAHAM;
+    if (str_has_ci(rel, "daniel") || str_has_ci(rel, "followschalk")) return VOX_DANIEL;
+    if (str_has_ci(rel, "mobius")) return VOX_DR_MOBIUS;
+    if (str_has_ci(rel, "drklein") || str_has_ci(rel, "klein") || str_has_ci(rel, "dr0") ||
+        str_has_ci(rel, "drzero") || str_has_ci(rel, "drdala") || str_has_ci(rel, "dala") ||
+        str_has_ci(rel, "thinktank") || str_has_ci(rel, "borous") || str_has_ci(rel, "dr8")) return VOX_DR_KLEIN;
+    if (str_has_ci(rel, "ulysses")) return VOX_ULYSSES;
+    return VOX_MOJAVE_GENERIC;
+}
+
+static uint8_t detect_voice_dlc_bit(const char *rel) {
+    if (str_has_ci(rel, "deadmoney") || str_has_ci(rel, "nvdlc01")) return 1;
+    if (str_has_ci(rel, "honesthearts") || str_has_ci(rel, "nvdlc02")) return 2;
+    if (str_has_ci(rel, "oldworldblues") || str_has_ci(rel, "nvdlc03")) return 3;
+    if (str_has_ci(rel, "lonesomeroad") || str_has_ci(rel, "nvdlc04")) return 4;
+    return 0;
+}
+
+typedef struct AudCatCtx {
+    const char *data_out;
+    FILE       *cat_fp;
+    VoxBuilder *vox;
+    uint32_t    rnv_n, moj_n, bmr_n, myst_n, sm_n, mus_n;
+    uint32_t    sfx_n[9];
+    char        sfx_src[9][2048];
+    uint32_t    vox_legacy_n[9];
+    uint32_t    total_written;
+} AudCatCtx;
 
 static void aud_cat_walk(const char *abs_dir, const char *rel_prefix, AudCatCtx *ctx);
 
@@ -880,69 +1041,115 @@ static void aud_cat_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, v
         aud_cat_walk(full, rel, a->ctx);
         return;
     }
-    if (sz < 512) return;
+    if (sz < 256) return;
     if (!fs_str_ends_with_ci(name, ".mp3") && !fs_str_ends_with_ci(name, ".wav")) return;
 
     AudCatCtx *c = a->ctx;
     int is_mono_dup = (str_has_ci(name, "_mono.") || str_has_ci(name, "_mono_"));
-    /* 1. Radio New Vegas, Mojave Music Radio & Black Mountain Radio!
-     * Skip 22 kHz *_mono.mp3 world-speaker duplicates so Pip-Boy Radio plays crisp 44.1 kHz stereo originals! */
+
+    /* 1. ALL Retail Base + DLC NPC Voice Acting (sound/voice/...) FIRST so voice paths containing
+     *    "radionv" / "sierramadre" / "mysterious" NEVER get misclassified as radio songs! */
+    if (str_has_ci(rel, "voice/")) {
+        uint8_t resp_idx = 1;
+        uint32_t info_fid = parse_bethesda_voice_formid(name, &resp_idx);
+        uint16_t role48 = classify_voice_role_48(rel);
+        uint8_t dlc_bit = detect_voice_dlc_bit(rel);
+        if (c->vox) {
+            vox_push(c->vox, info_fid, role48, resp_idx, dlc_bit, rel);
+        }
+        static const char *const kVoxTags[9] = {
+            "VOICE_DOC", "VOICE_VICTOR", "VOICE_BENNY", "VOICE_SUNNY",
+            "VOICE_YESMAN", "VOICE_HOUSE", "VOICE_NCR", "VOICE_RAIDER", "VOICE_GENERIC"
+        };
+        int lrole = (role48 <= 5) ? (int)role48 : ((role48 == VOX_BOONE) ? 6 : 8);
+        if (c->vox_legacy_n[lrole] < 8u) {
+            fprintf(c->cat_fp, "%s %s\n", kVoxTags[lrole], rel);
+            c->vox_legacy_n[lrole]++; c->total_written++;
+        }
+        return;
+    }
+
+    /* 2. ALL Original Base Game + 4 Story DLC Music Scores (music/...) BEFORE radio songs so
+     *    Dead Money ambient scores (`music/dlc01/mus_sierramadre_...`) map to MUS_DM cleanly! */
+    if (strncmp(rel, "music/", 6) == 0 || str_has_ci(rel, "/music/")) {
+        const char *mtag = "AMBIENT";
+        if (str_has_ci(name, "maintitle") || str_has_ci(name, "main_title") || str_has_ci(rel, "special/mus_maintitle")) {
+            mtag = "MUS_TITLE";
+        } else if (str_has_ci(name, "ending") || str_has_ci(name, "outro") || str_has_ci(name, "endgame")) {
+            mtag = "MUS_ENDING";
+        } else if (str_has_ci(rel, "battle") || str_has_ci(rel, "combat") || str_has_ci(name, "battle") || str_has_ci(name, "combat")) {
+            mtag = "MUS_COMBAT";
+        } else if (str_has_ci(rel, "deadmoney") || str_has_ci(rel, "dlc01") || str_has_ci(name, "sierramadre") || str_has_ci(name, "villa")) {
+            mtag = "MUS_DM";
+        } else if (str_has_ci(rel, "honesthearts") || str_has_ci(rel, "dlc02") || str_has_ci(name, "zion")) {
+            mtag = "MUS_HH";
+        } else if (str_has_ci(rel, "oldworldblues") || str_has_ci(rel, "dlc03") || str_has_ci(name, "bigmt") || str_has_ci(name, "thinktank")) {
+            mtag = "MUS_OWB";
+        } else if (str_has_ci(rel, "lonesomeroad") || str_has_ci(rel, "dlc04") || str_has_ci(name, "divide") || str_has_ci(name, "ulysses")) {
+            mtag = "MUS_LR";
+        } else if (str_has_ci(rel, "dungeon") || str_has_ci(rel, "vault") || str_has_ci(rel, "interior") || str_has_ci(rel, "casino")) {
+            mtag = "MUS_INTERIOR";
+        }
+        fprintf(c->cat_fp, "%s %s\n", mtag, rel);
+        c->mus_n++; c->total_written++;
+        return;
+    }
+
+    /* 3. ALL 5 Original Radio Stations (RNV, Mojave Music, Black Mountain, Mysterious Broadcast, Sierra Madre!) */
+    int is_sm_song = str_has_ci(name, "beginagain") || str_has_ci(name, "begin_again") ||
+                     str_has_ci(rel, "sierramadre") || str_has_ci(rel, "nvdlc01/radio");
+    int is_myst = str_has_ci(rel, "mysterious") || str_has_ci(rel, "nvdlc03/radio") ||
+                  str_has_ci(name, "slowsax") || str_has_ci(name, "slow_sax") ||
+                  str_has_ci(name, "joecool") || str_has_ci(name, "joe_cool") ||
+                  str_has_ci(name, "jazzblues") || str_has_ci(name, "jazz_blues") ||
+                  str_has_ci(name, "bluesfor") || str_has_ci(name, "manhattan") ||
+                  str_has_ci(name, "slowbounce") || str_has_ci(name, "americanswing") ||
+                  str_has_ci(name, "sleepytown") || str_has_ci(name, "roundmidnight");
     int is_rnv = str_has_ci(rel, "radionv") || str_has_ci(rel, "mus_rnv") || str_has_ci(rel, "songs/rnv") ||
                  str_has_ci(name, "bigiron") || str_has_ci(name, "bluemoon") || str_has_ci(name, "johnnyguitar") ||
                  str_has_ci(name, "jinglejangle") || str_has_ci(name, "heartaches") || str_has_ci(name, "ainthatakick") ||
                  str_has_ci(name, "madabouttheboy") || str_has_ci(name, "lovemeasthough") || str_has_ci(name, "itsasintotell") ||
                  str_has_ci(name, "whydontyoudoright") || str_has_ci(name, "sitanddream") || str_has_ci(name, "somethingsgotta") ||
-                 str_has_ci(name, "wherehaveyoubeen");
+                 str_has_ci(name, "wherehaveyoubeen") || str_has_ci(name, "immovinout") || str_has_ci(name, "stars_of") ||
+                 str_has_ci(name, "hangoverheart") || str_has_ci(name, "homeonthewastes") || str_has_ci(name, "newvegasvalley");
     int is_moj = str_has_ci(rel, "songs/mojave") || str_has_ci(rel, "mojave_music") || str_has_ci(rel, "songs/scr") ||
                  str_has_ci(name, "lonestar") || str_has_ci(name, "shadowofthevalley") || str_has_ci(name, "starsofthemidnight") ||
                  str_has_ci(name, "happytimes") || str_has_ci(name, "lazydayblues") || str_has_ci(name, "letsrideinto") ||
-                 str_has_ci(name, "goinunder") || str_has_ci(name, "hallobymoonlight") || str_has_ci(name, "manhattan") ||
-                 str_has_ci(name, "slowbounce") || str_has_ci(name, "strahlende") || str_has_ci(name, "vonspanien") ||
-                 str_has_ci(name, "americanswing") || (str_has_ci(rel, "songs/") && !is_rnv);
-    if (is_rnv) {
-        if (!is_mono_dup && c->rnv_n < 48) {
-            fprintf(c->cat_fp, "RNV %s\n", rel);
-            c->rnv_n++; c->total_written++;
+                 str_has_ci(name, "goinunder") || str_has_ci(name, "hallobymoonlight") || str_has_ci(name, "strahlende") ||
+                 str_has_ci(name, "vonspanien") || str_has_ci(name, "cobwebs") || str_has_ci(name, "streets_of") ||
+                 (str_has_ci(rel, "songs/") && !is_rnv && !is_myst && !is_sm_song);
+
+    if (is_sm_song && !is_mono_dup) {
+        fprintf(c->cat_fp, "SIERRAMADRE %s\n", rel);
+        c->sm_n++; c->total_written++;
+        /* Also include Begin Again on Mysterious Broadcast just like retail OWB! */
+        fprintf(c->cat_fp, "MYSTERIOUS %s\n", rel);
+        c->myst_n++; c->total_written++;
+        return;
+    }
+    if (is_myst && !is_mono_dup) {
+        fprintf(c->cat_fp, "MYSTERIOUS %s\n", rel);
+        c->myst_n++; c->total_written++;
+        return;
+    }
+    if (is_rnv && !is_mono_dup) {
+        fprintf(c->cat_fp, "RNV %s\n", rel);
+        c->rnv_n++; c->total_written++;
+        if (str_has_ci(name, "whydontyoudoright") || str_has_ci(name, "bigiron") || str_has_ci(name, "johnnyguitar") ||
+            str_has_ci(name, "jinglejangle") || str_has_ci(name, "heartaches")) {
+            fprintf(c->cat_fp, "BMR %s\n", rel);
+            c->bmr_n++;
         }
         return;
     }
-    if (is_moj) {
-        if (!is_mono_dup && c->moj_n < 48) {
-            fprintf(c->cat_fp, "MOJAVE %s\n", rel);
-            c->moj_n++; c->total_written++;
-        }
+    if (is_moj && !is_mono_dup) {
+        fprintf(c->cat_fp, "MOJAVE %s\n", rel);
+        c->moj_n++; c->total_written++;
+        fprintf(c->cat_fp, "BMR %s\n", rel);
+        c->bmr_n++;
         return;
     }
-    /* 2. Inon Zur Mojave Ambient & Exploration Score */
-    if (strncmp(rel, "music/", 6) == 0 || str_has_ci(rel, "/music/")) {
-        if (c->amb_n < 40) {
-            fprintf(c->cat_fp, "AMBIENT %s\n", rel);
-            c->amb_n++; c->total_written++;
-        }
-        return;
-    }
-    /* 3. Retail NPC Voice Acting (sound/voice/...) */
-    if (str_has_ci(rel, "voice/")) {
-        static const char *const kVoxTags[9] = {
-            "VOICE_DOC", "VOICE_VICTOR", "VOICE_BENNY", "VOICE_SUNNY",
-            "VOICE_YESMAN", "VOICE_HOUSE", "VOICE_NCR", "VOICE_RAIDER", "VOICE_GENERIC"
-        };
-        int role = 8;
-        if (str_has_ci(rel, "mitchell") || str_has_ci(rel, "docm") || str_has_ci(rel, "cg01") || str_has_ci(rel, "vdoc")) role = 0;
-        else if (str_has_ci(rel, "victor") || str_has_ci(rel, "securitron") || str_has_ci(rel, "vsec")) role = 1;
-        else if (str_has_ci(rel, "benny") || str_has_ci(rel, "tops") || str_has_ci(rel, "chairm")) role = 2;
-        else if (str_has_ci(rel, "sunny") || str_has_ci(rel, "goodsprings") || str_has_ci(rel, "trudy") || str_has_ci(rel, "female")) role = 3;
-        else if (str_has_ci(rel, "yesman") || str_has_ci(rel, "yes_man")) role = 4;
-        else if (str_has_ci(rel, "house") || str_has_ci(rel, "lucky38")) role = 5;
-        else if (str_has_ci(rel, "ncr") || str_has_ci(rel, "ranger") || str_has_ci(rel, "boone") || str_has_ci(rel, "trooper")) role = 6;
-        else if (str_has_ci(rel, "powder") || str_has_ci(rel, "raider") || str_has_ci(rel, "khan") || str_has_ci(rel, "fiend") || str_has_ci(rel, "cobb")) role = 7;
-        uint32_t cap = (role == 8) ? 24u : 12u;
-        if (c->vox_n[role] < cap) {
-            fprintf(c->cat_fp, "%s %s\n", kVoxTags[role], rel);
-            c->vox_n[role]++; c->total_written++;
-        }
-        return;
-    }
+
     /* 4. Core FNV Sound Effects (9 gameplay slots: Gun, VATS In/Out, UI, Hit, Stimpak, Reload, LevelUp, Door) */
     int sfx_id = -1;
     if (str_has_ci(rel, "wpn") && (str_has_ci(rel, "fire") || str_has_ci(rel, "pistol") || str_has_ci(rel, "9mm") || str_has_ci(rel, "shot"))) sfx_id = 0;
@@ -960,6 +1167,65 @@ static void aud_cat_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, v
         if (c->sfx_n[sfx_id] == 0) snprintf(c->sfx_src[sfx_id], sizeof(c->sfx_src[sfx_id]), "%s", full);
         c->sfx_n[sfx_id]++; c->total_written++;
     }
+}
+
+static int cmp_vox_by_info_id(const void *a, const void *b) {
+    const FnvPspVoiceEntry *va = (const FnvPspVoiceEntry *)a;
+    const FnvPspVoiceEntry *vb = (const FnvPspVoiceEntry *)b;
+    if (va->info_form_id < vb->info_form_id) return -1;
+    if (va->info_form_id > vb->info_form_id) return 1;
+    if (va->resp_idx < vb->resp_idx) return -1;
+    if (va->resp_idx > vb->resp_idx) return 1;
+    return (va->path_offset < vb->path_offset) ? -1 : ((va->path_offset > vb->path_offset) ? 1 : 0);
+}
+
+static void vox_write_pvox(const VoxBuilder *vb, const char *out_path) {
+    if (!vb || vb->count == 0) return;
+    FnvPspVoiceEntry *sorted = (FnvPspVoiceEntry *)malloc(vb->count * sizeof(FnvPspVoiceEntry));
+    uint32_t *role_offsets = (uint32_t *)malloc(vb->count * sizeof(uint32_t));
+    if (!sorted || !role_offsets) { free(sorted); free(role_offsets); return; }
+
+    memcpy(sorted, vb->entries, vb->count * sizeof(FnvPspVoiceEntry));
+    qsort(sorted, vb->count, sizeof(FnvPspVoiceEntry), cmp_vox_by_info_id);
+
+    /* Group all path offsets by role_id (0..47) for O(1) character & DJ streaming on PSP! */
+    FnvPspVoiceRoleSpan spans[FNVPSP_VOICE_ROLE_COUNT];
+    memset(spans, 0, sizeof(spans));
+    for (uint32_t i = 0; i < vb->count; i++) {
+        uint16_t r = (sorted[i].role_id < FNVPSP_VOICE_ROLE_COUNT) ? sorted[i].role_id : VOX_MOJAVE_GENERIC;
+        spans[r].count++;
+    }
+    uint32_t cursor[FNVPSP_VOICE_ROLE_COUNT];
+    uint32_t run = 0;
+    for (uint32_t r = 0; r < FNVPSP_VOICE_ROLE_COUNT; r++) {
+        spans[r].first_idx = run;
+        cursor[r] = run;
+        run += spans[r].count;
+    }
+    for (uint32_t i = 0; i < vb->count; i++) {
+        uint16_t r = (sorted[i].role_id < FNVPSP_VOICE_ROLE_COUNT) ? sorted[i].role_id : VOX_MOJAVE_GENERIC;
+        role_offsets[cursor[r]++] = sorted[i].path_offset;
+    }
+
+    FILE *fp = fopen(out_path, "wb");
+    if (fp) {
+        FnvPspPvoxHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = FNVPSP_MAGIC_PVOX;
+        hdr.version = FNVPSP_FMT_VERSION;
+        hdr.entry_count = vb->count;
+        hdr.role_count = FNVPSP_VOICE_ROLE_COUNT;
+        hdr.str_blob_size = vb->blob_len;
+        hdr.exact_id_count = vb->exact_id_count;
+        fwrite(&hdr, 1, sizeof(hdr), fp);
+        fwrite(spans, sizeof(FnvPspVoiceRoleSpan), FNVPSP_VOICE_ROLE_COUNT, fp);
+        fwrite(sorted, sizeof(FnvPspVoiceEntry), vb->count, fp);
+        fwrite(role_offsets, sizeof(uint32_t), vb->count, fp);
+        if (vb->blob_len > 0) fwrite(vb->blob, 1, vb->blob_len, fp);
+        fclose(fp);
+    }
+    free(sorted);
+    free(role_offsets);
 }
 
 static void aud_cat_walk(const char *abs_dir, const char *rel_prefix, AudCatCtx *ctx) {
@@ -1020,14 +1286,24 @@ int audio_build_catalog_and_sfx(const char *data_out, int enable_ffmpeg, Pipelin
 
     AudCatCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
+    VoxBuilder vox;
+    memset(&vox, 0, sizeof(vox));
     ctx.data_out = data_out;
     ctx.cat_fp = fp;
+    ctx.vox = &vox;
 
     char mus_dir[2048], snd_dir[2048];
     snprintf(mus_dir, sizeof(mus_dir), "%s/music", data_out);
     snprintf(snd_dir, sizeof(snd_dir), "%s/sound", data_out);
     aud_cat_walk(mus_dir, "music", &ctx);
     aud_cat_walk(snd_dir, "sound", &ctx);
+
+    /* Export sorted binary voice_index.pvox indexing ALL retail Base + 5 DLC voice lines! */
+    if (vox.count > 0) {
+        char pvox_path[2048];
+        snprintf(pvox_path, sizeof(pvox_path), "%s/voice_index.pvox", data_out);
+        vox_write_pvox(&vox, pvox_path);
+    }
 
     /* Bake up to 9 core retail SFX clips into tiny 22050 Hz mono 16-bit PCM WAVs for instant PSP RAM playback! */
     char ff_path[1024];
@@ -1050,12 +1326,18 @@ int audio_build_catalog_and_sfx(const char *data_out, int enable_ffmpeg, Pipelin
     }
     fclose(fp);
 
+    uint32_t total_music = ctx.rnv_n + ctx.moj_n + ctx.myst_n + ctx.sm_n + ctx.mus_n;
     if (stats) {
         stats->audio_cataloged = ctx.total_written;
+        stats->music_tracks_indexed = total_music;
+        stats->voice_lines_indexed = vox.count;
         stats->sfx_wav_baked = sfx_baked;
     }
-    fnv_emit_log("Audio catalog ready: %u entries (RNV:%u, Mojave:%u, Ambient:%u, SFX WAV:%u/9).",
-                 ctx.total_written, ctx.rnv_n, ctx.moj_n, ctx.amb_n, sfx_baked);
+    fnv_emit_log("Audio catalog ready: %u music/radio tracks (RNV:%u MOJ:%u BMR:%u MYST:%u SM:%u SCORE:%u), %u voice lines (%u exact INFO FormIDs -> voice_index.pvox), %u/9 SFX WAVs.",
+                 total_music, ctx.rnv_n, ctx.moj_n, ctx.bmr_n, ctx.myst_n, ctx.sm_n, ctx.mus_n,
+                 vox.count, vox.exact_id_count, sfx_baked);
+    free(vox.entries);
+    free(vox.blob);
     return 0;
 }
 
@@ -1196,6 +1478,8 @@ int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stat
     fprintf(rf, "  \"audioSkipped\": %u,\n", stats->audio_skipped);
     fprintf(rf, "  \"audioFailed\": %u,\n", stats->audio_failed);
     fprintf(rf, "  \"audioCataloged\": %u,\n", stats->audio_cataloged);
+    fprintf(rf, "  \"musicTracksIndexed\": %u,\n", stats->music_tracks_indexed);
+    fprintf(rf, "  \"voiceLinesIndexed\": %u,\n", stats->voice_lines_indexed);
     fprintf(rf, "  \"sfxWavBaked\": %u\n", stats->sfx_wav_baked);
     fprintf(rf, "}\n");
     fclose(rf);

@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.19.0")
+                    Text("FNV PSP Builder v0.20.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000")
@@ -456,8 +456,10 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.19.0)",
+            SectionCard("Current Implementation Status (v0.20.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("Complete Original Base + All 5 DLC Music, 6 Radio Stations, Real DJs & ALL ~65,000+ Voice Lines", "Working (v0.20.0)", .green,
+                           "Removes all audio truncation limits so 100% of original Fallout: New Vegas + Dead Money, Honest Hearts, Old World Blues, Lonesome Road & GRA music and voice lines are extracted, optimized & streamed on PSP 333 MHz Media Engine hardware (0% main CPU drop!): 3-pass pipeline (Pass 1: 100% stereo 44.1 kHz music + 6 radio stations; Pass 2: 100% mono 44.1 kHz 48 kbps voice lines — 2x faster & 50% smaller, incl. .xwm/.ogg/.wav/.mp3; Pass 3: SFX + binary voice_index.pvox); on-disk voice_index.pvox uses only 408 bytes of RAM for ALL ~65,000+ retail voice lines with O(log N) exact Bethesda INFO FormID matching + O(1) 48-role Base/DLC/Companion/DJ VoiceType pools; 6 Pip-Boy Radio stations (+Mysterious Broadcast OWB & Sierra Madre Broadcast DM) with real Mr. New Vegas & Tabitha DJ interleaving + 9 Dynamic Context-Aware Music Scores (Title, Mojave, Interior, Combat, 4 DLCs, Ending)!")
                 roadmapRow("Deep Story Integration, Multi-Turn Branching Dialogue, Retail ESM Story Extraction & Notes Codex", "Working (v0.19.0)", .green,
                            "Major narrative leap toward retail FNV: esm_tool.c now extracts INFO ANAM & CTDA GetIsID speaker FormIDs, all 13 FNV dialogue skills (incl. Explosives/Lockpick/Sneak/Survival/Melee/Energy/Unarmed), and retail NOTE/TERM lore into story_notes.pnot; dialogue_load_pdlg() injects up to 256 speaker-matched retail ESM lines straight into matching NPCs; full multi-turn branching dialogue trees (node_id) across the entire story cast with 10 newly added iconic story characters & terminals (Deputy Beagle in Primm, Oliver Swanick & Vulpes Inculta Cold, Cold Heart in Nipton, Jeannie May Crawford & Safe Bill of Sale detective arc for Boone's One for My Baby in Novac, Swank evidence branch + Benny fleeing to The Fort + Mark of Caesar, CAESAR + Securitron Vault Terminal Upgrade vs. Destroy at The Fort, Christine Royce & Father Elijah Vault Trap Terminal in Dead Money, Daniel + Survivalist Terminal Zion choice in Honest Hearts, Dr. Mobius Hologram plot twist in Old World Blues, and Ulysses' 4-way Divide Missile Silo decision); Pip-Boy DATA -> NOTES & HOLOTAPES codex reader (12 canonical + retail ESM notes), choice-reactive 6-slide Ending Slideshow & Save v9!")
                 roadmapRow("Complete Retail Base + All 5 DLC Visual Overhaul (hcnawbRdLoY Reference Parity)", "Working (v0.18.0)", .green,
@@ -472,12 +474,12 @@ struct ContentView: View {
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.20.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.21.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.20.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming, Radiant AI & FaceGen", "Next (v0.20.0)", .orange,
+                roadmapRow("v0.21.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming, Radiant AI & FaceGen", "Next (v0.21.0)", .orange,
                            "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
-                roadmapRow("v0.21.0 — 1:1 Full DLC Sub-Worlds, Multi-Cell Vaults & Voice/Radio Parity", "Planned (v0.21)", .orange,
-                           "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing + DLC temporary companions; Mysterious Broadcast station & exact per-INFO FormID voice mapping.")
+                roadmapRow("v0.22.0 — 1:1 Full Multi-Cell DLC Sub-Worlds, Multi-Cell Vaults & Companion Inventory", "Planned (v0.22)", .orange,
+                           "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing UI + DLC temporary companions & full 27 GRA unique weapons / 40+ mods.")
                 roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
                            "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")
             }

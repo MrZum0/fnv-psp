@@ -2583,6 +2583,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     if (s->autosave_toast_timer > 0.0f) s->autosave_toast_timer -= dt;
 
     if (s->mode == MODE_TITLE) {
+        audio_set_music_context(MUS_CTX_TITLE);
         s->time_sec += dt;
         s->cam_yaw = sinf(s->time_sec * 0.22f) * 0.35f;
         int opt_count = s->has_save_slot ? 2 : 1;
@@ -2619,7 +2620,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         return;
     }
 
-    if (s->ending_ui.active)  { ending_update(s, in);       return; }
+    if (s->ending_ui.active)  { audio_set_music_context(MUS_CTX_ENDING); ending_update(s, in); return; }
     if (s->chargen.active)    { chargen_update(s, in);      goto update_camera; }
     if (s->lockpick.active)   { lockpick_update(s, in, dt); goto update_camera; }
     if (s->hack.active)       { hack_update(s, in);         goto update_camera; }
@@ -2790,19 +2791,47 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             if (in->interact_pressed || in->fire_pressed) engine_travel_to_cell(s, s->pipboy_cursor);
         } else if (s->pipboy_tab == 4) {
             if (in->part_next || in->fire_pressed || in->interact_pressed) {
-                s->radio_station = (s->radio_station + 1) % 4;
+                s->radio_station = (s->radio_station + 1) % 6;
                 audio_set_radio_station(s->radio_station, s->data_dir);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (in->part_prev) {
-                s->radio_station = (s->radio_station + 3) % 4;
+                s->radio_station = (s->radio_station + 5) % 6;
                 audio_set_radio_station(s->radio_station, s->data_dir);
                 audio_play_sfx(SFX_UI_TICK);
-            } else if (in->swap_weapon_pressed && s->radio_station > 0) {
+            } else if (in->swap_weapon_pressed) {
                 audio_skip_track();
                 audio_play_sfx(SFX_UI_TICK);
             }
         }
         return;
+    }
+
+    /* v0.20.0 Dynamic Base + 4 Story DLC Music Score Switching (Combat / Interior / DLC / Mojave) */
+    {
+        MusicContext mctx = MUS_CTX_MOJAVE;
+        int in_combat = 0;
+        for (int ei = 0; ei < s->enemy_count; ei++) {
+            const ActorEntity *en = &s->enemies[ei];
+            if (en->active && en->stats.hp > 0 && en->is_hostile) {
+                float dx = en->pos.x - s->player_pos.x;
+                float dz = en->pos.z - s->player_pos.z;
+                if (dx * dx + dz * dz < 22.0f * 22.0f) { in_combat = 1; break; }
+            }
+        }
+        if (in_combat) {
+            mctx = MUS_CTX_COMBAT;
+        } else if (s->in_interior) {
+            mctx = MUS_CTX_INTERIOR;
+        } else if (s->current_zone == ZONE_SIERRA_MADRE) {
+            mctx = MUS_CTX_DEAD_MONEY;
+        } else if (s->current_zone == ZONE_ZION) {
+            mctx = MUS_CTX_HONEST_HEARTS;
+        } else if (s->current_zone == ZONE_BIG_MT) {
+            mctx = MUS_CTX_OWB;
+        } else if (s->current_zone == ZONE_DIVIDE) {
+            mctx = MUS_CTX_LONESOME_ROAD;
+        }
+        audio_set_music_context(mctx);
     }
 
     s->time_sec += dt;

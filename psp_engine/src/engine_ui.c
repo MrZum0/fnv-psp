@@ -376,7 +376,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
     hud_rect(22, 34, 2, 62, acc);
     hud_text_shadow(34, 42, 3, acc, "FALLOUT");
     hud_text_shadow(38, 66, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.19.0");
+    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.20.0");
 
     /* Iconic Bottom-Right Fallout: New Vegas Menu Column */
     int mx = 236, my = 158, mw = 224, mh = 76;
@@ -1517,26 +1517,29 @@ void engine_ui_draw_hud(const EngineState *s) {
             }
             hud_text(44, 184, 1, acc, "[UP/DN] PICK   [R/ACT] FAST TRAVEL   [Q]=QUEST");
         } else {
-            char astat[72];
+            char astat[84];
             audio_get_status(astat, sizeof(astat));
-            hud_text(44, 56, 1, acc, "PIP-BOY RADIO RECEIVER (PSP 333 MHZ ME)");
-            const char *stations[4] = {
-                "RADIO OFF (INON ZUR AMBIENT SCORE)",
-                "RADIO NEW VEGAS (MR. NEW VEGAS)",
+            hud_text(44, 54, 1, acc, "PIP-BOY RADIO RECEIVER (6 STATIONS / ME HW)");
+            const char *stations[6] = {
+                "RADIO OFF (DYNAMIC BASE+5 DLC SCORE)",
+                "RADIO NEW VEGAS (+ MR. NEW VEGAS DJ)",
                 "MOJAVE MUSIC RADIO",
-                "BLACK MOUNTAIN RADIO"
+                "BLACK MOUNTAIN RADIO (+ TABITHA DJ)",
+                "MYSTERIOUS BROADCAST (OWB JAZZ)",
+                "SIERRA MADRE BROADCAST (DEAD MONEY)"
             };
-            for (int si = 0; si < 4; si++) {
-                int sy = 74 + si * 16;
+            for (int si = 0; si < 6; si++) {
+                int sy = 68 + si * 14;
                 int on = (s->radio_station == si);
-                if (on) hud_rect(40, sy - 3, 398, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
-                snprintf(buf, sizeof(buf), "%c %s", on ? '*' : ' ', stations[si]);
+                int cnt = audio_get_station_track_count(si);
+                if (on) hud_rect(40, sy - 2, 398, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+                snprintf(buf, sizeof(buf), "%c %-36.36s [%3d]", on ? '*' : ' ', stations[si], cnt);
                 hud_text(44, sy, 1, on ? 0xFFFFFFFFu : acc, buf);
             }
             snprintf(buf, sizeof(buf), "NOW PLAYING: %.36s", audio_get_now_playing());
-            hud_text(44, 144, 1, 0xFFFFFFFFu, buf);
-            hud_text(44, 158, 1, acc, astat);
-            hud_text(44, 180, 1, dim, "[UP/DN/R] STATION   [TRI] NEXT SONG   (30 FPS ME HW)");
+            hud_text(44, 156, 1, 0xFFFFFFFFu, buf);
+            hud_text(44, 170, 1, acc, astat);
+            hud_text(44, 186, 1, dim, "[UP/DN/R] STATION   [TRI] NEXT TRACK   (44K ME HW)");
         }
 
         /* Authentic RobCo Pip-Boy 3000 Bottom Hardware Tab Strip */

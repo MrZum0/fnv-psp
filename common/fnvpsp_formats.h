@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 19
+#define FNVPSP_VERSION_MINOR 20
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -29,6 +29,7 @@ extern "C" {
 #define FNVPSP_MAGIC_PMAP 0x50414D50u /* "PMAP" - FormID -> .pmdl/.ptex/name lookup table */
 #define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
 #define FNVPSP_MAGIC_PNOT 0x544F4E50u /* "PNOT" - retail NOTE & TERM story codex & holotape archive */
+#define FNVPSP_MAGIC_PVOX 0x584F5650u /* "PVOX" - sorted binary voice index (all 65,000+ Base+DLC INFO/VoiceType lines) */
 #define FNVPSP_MAGIC_PLND 0x444E4C50u /* "PLND" - ESM LAND 33x33 -> 9x9 Mojave heightmap tiles */
 #define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
@@ -334,6 +335,91 @@ typedef struct FnvPspStoryNoteEntry {
     uint8_t  is_terminal;  /* 0=NOTE/Holotape, 1=TERM Terminal Entry */
     uint8_t  pad[3];
 } FnvPspStoryNoteEntry;
+
+/*
+ * Compact on-disk binary voice index (voice_index.pvox — v0.20.0):
+ * Indexes ALL ~65,000+ retail Fallout: New Vegas + 5 DLC voice lines using < 2 KB PSP RAM!
+ * Layout on disk:
+ *   1. FnvPspPvoxHeader
+ *   2. FnvPspVoiceRoleSpan[FNVPSP_VOICE_ROLE_COUNT]  (offset + count in role_sorted[])
+ *   3. FnvPspVoiceEntry[entry_count]                 (sorted ascending by info_form_id for O(log N) exact lookup!)
+ *   4. uint32_t role_sorted_offsets[entry_count]     (path_offset grouped by role_id for O(1) character lookup!)
+ *   5. char path_blob[str_blob_size]                 (NUL-terminated relative paths: "sound/voice/...")
+ */
+#define FNVPSP_VOICE_ROLE_COUNT 48u
+
+typedef enum FnvPspVoiceRole {
+    VOX_DOC_MITCHELL   = 0,
+    VOX_VICTOR         = 1,
+    VOX_BENNY          = 2,
+    VOX_SUNNY_SMILES   = 3,
+    VOX_YES_MAN        = 4,
+    VOX_MR_HOUSE       = 5,
+    VOX_BOONE          = 6,
+    VOX_CAESAR         = 7,
+    VOX_VULPES         = 8,
+    VOX_LANIUS         = 9,
+    VOX_TRUDY          = 10,
+    VOX_EASY_PETE      = 11,
+    VOX_CHET           = 12,
+    VOX_RINGO          = 13,
+    VOX_JOHNSON_NASH   = 14,
+    VOX_DEPUTY_BEAGLE  = 15,
+    VOX_PRIMM_SLIMM    = 16,
+    VOX_OLIVER_SWANICK = 17,
+    VOX_JEANNIE_MAY    = 18,
+    VOX_MANNY_VARGAS   = 19,
+    VOX_CLIFF_BRISCOE  = 20,
+    VOX_JASON_BRIGHT   = 21,
+    VOX_FANTASTIC      = 22,
+    VOX_JESSUP         = 23,
+    VOX_SWANK          = 24,
+    VOX_THE_KING       = 25,
+    VOX_PEARL          = 26,
+    VOX_MCNAMARA       = 27,
+    VOX_PAPA_KHAN      = 28,
+    VOX_MARCUS         = 29,
+    VOX_VERONICA       = 30,
+    VOX_CASS           = 31,
+    VOX_ARCADE         = 32,
+    VOX_RAUL           = 33,
+    VOX_LILY           = 34,
+    VOX_EDE            = 35,
+    VOX_REX            = 36,
+    VOX_DEAN_DOMINO    = 37,
+    VOX_CHRISTINE      = 38,
+    VOX_ELIJAH         = 39,
+    VOX_JOSHUA_GRAHAM  = 40,
+    VOX_DANIEL         = 41,
+    VOX_DR_KLEIN       = 42,
+    VOX_DR_MOBIUS      = 43,
+    VOX_ULYSSES        = 44,
+    VOX_MR_NEW_VEGAS   = 45,
+    VOX_TABITHA_BMR    = 46,
+    VOX_MOJAVE_GENERIC = 47
+} FnvPspVoiceRole;
+
+typedef struct FnvPspPvoxHeader {
+    uint32_t magic;         /* FNVPSP_MAGIC_PVOX */
+    uint32_t version;       /* FNVPSP_FMT_VERSION */
+    uint32_t entry_count;   /* Total retail voice MP3 files indexed */
+    uint32_t role_count;    /* FNVPSP_VOICE_ROLE_COUNT (48) */
+    uint32_t str_blob_size; /* Byte length of trailing NUL-terminated path blob */
+    uint32_t exact_id_count;/* Entries with parsed 8-hex Bethesda INFO FormID > 0 */
+} FnvPspPvoxHeader;
+
+typedef struct FnvPspVoiceRoleSpan {
+    uint32_t first_idx;     /* Start index into role_sorted_offsets[] */
+    uint32_t count;         /* Number of voice clips for this character/VoiceType role */
+} FnvPspVoiceRoleSpan;
+
+typedef struct FnvPspVoiceEntry {
+    uint32_t info_form_id;  /* Parsed 8-hex INFO FormID (0 if unnamed/generic) */
+    uint32_t path_offset;   /* Byte offset into trailing path_blob[] */
+    uint16_t role_id;       /* 0..47 character/DLC/DJ VoiceType bucket */
+    uint8_t  resp_idx;      /* Response index (1, 2, 3...) */
+    uint8_t  dlc_bit;       /* 0=Base, 1=DM, 2=HH, 3=OWB, 4=LR */
+} FnvPspVoiceEntry;
 
 /*
  * Compact retail ESM LAND heightmap archive (mojave_land.plnd):

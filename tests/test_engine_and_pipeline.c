@@ -1851,6 +1851,147 @@ static void test_v190_deep_story_dialogue_notes_and_esm_pipeline(void) {
     printf("[PASS] v0.19.0 Deep Story Integration (ESM Speaker/13-Skill/PNOT, Multi-Turn Cast, Caesar/Vulpes/Boone/Vault/DLCs, Notes Codex & Save v9)\n");
 }
 
+static void test_v200_complete_music_radio_and_voice_index(void) {
+    const char *out_dir = "/tmp/fnv_v200_out";
+    assert(system("rm -rf /tmp/fnv_v200_in /tmp/fnv_v200_out && mkdir -p /tmp/fnv_v200_in /tmp/fnv_v200_out") == 0);
+    assert(system("./pipeline_core/fnv-pipeline selftest-fixture --out /tmp/fnv_v200_in > /dev/null") == 0);
+    assert(system("./pipeline_core/fnv-pipeline build --data /tmp/fnv_v200_in --out /tmp/fnv_v200_out --no-audio > /dev/null") == 0);
+
+    char data_dir[256];
+    snprintf(data_dir, sizeof(data_dir), "%s/PSP/GAME/FNVPSP/data", out_dir);
+
+    /* 1. Verify binary voice_index.pvox header & exact INFO FormID + 48-role spans */
+    char pvox_p[320];
+    snprintf(pvox_p, sizeof(pvox_p), "%s/voice_index.pvox", data_dir);
+    FILE *fv = fopen(pvox_p, "rb");
+    assert(fv != NULL);
+    FnvPspPvoxHeader vh;
+    assert(fread(&vh, sizeof(vh), 1, fv) == 1);
+    assert(vh.magic == FNVPSP_MAGIC_PVOX && vh.version == FNVPSP_FMT_VERSION);
+    assert(vh.role_count == FNVPSP_VOICE_ROLE_COUNT);
+    assert(vh.entry_count == 8u && vh.exact_id_count == 8u);
+    fclose(fv);
+
+    /* 2. Load into engine and verify ALL 6 Radio Stations, ALL 9 Contexts & ALL 8 Voice Fixtures! */
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", out_dir);
+    assert(engine_load_data_assets(&s, data_dir) == 0);
+    assert(audio_get_total_voice_lines() == 8u);
+    assert(audio_get_total_music_tracks() >= 13u);
+
+    for (int st = 0; st < 6; st++) {
+        assert(audio_get_station_track_count(st) >= 1);
+    }
+    for (int c = 0; c < MUS_CTX_COUNT; c++) {
+        assert(audio_get_context_track_count((MusicContext)c) >= 1);
+    }
+
+    /* 3. Exact O(log N) INFO FormID voice lookup + 48-Role Base/DLC/DJ voice lookups */
+    char rel[160] = "";
+    assert(audio_lookup_voice_by_info(0x0000101Fu, rel, sizeof(rel)) == 1);
+    assert(strstr(rel, "0000101f") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_MR_NEW_VEGAS, 0, rel, sizeof(rel)) == 1 && strstr(rel, "mrnewvegas") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_TABITHA_BMR, 0, rel, sizeof(rel)) == 1 && strstr(rel, "tabitha") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_CAESAR, 0, rel, sizeof(rel)) == 1 && strstr(rel, "caesar") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_VULPES, 0, rel, sizeof(rel)) == 1 && strstr(rel, "vulpes") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_JOSHUA_GRAHAM, 0, rel, sizeof(rel)) == 1 && strstr(rel, "joshua") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_DR_MOBIUS, 0, rel, sizeof(rel)) == 1 && strstr(rel, "mobius") != NULL);
+    assert(audio_lookup_voice_by_role(VOX_ULYSSES, 0, rel, sizeof(rel)) == 1 && strstr(rel, "ulysses") != NULL);
+
+    /* 4. Selecting Doc Mitchell's injected retail ESM line plays its EXACT INFO FormID recording! */
+    s.mode = MODE_PLAY;
+    s.player_stats.speech_skill = 30;
+    int doc_i = find_actor_by_substr(&s, "DOC MITCHELL");
+    assert(doc_i >= 0);
+    dialogue_open_for_actor(&s, doc_i);
+    int retail_opt = -1;
+    for (int i = 0; i < s.dialogue.option_count; i++) {
+        if (s.dialogue.options[i].info_form_id == 0x0000101Fu) { retail_opt = i; break; }
+    }
+    assert(retail_opt >= 0);
+    dialogue_select_option(&s, retail_opt);
+    assert(strstr(audio_get_last_voice_rel(), "0000101f") != NULL);
+    s.dialogue.active = 0;
+
+    /* 5. Dynamic Context-Aware Score Switching across Title / Interior / Mojave / Combat / 4 DLCs / Ending! */
+    InputState in;
+    memset(&in, 0, sizeof(in));
+    s.mode = MODE_TITLE;
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_TITLE);
+
+    s.mode = MODE_PLAY;
+    /* Inside Doc Mitchell's House -> MUS_CTX_INTERIOR */
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_INTERIOR);
+
+    /* Travel to Dead Money (pacify nearby hostiles so DLC score activates) */
+    int i_dm = find_travel_cell_by_substr(&s, "Villa Piazza");
+    assert(i_dm >= 0 && engine_travel_to_cell(&s, i_dm) == 0);
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_DEAD_MONEY);
+
+    /* Travel to Honest Hearts */
+    int i_hh = find_travel_cell_by_substr(&s, "Sorrows Camp");
+    assert(i_hh >= 0 && engine_travel_to_cell(&s, i_hh) == 0);
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_HONEST_HEARTS);
+
+    /* Travel to Old World Blues */
+    int i_owb = find_travel_cell_by_substr(&s, "The Think Tank");
+    assert(i_owb >= 0 && engine_travel_to_cell(&s, i_owb) == 0);
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_OWB);
+
+    /* Travel to Lonesome Road */
+    int i_lr = find_travel_cell_by_substr(&s, "Hopeville Silo");
+    assert(i_lr >= 0 && engine_travel_to_cell(&s, i_lr) == 0);
+    for (int i = 0; i < s.enemy_count; i++) if (s.enemies[i].is_hostile) s.enemies[i].active = 0;
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_LONESOME_ROAD);
+
+    /* Combat context triggers when a live hostile enemy is within 22m */
+    if (s.enemy_count > 0) {
+        s.enemies[0].active = 1;
+        s.enemies[0].stats.hp = 100;
+        s.enemies[0].is_hostile = 1;
+        s.enemies[0].pos = s.player_pos;
+        s.enemies[0].pos.x += 5.0f;
+        engine_step_simulation(&s, &in, 0.033f);
+        assert(audio_get_music_context() == MUS_CTX_COMBAT);
+        s.enemies[0].active = 0;
+    }
+
+    /* Ending Slideshow -> MUS_CTX_ENDING */
+    ending_open(&s, 1);
+    engine_step_simulation(&s, &in, 0.033f);
+    assert(audio_get_music_context() == MUS_CTX_ENDING);
+    s.ending_ui.active = 0;
+
+    /* 6. Pip-Boy RADIO cycles cleanly across ALL 6 stations (incl. Mysterious Broadcast & Sierra Madre!) */
+    s.pipboy_open = 1;
+    s.pipboy_tab = 4;
+    s.radio_station = 0;
+    for (int step = 1; step <= 6; step++) {
+        memset(&in, 0, sizeof(in));
+        in.part_next = 1;
+        engine_step_simulation(&s, &in, 0.033f);
+        assert(s.radio_station == (step % 6));
+    }
+    audio_set_radio_station(4, data_dir);
+    assert(strstr(audio_get_now_playing(), "SLOWSAX") != NULL);
+    audio_set_radio_station(5, data_dir);
+    assert(strstr(audio_get_now_playing(), "BEGINAGAIN") != NULL);
+    audio_set_radio_station(0, data_dir);
+
+    engine_free_assets(&s);
+    printf("[PASS] v0.20.0 Complete Original Music & Voice System (voice_index.pvox Exact INFO + 48 Roles, 6 Radio Stations + DJs, 9 Dynamic Base+DLC Music Contexts)\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -1862,6 +2003,7 @@ int main(int argc, char **argv) {
     test_v170_video_overhaul_rigs_anims_world_and_dialogue();
     test_v180_retail_base_and_all_dlc_visual_parity();
     test_v190_deep_story_dialogue_notes_and_esm_pipeline();
+    test_v200_complete_music_radio_and_voice_index();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

@@ -12,6 +12,7 @@
 #define MAX_PDLG_LINES 256
 
 typedef struct PdlgSpeakerLine {
+    uint32_t info_form_id;
     uint32_t speaker_form_id;
     char     speaker_name[28];
     char     prompt[68];
@@ -255,6 +256,7 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
 
         PdlgSpeakerLine *dst = &g_pdlg_lines[g_pdlg_line_count++];
         memset(dst, 0, sizeof(*dst));
+        dst->info_form_id = ln.form_id;
         dst->speaker_form_id = ln.speaker_form_id;
         snprintf(dst->speaker_name, sizeof(dst->speaker_name), "%.27s", spk_name);
         snprintf(dst->prompt, sizeof(dst->prompt), "%.67s",
@@ -323,6 +325,9 @@ static void inject_retail_speaker_line(DialogueState *d, const char *actor_name)
             }
             if (dup) continue;
             add_opt_ex(d, pl->prompt, pl->response, pl->skill_id, pl->skill_req, 0, 3, 0, 0, 0);
+            if (d->option_count > 0) {
+                d->options[d->option_count - 1].info_form_id = pl->info_form_id;
+            }
             break;
         }
     }
@@ -1388,6 +1393,9 @@ void dialogue_open_station(EngineState *s, int station_kind) {
     d->option_count = 0;
     audio_play_sfx(SFX_UI_TICK);
     populate_station_dialogue(s, station_kind, 0);
+    if (audio_actor_to_voice_role(d->speaker) != VOX_MOJAVE_GENERIC) {
+        audio_play_voice_for_actor(d->speaker);
+    }
 }
 
 void dialogue_select_option(EngineState *s, int choice_idx) {
@@ -1530,7 +1538,7 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         d->active = 0;
         audio_stop_voice();
     } else {
-        audio_play_voice_for_actor(d->speaker);
+        audio_play_voice_for_info(opt.info_form_id, d->speaker);
     }
 }
 

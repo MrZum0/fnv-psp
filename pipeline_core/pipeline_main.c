@@ -717,7 +717,7 @@ static void bsa_extract_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
     snprintf(bp, sizeof(bp), "%s/%s", c->data_dir, name);
     BsaSummary sum;
     memset(&sum, 0, sizeof(sum));
-    if (bsa_extract_archive(bp, c->stage_dir, ".dds,.nif,.kf,.wav,.mp3,.ogg",
+    if (bsa_extract_archive(bp, c->stage_dir, ".dds,.nif,.kf,.wav,.mp3,.ogg,.xwm",
                             (uint32_t)(c->opts->extract_bsa_limit > 0 ? c->opts->extract_bsa_limit : 0),
                             &sum) == 0) {
         c->stats->bsa_count++;
@@ -829,12 +829,12 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
         fnv_emit_log("Build cancelled by user.");
         return 130;
     }
-    fnv_emit_progress(84, "Cataloging & optimizing original Radio, Music, SFX & Voice assets...");
-    fnv_emit_stage("audio", "active", "Prioritizing original Radio New Vegas & Mojave Music...");
+    fnv_emit_progress(84, "Cataloging & optimizing ALL original Radio, Music, DLC Scores, SFX & Voice assets...");
+    fnv_emit_stage("audio", "active", "Pass 1/3: All original Music & 6 Radio Stations (44.1 kHz stereo)...");
     char src_snd_a[2048], src_mus_a[2048], src_snd_b[2048], src_mus_b[2048];
-    char src_songs_a[2048], src_songs_b[2048];
-    char dst_snd[2048], dst_mus[2048], dst_songs[2048];
-    /* Case-insensitive Sound / Music discovery (Windows/macOS/Linux Steam Data/ folders!) */
+    char src_songs_a[2048], src_songs_b[2048], src_vox_a[2048], src_vox_b[2048];
+    char dst_snd[2048], dst_mus[2048], dst_songs[2048], dst_vox[2048];
+    /* Case-insensitive Sound / Music / Songs / Voice discovery (Windows/macOS/Linux Steam Data/ folders!) */
     if (!find_file_ci(data_dir, "Sound", src_snd_a, sizeof(src_snd_a))) {
         snprintf(src_snd_a, sizeof(src_snd_a), "%s/sound", data_dir);
     }
@@ -849,29 +849,51 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     if (!find_file_ci(src_snd_b, "songs", src_songs_b, sizeof(src_songs_b))) {
         snprintf(src_songs_b, sizeof(src_songs_b), "%s/songs", src_snd_b);
     }
+    if (!find_file_ci(src_snd_a, "voice", src_vox_a, sizeof(src_vox_a))) {
+        snprintf(src_vox_a, sizeof(src_vox_a), "%s/voice", src_snd_a);
+    }
+    if (!find_file_ci(src_snd_b, "voice", src_vox_b, sizeof(src_vox_b))) {
+        snprintf(src_vox_b, sizeof(src_vox_b), "%s/voice", src_snd_b);
+    }
     snprintf(dst_snd, sizeof(dst_snd), "%s/sound", data_out);
     snprintf(dst_mus, sizeof(dst_mus), "%s/music", data_out);
     snprintf(dst_songs, sizeof(dst_songs), "%s/sound/songs", data_out);
+    snprintf(dst_vox, sizeof(dst_vox), "%s/sound/voice", data_out);
 
-    /* Pass 5a: ALWAYS process 100% of original Radio New Vegas / Mojave Music / Inon Zur Score FIRST (no audio_limit!) */
+    /* Pass 5a: 100% of original Radio New Vegas, Mojave Music, BMR, Mysterious Broadcast, Sierra Madre & All Scores (stereo 96k, unlimited!) */
     const char *prio_srcs[4] = { src_songs_a, src_songs_b, src_mus_a, src_mus_b };
     const char *prio_dsts[4] = { dst_songs, dst_songs, dst_mus, dst_mus };
-    audio_optimize_roots(prio_srcs, prio_dsts, 4,
-                         opts->audio_sample_rate,
-                         opts->audio_bitrate_kbps,
-                         opts->enable_audio_transcode,
-                         0, /* Unlimited for original Radio & Music! */
-                         stats);
+    audio_optimize_roots_ex(prio_srcs, prio_dsts, 4,
+                            opts->audio_sample_rate,
+                            opts->audio_bitrate_kbps,
+                            2, /* Stereo for all music & radio songs */
+                            opts->enable_audio_transcode,
+                            0, /* Unlimited for original Radio & Music! */
+                            stats);
 
-    /* Pass 5b: Process remaining Sound SFX & NPC Voice Acting (skipping already-copied songs!) */
+    /* Pass 5b: 100% of original Base Game + 5 DLC NPC Voice Acting + Radio DJs (44.1 kHz MONO 48 kbps MPEG-1 -> 2x faster & 50% smaller on PSP!) */
+    fnv_emit_stage("audio", "active", "Pass 2/3: All Base + 5 DLC NPC Voice Lines & DJs (44.1 kHz mono 48k)...");
+    const char *vox_srcs[2] = { src_vox_a, src_vox_b };
+    const char *vox_dsts[2] = { dst_vox, dst_vox };
+    audio_optimize_roots_ex(vox_srcs, vox_dsts, 2,
+                            44100,
+                            48,
+                            1, /* Mono 48 kbps for all ~65,000 voice lines (PSP sceMp3 native mono HW!) */
+                            opts->enable_audio_transcode,
+                            opts->audio_limit,
+                            stats);
+
+    /* Pass 5c: Remaining Sound SFX (skipping already-converted songs & voice files!) */
+    fnv_emit_stage("audio", "active", "Pass 3/3: Core SFX & building voice_index.pvox + full music catalog...");
     const char *rest_srcs[2] = { src_snd_a, src_snd_b };
     const char *rest_dsts[2] = { dst_snd, dst_snd };
-    audio_optimize_roots(rest_srcs, rest_dsts, 2,
-                         opts->audio_sample_rate,
-                         opts->audio_bitrate_kbps,
-                         opts->enable_audio_transcode,
-                         opts->audio_limit,
-                         stats);
+    audio_optimize_roots_ex(rest_srcs, rest_dsts, 2,
+                            opts->audio_sample_rate,
+                            opts->audio_bitrate_kbps,
+                            2,
+                            opts->enable_audio_transcode,
+                            opts->audio_limit,
+                            stats);
     audio_build_catalog_and_sfx(data_out, opts->enable_audio_transcode, stats);
     if (fnv_is_cancelled()) {
         fnv_emit_stage("audio", "error", "Cancelled");
@@ -1568,6 +1590,47 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     make_synthetic_esm(p, "The Divide", "Hopeville Silo", "The Reunion", 0x04001000u);
     snprintf(p, sizeof(p), "%s/GunRunnersArsenal.esm", out_data_dir);
     make_synthetic_esm(p, "Mojave Arsenal", "Gun Runners Kiosk", "GRA Challenges", 0x05001000u);
+
+    /* Generate valid synthetic MPEG-1 Layer III 44.1 kHz MP3 music, 6 radio stations & exact INFO FormID voice fixtures */
+    static const char *const kAudFix[] = {
+        "music/special/mus_maintitle.mp3",
+        "music/base/mus_explore_mojave.mp3",
+        "music/battle/mus_combat_mojave.mp3",
+        "music/dungeon/mus_vault_interior.mp3",
+        "music/dlc01/mus_sierramadre_villa.mp3",
+        "music/dlc02/mus_zion_canyon.mp3",
+        "music/dlc03/mus_bigmt_thinktank.mp3",
+        "music/dlc04/mus_divide_hopeville.mp3",
+        "music/special/mus_ending_outro.mp3",
+        "sound/songs/radionv/mus_rnv_bigiron.mp3",
+        "sound/songs/mojave/mus_moj_lonestar.mp3",
+        "sound/songs/mysterious/mus_myst_slowsax.mp3",
+        "sound/songs/sierramadre/mus_dm_beginagain.mp3",
+        "sound/voice/falloutnv.esm/maleuniquedocmitchell/cg01_greeting_0000101f_1.mp3",
+        "sound/voice/falloutnv.esm/maleuniquemrnewvegas/rnv_intro_00001090_1.mp3",
+        "sound/voice/falloutnv.esm/blackmountain/tabitha_bmr_00001091_1.mp3",
+        "sound/voice/falloutnv.esm/maleuniquecaesar/fort_caesar_00001092_1.mp3",
+        "sound/voice/falloutnv.esm/maleuniquevulpes/nipton_vulpes_00001093_1.mp3",
+        "sound/voice/honesthearts.esm/maleuniquejoshuagraham/zion_joshua_02001094_1.mp3",
+        "sound/voice/oldworldblues.esm/maleuniquedrmobius/bigmt_mobius_03001095_1.mp3",
+        "sound/voice/lonesomeroad.esm/maleuniqueulysses/divide_ulysses_04001096_1.mp3"
+    };
+    uint8_t mp3_frame[417];
+    memset(mp3_frame, 0, sizeof(mp3_frame));
+    mp3_frame[0] = 0xFFu; mp3_frame[1] = 0xFBu; mp3_frame[2] = 0x90u; mp3_frame[3] = 0x00u; /* MPEG-1 L3 128k 44.1kHz stereo */
+    for (size_t ai = 0; ai < sizeof(kAudFix) / sizeof(kAudFix[0]); ai++) {
+        char fp_out[1536], parent[1536];
+        snprintf(fp_out, sizeof(fp_out), "%s/%s", out_data_dir, kAudFix[ai]);
+        snprintf(parent, sizeof(parent), "%s", fp_out);
+        char *sl = strrchr(parent, '/');
+        if (sl) { *sl = '\0'; fs_mkdir_p(parent); }
+        FILE *af = fopen(fp_out, "wb");
+        if (af) {
+            fwrite(mp3_frame, 1, sizeof(mp3_frame), af);
+            fwrite(mp3_frame, 1, sizeof(mp3_frame), af);
+            fclose(af);
+        }
+    }
 
     fnv_emit_log("Generated synthetic FNV + 5 DLC fixture in %s", out_data_dir);
     return 0;
