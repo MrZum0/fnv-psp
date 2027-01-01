@@ -68,6 +68,7 @@ jobs:
           gcc $CFLAGS $INCS tests/test_v23_loot_chems_mines.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_lcm && /tmp/t_v23_lcm
           gcc $CFLAGS $INCS tests/test_v23_combat_comp_ctda.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_ccc && /tmp/t_v23_ccc
           gcc $CFLAGS $INCS tests/test_v23_review_fixes.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_rev && /tmp/t_v23_rev
+          gcc $CFLAGS $INCS tests/test_v23_boot_perf.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/t_v23_boot && /tmp/t_v23_boot
           gcc $CFLAGS $INCS tests/test_engine_and_pipeline.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/test_fnv_linux && /tmp/test_fnv_linux
           python3 tests/test_v22_exporter_and_builders.py
           python3 -m py_compile desktop_builder/fnv_psp_builder.py scripts/psp_image_export.py scripts/make_controls_guide_pdf.py

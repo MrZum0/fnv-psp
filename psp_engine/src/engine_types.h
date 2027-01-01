@@ -944,6 +944,7 @@ typedef struct EngineState {
     uint32_t             ground_abgr;
     char                 data_dir[256];
     char                 sidecar_dir[256]; /* Hybrid UMD ms0:/PSP/GAME/FNVPSP/data fallback */
+    char                 boot_dir[256];    /* Derived absolute <argv0_dir>/data on PSP */
     char                 save_path[256];
     int                  stale_v1_detected;
 
@@ -1090,6 +1091,8 @@ typedef struct EngineState {
     int                  cell_ref_count;
     AssetMapEntryRam     asset_map[MAX_ASSET_MAP];
     int                  asset_map_count;
+    FnvPspAssetMapEntry *pmap_table;       /* Full sorted world_assets.pmap RAM cache (1 bulk fread!) */
+    uint32_t             pmap_table_count;
     FastTravelCell       travel_cells[MAX_FAST_CELLS];
     int                  travel_cell_count;
     int                  active_travel_idx;
@@ -1103,9 +1106,20 @@ typedef struct EngineState {
 #define BOOT_STAGE_ASSETS   3
 
 void engine_set_boot_hook(void (*fn)(int stage));
+void engine_set_boot_argv0(EngineState *s, const char *argv0);
+int  engine_derive_boot_data_dir(const char *argv0, char *out_dir, size_t out_sz);
 void engine_boot_sequence(EngineState *s, const char *override_data_dir);
 void engine_gfx_draw_boot_frame(const char *stage_msg, int pct);
+uint32_t engine_gfx_get_boot_frame_count(void);
+int      engine_gfx_get_last_boot_pct(void);
+void     engine_gfx_reset_boot_frame_stats(void);
 int  assets_resolve_file_path(const EngineState *s, const char *rel_path, char *out_path, size_t out_sz);
+void assets_set_boot_ptxt_cache(const uint8_t *blob, const uint32_t *offsets,
+                                uint32_t count, uint32_t blob_sz);
+void assets_close_disk_handles(void);
+uint32_t assets_get_disk_open_count(void);
+uint32_t assets_get_pmdl_probe_count(void);
+void     assets_reset_io_counters(void);
 void audio_set_sidecar_dir(const char *sidecar_dir);
 void media_set_sidecar_dir(const char *sidecar_dir);
 

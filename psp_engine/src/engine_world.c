@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 
 float engine_dist3(Vec3 a, Vec3 b) {
     float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
@@ -2935,6 +2938,28 @@ void engine_set_boot_hook(void (*fn)(int stage)) {
     g_boot_hook_fn = fn;
 }
 
+int engine_derive_boot_data_dir(const char *argv0, char *out_dir, size_t out_sz) {
+    if (out_dir && out_sz > 0) out_dir[0] = '\0';
+    if (!argv0 || !argv0[0] || !out_dir || out_sz < 16) return -1;
+    /* Require a PSP device prefix (ms0:/, disc0:/, ef0:/, host0:/) so child threads NEVER hit NOCWD! */
+    const char *colon = strchr(argv0, ':');
+    if (!colon) return -1;
+    const char *last_sep = strrchr(argv0, '/');
+    const char *last_bs = strrchr(argv0, '\\');
+    if (last_bs && (!last_sep || last_bs > last_sep)) last_sep = last_bs;
+    if (!last_sep || last_sep <= colon) return -1;
+    size_t dir_len = (size_t)(last_sep - argv0);
+    if (dir_len + 6u >= out_sz) return -1;
+    memcpy(out_dir, argv0, dir_len);
+    memcpy(out_dir + dir_len, "/data", 6u);
+    return 0;
+}
+
+void engine_set_boot_argv0(EngineState *s, const char *argv0) {
+    if (!s) return;
+    engine_derive_boot_data_dir(argv0, s->boot_dir, sizeof(s->boot_dir));
+}
+
 void engine_boot_sequence(EngineState *s, const char *override_data_dir) {
     if (!s) return;
 #ifdef TARGET_PSP
@@ -2954,30 +2979,51 @@ void engine_boot_sequence(EngineState *s, const char *override_data_dir) {
     engine_gfx_draw_boot_frame("ENTERING MOJAVE WASTELAND...", 100);
 }
 
+static int dir_exists_probe(const char *path) {
+    if (!path || !path[0]) return 0;
+#ifndef _WIN32
+    DIR *dp = opendir(path);
+    if (dp) { closedir(dp); return 1; }
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 int engine_resolve_and_load_assets(EngineState *s) {
-    const char *roots[3] = {
-        "data",
+    /* Absolute PSP device roots FIRST (boot_dir -> disc0:/ -> ms0:/) before relative "data"
+     * so PSP child Media Engine audio threads (fnv_me_mp3 / fnv_me_vox) NEVER fail with NOCWD! */
+    const char *roots[4] = {
+        (s && s->boot_dir[0]) ? s->boot_dir : NULL,
         "disc0:/PSP_GAME/SYSDIR/data",
-        "ms0:/PSP/GAME/FNVPSP/data"
+        "ms0:/PSP/GAME/FNVPSP/data",
+        "data"
     };
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
+        if (!roots[i] || !roots[i][0]) continue;
         char probe[300];
         snprintf(probe, sizeof(probe), "%s/world_index.pidx", roots[i]);
         FILE *fp = fopen(probe, "rb");
         if (fp) {
             fclose(fp);
-            if (strncmp(roots[i], "disc0:", 6) == 0 && !s->sidecar_dir[0]) {
+            if (strncmp(roots[i], "disc0:", 6) == 0 && !s->sidecar_dir[0] &&
+                dir_exists_probe("ms0:/PSP/GAME/FNVPSP/data")) {
                 snprintf(s->sidecar_dir, sizeof(s->sidecar_dir), "ms0:/PSP/GAME/FNVPSP/data");
             }
             return engine_load_data_assets(s, roots[i]);
         }
     }
-    return engine_load_data_assets(s, "ms0:/PSP/GAME/FNVPSP/data");
+    return engine_load_data_assets(s, (s && s->boot_dir[0]) ? s->boot_dir : "ms0:/PSP/GAME/FNVPSP/data");
 }
 
 int engine_load_data_assets(EngineState *s, const char *data_dir) {
+    assets_close_disk_handles();
+    free(s->pmap_table);
+    s->pmap_table = NULL;
+    s->pmap_table_count = 0u;
     snprintf(s->data_dir, sizeof(s->data_dir), "%.255s", data_dir);
-    if (!s->sidecar_dir[0] && strncmp(data_dir, "disc0:", 6) == 0) {
+    if (!s->sidecar_dir[0] && strncmp(data_dir, "disc0:", 6) == 0 &&
+        dir_exists_probe("ms0:/PSP/GAME/FNVPSP/data")) {
         snprintf(s->sidecar_dir, sizeof(s->sidecar_dir), "ms0:/PSP/GAME/FNVPSP/data");
     }
     audio_set_sidecar_dir(s->sidecar_dir);
@@ -2998,7 +3044,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 ch.magic == FNVPSP_MAGIC_PIDX && ch.version != FNVPSP_FMT_VERSION) {
                 s->stale_v1_detected = 1;
                 snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
-                         "STALE V%u DATA - REBUILD WITH v0.23.0", (unsigned)ch.version);
+                         "STALE V%u DATA - REBUILD WITH v0.23.1", (unsigned)ch.version);
                 s->vats.banner_timer = 8.0f;
                 fclose(chk);
                 return -1;
@@ -3010,6 +3056,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     /* Load retail model & texture catalogs, UI sprite bank, Media Engine audio catalog & video catalog */
     assets_load_catalogs(s);
     assets_load_ui_sprites(s);
+    engine_gfx_draw_boot_frame("LOADING AUDIO & MEDIA...", 18);
     audio_load_catalog(data_dir);
     media_init(data_dir);
 
@@ -3023,7 +3070,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
         FnvPspPtxtHeader th;
         if (fread(&th, 1, sizeof(th), ft) == sizeof(th) &&
             th.magic == FNVPSP_MAGIC_PTXT && th.version == FNVPSP_FMT_VERSION &&
-            th.string_count <= 400000u && th.blob_size <= 16u * 1024u * 1024u) {
+            th.string_count <= 500000u && th.blob_size <= 24u * 1024u * 1024u) {
             str_count = th.string_count;
             str_blob_sz = th.blob_size;
             if (str_count > 0) {
@@ -3040,9 +3087,13 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 }
             }
             s->manifest.string_count = str_count;
+            if (str_offsets && str_blob) {
+                assets_set_boot_ptxt_cache(str_blob, str_offsets, str_count, str_blob_sz);
+            }
         }
         fclose(ft);
     }
+    engine_gfx_draw_boot_frame("INDEXING MOJAVE WORLD...", 34);
 
     snprintf(path, sizeof(path), "%s/world_index.pidx", data_dir);
     FILE *fi = fopen(path, "rb");
@@ -3158,11 +3209,29 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
         if (fread(&mh, 1, sizeof(mh), fm) == sizeof(mh) &&
             mh.magic == FNVPSP_MAGIC_PMAP && mh.version == FNVPSP_FMT_VERSION) {
             s->manifest.pmap_count = mh.entry_count;
+            /* Bulk-read full sorted world_assets.pmap in ONE fread() into 64MB PSP RAM (eliminates 4,000+ boot fopen stalls!) */
+            uint32_t bulk_n = mh.entry_count > 131072u ? 131072u : mh.entry_count;
+            if (bulk_n > 0u) {
+                FnvPspAssetMapEntry *tbl = (FnvPspAssetMapEntry *)malloc((size_t)bulk_n * sizeof(FnvPspAssetMapEntry));
+                if (tbl) {
+                    uint32_t got = (uint32_t)fread(tbl, sizeof(FnvPspAssetMapEntry), bulk_n, fm);
+                    if (got > 0u) {
+                        s->pmap_table = tbl;
+                        s->pmap_table_count = got;
+                    } else {
+                        free(tbl);
+                    }
+                }
+            }
             uint32_t load_m = mh.entry_count > MAX_ASSET_MAP ? MAX_ASSET_MAP : mh.entry_count;
             s->asset_map_count = 0;
             for (uint32_t i = 0; i < load_m; i++) {
                 FnvPspAssetMapEntry ent;
-                if (fread(&ent, 1, sizeof(ent), fm) != sizeof(ent)) break;
+                if (s->pmap_table && i < s->pmap_table_count) {
+                    ent = s->pmap_table[i];
+                } else if (fread(&ent, 1, sizeof(ent), fm) != sizeof(ent)) {
+                    break;
+                }
                 AssetMapEntryRam *dst = &s->asset_map[s->asset_map_count++];
                 memset(dst, 0, sizeof(*dst));
                 dst->form_id = ent.form_id;
@@ -3207,6 +3276,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
         }
         fclose(fr);
     }
+    engine_gfx_draw_boot_frame("LOADING DIALOGUE & QUESTS...", 50);
 
     snprintf(path, sizeof(path), "%s/dialogue.pdlg", data_dir);
     dialogue_load_pdlg(s, path, str_blob, str_offsets, str_count, str_blob_sz);
@@ -3315,28 +3385,36 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     }
 
     /* Preload verified character, head & world .pmdl meshes + VRAM textures ONCE at boot (ZERO mid-walk I/O!) */
+    engine_gfx_draw_boot_frame("PRELOADING 3D MODELS...", 66);
     assets_load_pmdl_cached(s, "meshes/architecture/goodsprings_saloon.pmdl");
     assets_preload_core_models(s);
     assets_bind_character_models(s);
     assets_bind_world_models(s);
 
     /* Upgrade starting flagship Doc Mitchell's House to authentic retail cell_refs.pref kit if present! */
+    engine_gfx_draw_boot_frame("PREPARING GOODSPRINGS...", 82);
     if (s->has_retail_cell_spans && s->in_interior &&
         s->current_interior == INT_DOC_MITCHELL && !s->retail_interior_loaded) {
         build_interior_room(s, INT_DOC_MITCHELL, "Doc Mitchell's House");
     }
 
     /* Load all available baked .kf/.panm state clips (walk, idle, attack, crouch)! */
+    engine_gfx_draw_boot_frame("LOADING ANIMATIONS...", 92);
     anim_load_state_clips(s, data_dir);
 
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     s->has_save_slot = save_slot_exists(s->save_path);
+    assets_set_boot_ptxt_cache(NULL, NULL, 0u, 0u);
     free(str_offsets);
     free(str_blob);
     return s->manifest.loaded_from_disk ? 0 : 1;
 }
 
 void engine_free_assets(EngineState *s) {
+    assets_close_disk_handles();
+    free(s->pmap_table);
+    s->pmap_table = NULL;
+    s->pmap_table_count = 0u;
     for (int i = 0; i < MAX_LOADED_MODELS; i++) {
         free(s->models[i].verts);
         free(s->models[i].rest_verts);

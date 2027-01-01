@@ -4,9 +4,24 @@
 #include <string.h>
 
 static uint32_t g_loading_frame_calls = 0u;
+static uint32_t g_boot_frame_calls = 0u;
+static int      g_last_boot_pct = -1;
 
 uint32_t engine_gfx_get_loading_frame_count(void) {
     return g_loading_frame_calls;
+}
+
+uint32_t engine_gfx_get_boot_frame_count(void) {
+    return g_boot_frame_calls;
+}
+
+int engine_gfx_get_last_boot_pct(void) {
+    return g_last_boot_pct;
+}
+
+void engine_gfx_reset_boot_frame_stats(void) {
+    g_boot_frame_calls = 0u;
+    g_last_boot_pct = -1;
 }
 
 static int gfx_ci_contains(const char *hay, const char *needle) {
@@ -3980,6 +3995,8 @@ void engine_gfx_draw_boot_frame(const char *stage_msg, int pct) {
     (void)stage_msg;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
+    g_boot_frame_calls++;
+    g_last_boot_pct = pct;
     gfx_begin_frame_list();
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
@@ -4640,7 +4657,11 @@ void engine_gfx_render_frame(const EngineState *s) {
 #else /* Host build stubs for boot-frame contract */
 
 void engine_gfx_draw_boot_frame(const char *stage_msg, int pct) {
-    (void)stage_msg; (void)pct;
+    (void)stage_msg;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    g_boot_frame_calls++;
+    g_last_boot_pct = pct;
 }
 
 void engine_gfx_draw_loading_frame(const EngineState *s, const char *stage_msg, int pct) {

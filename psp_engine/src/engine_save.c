@@ -512,7 +512,7 @@ int cfg_save_runtime(const EngineState *s) {
     mkdir_p_parent(p);
     FILE *fp = fopen(p, "w");
     if (!fp) return -1;
-    fprintf(fp, "# Fallout: New Vegas PSP v0.23.0 Runtime Settings\n");
+    fprintf(fp, "# Fallout: New Vegas PSP v0.23.1 Runtime Settings\n");
     fprintf(fp, "fov=%.1f\n", (double)(s->cfg_fov >= 50.0f ? s->cfg_fov : 62.0f));
     fprintf(fp, "gfx_preset=%u\n", (unsigned)s->gfx_preset);
     fprintf(fp, "detail_dist=%u\n", (unsigned)s->cfg_detail_dist);

@@ -1,6 +1,6 @@
 # Fallout: New Vegas PSP (`fnv-psp`)
 
-> **⚠️ Work In Progress (`v0.23.0` Alpha)**
+> **⚠️ Work In Progress (`v0.23.1` Alpha)**
 >
 > **Thanks to everyone who's been taking a look at this project, as you can tell, it is very early days but I do intend to stick with this project. That said, the completed port will definitely take significant time, between AI token limitations and my own time being taken up by university, I don't think this project will be completed before March/April, at the earliest. But rest assured, I will stick with the project and go as far as I can with the hardware, hopefully some full implementation of the game, its story, world, DLC, etc.**
 >
@@ -30,7 +30,10 @@ A cross-platform **macOS (Apple Silicon) / Windows (x64) / Linux (x64) builder G
 - **Release Scope:** Base game (`22380`) + all 5 major DLCs (`DeadMoney` `72730`, `HonestHearts` `72740`, `OldWorldBlues` `72750`, `LonesomeRoad` `72760`, `GunRunnersArsenal` `72840`) + optional pre-order packs
 - **Controls:** Strictly **Third-Person Only** (no first-person mode, no ADS zoom), **R-Trigger = Fire**, **L-Trigger = V.A.T.S.**, Analog Nub = Move — full illustrated guide in [`docs/FNV_PSP_Controls_Guide.pdf`](docs/FNV_PSP_Controls_Guide.pdf)
 
-## What's New & Working (`v0.23.0`)
+## What's New & Working (`v0.23.1` Hotfix + `v0.23.0`)
+- **`v0.23.1` Instant-Boot Hotfix (Fixes 5% Boot Freeze on Retail Data & UMD ISO — Drop-In Compatible with `v0.23.0` Format v3 / Save v12!):**
+  - **Bulk In-RAM `world_assets.pmap` + Boot `strings.ptxt` Cache:** Loads the entire sorted `world_assets.pmap` table in one single `fread()` and resolves boot strings directly from RAM (`0` per-line `fopen` storms during 4,096-line `dialogue.pdlg` + Doc Mitchell's House `cell_refs.pref` loading — eliminating the 5,000+ `sceIoOpen` boot stall that hung at 5% on PSP & PPSSPP!), plus a persistent post-boot `strings.ptxt` handle and single-open VFS + negative `.pmdl`/`.ptex` miss caches!
+  - **Absolute PSP Boot Path Derivation (`argv[0]` -> `ms0:/` / `disc0:/` / `ef0:/`) & Live Multi-Stage Boot Bar:** Resolves absolute device roots before relative `"data"` so background PSP Media Engine audio threads (`fnv_me_mp3` / `fnv_me_vox`) never fail with `SCE_KERNEL_ERROR_NOCWD` on Folder or ISO boot, and smoothly advances the boot progress bar across 8 visible stages (`5% → 18% → 34% → 50% → 66% → 82% → 92% → 100%`)!
 - **PSP-2000/3000 Hardware Ceiling Phase 1 (`engine_anim.c`, `engine_assets.c`, `engine_gfx.c`, `psp_vfpu_math.h`, `pipeline_main.c`, `esm_tool.c`):**
   - **GE Hardware 8-Bone Vertex Skinning:** Packs 36-byte `FnvPspHwSkinVertex` (`GU_WEIGHT_8BIT | GU_WEIGHTS(8)`, exact `128 == 1.0f` weight normalization) at load time and submits directly via `sceGuBoneMatrix(0..7)` + `sceGumDrawArray` — eliminating per-vertex CPU skinning & display-list vertex copies!
   - **All 4 GE Lights (`GU_LIGHT0..3`) + Retail ESM `LIGH` + `GU_SPECULAR`:** Extracts retail `LIGH` point lights into cell-indexed `cell_lights.plgt` and drives `GU_LIGHT0..3` (sun/moon, Pip-Boy flashlight, muzzle/explosion flashes, nearest flickering/pulsing retail lights) across `.pmdl` meshes, `TexNormVert` 1-pass baked `LAND` tiles, and specular water planes & metallic armor/robots!

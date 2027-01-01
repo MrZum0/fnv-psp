@@ -14,7 +14,7 @@ int main(void) {
     /* 1. Format v3 version & magic contracts */
     assert(FNVPSP_VERSION_MAJOR == 0);
     assert(FNVPSP_VERSION_MINOR == 23);
-    assert(FNVPSP_VERSION_PATCH == 0);
+    assert(FNVPSP_VERSION_PATCH == 1);
     assert(FNVPSP_FMT_VERSION == 3u);
 
     assert(FNVPSP_MAGIC_PLGT == 0x54474C50u); /* "PLGT" */

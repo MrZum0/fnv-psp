@@ -8,6 +8,9 @@
 #include <pspkernel.h>
 #include <malloc.h>
 #endif
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 
 /*
  * Streaming Asset, Retail Catalog & On-Disk Index Populator (v0.7.0):
@@ -60,15 +63,140 @@ int assets_resolve_file_path(const EngineState *s, const char *rel_path, char *o
     return -1;
 }
 
-/* Read one string by ID directly from data/strings.ptxt without loading whole table into RAM */
-static int read_ptxt_string_disk(const char *data_dir, uint32_t str_id, char *out, size_t out_sz) {
-    if (!data_dir || !data_dir[0] || !out || out_sz == 0 || str_id == UINT32_MAX) {
-        if (out && out_sz > 0) out[0] = '\0';
+static uint32_t g_assets_disk_opens = 0u;
+static uint32_t g_pmdl_probes = 0u;
+
+/* Boot-time zero-I/O strings.ptxt RAM view (active during engine_load_data_assets()) */
+static const uint8_t  *g_boot_ptxt_blob    = NULL;
+static const uint32_t *g_boot_ptxt_offsets = NULL;
+static uint32_t        g_boot_ptxt_count   = 0u;
+static uint32_t        g_boot_ptxt_blob_sz = 0u;
+
+/* Persistent post-boot strings.ptxt handle (avoids fopen/fclose storms during cell streaming!) */
+static FILE            *g_ptxt_fp = NULL;
+static FnvPspPtxtHeader g_ptxt_hdr;
+static char             g_ptxt_path[512];
+
+/* Negative miss caches for repeated missing .pmdl / .ptex lookups across 512 refs */
+#define MAX_PMDL_MISS_CACHE 256
+#define MAX_PTEX_MISS_CACHE 128
+static char g_pmdl_miss[MAX_PMDL_MISS_CACHE][96];
+static int  g_pmdl_miss_count = 0;
+static char g_ptex_miss[MAX_PTEX_MISS_CACHE][96];
+static int  g_ptex_miss_count = 0;
+
+uint32_t assets_get_disk_open_count(void) { return g_assets_disk_opens; }
+uint32_t assets_get_pmdl_probe_count(void) { return g_pmdl_probes; }
+void assets_reset_io_counters(void) { g_assets_disk_opens = 0u; g_pmdl_probes = 0u; }
+
+void assets_set_boot_ptxt_cache(const uint8_t *blob, const uint32_t *offsets,
+                                uint32_t count, uint32_t blob_sz) {
+    g_boot_ptxt_blob    = blob;
+    g_boot_ptxt_offsets = offsets;
+    g_boot_ptxt_count   = count;
+    g_boot_ptxt_blob_sz = blob_sz;
+}
+
+void assets_close_disk_handles(void) {
+    if (g_ptxt_fp) {
+        fclose(g_ptxt_fp);
+        g_ptxt_fp = NULL;
+    }
+    memset(&g_ptxt_hdr, 0, sizeof(g_ptxt_hdr));
+    g_ptxt_path[0] = '\0';
+    g_boot_ptxt_blob = NULL;
+    g_boot_ptxt_offsets = NULL;
+    g_boot_ptxt_count = 0u;
+    g_boot_ptxt_blob_sz = 0u;
+    g_pmdl_miss_count = 0;
+    g_ptex_miss_count = 0;
+}
+
+static int miss_cache_contains(char arr[][96], int count, const char *key) {
+    for (int i = 0; i < count; i++) {
+        if (strcmp(arr[i], key) == 0) return 1;
+    }
+    return 0;
+}
+
+static void miss_cache_insert(char arr[][96], int *count, int cap, const char *key) {
+    if (!key || !key[0] || *count >= cap) return;
+    if (miss_cache_contains(arr, *count, key)) return;
+    snprintf(arr[(*count)++], 96, "%.95s", key);
+}
+
+/* Single-open dual-root VFS helper: opens primary data_dir or sidecar_dir directly with 1 fopen! */
+static FILE *assets_open_resolved_file(const EngineState *s, const char *rel_path,
+                                       char *out_path, size_t out_sz) {
+    if (!s || !rel_path || !rel_path[0]) return NULL;
+    while (*rel_path == '/' || *rel_path == '\\') rel_path++;
+    const char *roots[2] = { s->data_dir, s->sidecar_dir };
+    char tmp[512];
+    for (int r = 0; r < 2; r++) {
+        if (!roots[r] || !roots[r][0]) continue;
+        snprintf(tmp, sizeof(tmp), "%.255s/%.250s", roots[r], rel_path);
+        FILE *fp = fopen(tmp, "rb");
+        if (fp) {
+            if (out_path && out_sz > 0) snprintf(out_path, out_sz, "%s", tmp);
+            return fp;
+        }
+    }
+    if (out_path && out_sz > 0) out_path[0] = '\0';
+    return NULL;
+}
+
+/* Read one string by ID: boot RAM cache -> persistent post-boot handle -> one-shot fallback */
+static int read_ptxt_string_cached(const EngineState *s, uint32_t str_id, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return -1;
+    out[0] = '\0';
+    if (!s || str_id == UINT32_MAX) return -1;
+
+    /* Fast path 1: Zero-I/O boot RAM strings.ptxt view */
+    if (g_boot_ptxt_blob && g_boot_ptxt_offsets && str_id < g_boot_ptxt_count) {
+        uint32_t off = g_boot_ptxt_offsets[str_id];
+        if (off < g_boot_ptxt_blob_sz) {
+            snprintf(out, out_sz, "%s", (const char *)(g_boot_ptxt_blob + off));
+            return (out[0] != '\0') ? 0 : -1;
+        }
         return -1;
     }
-    out[0] = '\0';
+
+    if (!s->data_dir[0]) return -1;
     char path[512];
-    snprintf(path, sizeof(path), "%s/strings.ptxt", data_dir);
+    snprintf(path, sizeof(path), "%s/strings.ptxt", s->data_dir);
+
+    /* Fast path 2: Persistent strings.ptxt handle when pmap_table is active (1 open per session!) */
+    if (s->pmap_table != NULL) {
+        if (!g_ptxt_fp || strcmp(g_ptxt_path, path) != 0) {
+            if (g_ptxt_fp) { fclose(g_ptxt_fp); g_ptxt_fp = NULL; }
+            g_assets_disk_opens++;
+            g_ptxt_fp = fopen(path, "rb");
+            if (!g_ptxt_fp) return -1;
+            if (fread(&g_ptxt_hdr, 1, sizeof(g_ptxt_hdr), g_ptxt_fp) != sizeof(g_ptxt_hdr) ||
+                g_ptxt_hdr.magic != FNVPSP_MAGIC_PTXT || g_ptxt_hdr.version != FNVPSP_FMT_VERSION) {
+                fclose(g_ptxt_fp);
+                g_ptxt_fp = NULL;
+                return -1;
+            }
+            snprintf(g_ptxt_path, sizeof(g_ptxt_path), "%s", path);
+        }
+        if (str_id >= g_ptxt_hdr.string_count) return -1;
+        long off_pos = (long)sizeof(FnvPspPtxtHeader) + (long)str_id * (long)sizeof(uint32_t);
+        uint32_t str_off = 0u;
+        if (fseek(g_ptxt_fp, off_pos, SEEK_SET) != 0 ||
+            fread(&str_off, sizeof(uint32_t), 1, g_ptxt_fp) != 1 ||
+            str_off >= g_ptxt_hdr.blob_size) {
+            return -1;
+        }
+        long blob_base = (long)sizeof(FnvPspPtxtHeader) + (long)g_ptxt_hdr.string_count * (long)sizeof(uint32_t);
+        if (fseek(g_ptxt_fp, blob_base + (long)str_off, SEEK_SET) != 0) return -1;
+        size_t n = fread(out, 1, out_sz - 1, g_ptxt_fp);
+        out[n] = '\0';
+        return (out[0] != '\0') ? 0 : -1;
+    }
+
+    /* Fallback path: standalone one-shot read for unit tests without engine_load_data_assets() */
+    g_assets_disk_opens++;
     FILE *fp = fopen(path, "rb");
     if (!fp) return -1;
 
@@ -124,37 +252,61 @@ int assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntr
         *out = *ram;
         return 0;
     }
-    if (!s->data_dir[0] || s->manifest.pmap_count <= (uint32_t)s->asset_map_count) {
-        return -1;
-    }
 
-    char path[512];
-    snprintf(path, sizeof(path), "%s/world_assets.pmap", s->data_dir);
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return -1;
-
-    FnvPspPmapHeader mh;
-    if (fread(&mh, 1, sizeof(mh), fp) != sizeof(mh) ||
-        mh.magic != FNVPSP_MAGIC_PMAP || mh.version != FNVPSP_FMT_VERSION ||
-        mh.entry_count == 0) {
-        fclose(fp);
-        return -1;
-    }
-
-    uint32_t lo = 0, hi = mh.entry_count;
     FnvPspAssetMapEntry found;
     int hit = 0;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2u;
-        long pos = (long)sizeof(FnvPspPmapHeader) + (long)mid * (long)sizeof(FnvPspAssetMapEntry);
-        if (fseek(fp, pos, SEEK_SET) != 0) break;
-        if (fread(&found, sizeof(found), 1, fp) != 1) break;
-        if (found.form_id == form_id) { hit = 1; break; }
-        if (found.form_id < form_id) lo = mid + 1u;
-        else hi = mid;
+
+    /* Fast path: O(log N) binary search over full in-RAM sorted world_assets.pmap (ZERO disk I/O!) */
+    if (s->pmap_table != NULL && s->pmap_table_count > 0u) {
+        uint32_t lo = 0u, hi = s->pmap_table_count;
+        while (lo < hi) {
+            uint32_t mid = lo + ((hi - lo) >> 1);
+            uint32_t fid = s->pmap_table[mid].form_id;
+            if (fid == form_id) {
+                found = s->pmap_table[mid];
+                hit = 1;
+                break;
+            }
+            if (fid < form_id) lo = mid + 1u;
+            else hi = mid;
+        }
+        /* If the full file fit in pmap_table, a miss here is definitive — NEVER hit disk! */
+        if (!hit && s->manifest.pmap_count <= s->pmap_table_count) {
+            return -1;
+        }
     }
-    fclose(fp);
-    if (!hit) return -1;
+
+    if (!hit) {
+        if (!s->data_dir[0] || s->manifest.pmap_count <= (uint32_t)s->asset_map_count) {
+            return -1;
+        }
+        char path[512];
+        snprintf(path, sizeof(path), "%s/world_assets.pmap", s->data_dir);
+        g_assets_disk_opens++;
+        FILE *fp = fopen(path, "rb");
+        if (!fp) return -1;
+
+        FnvPspPmapHeader mh;
+        if (fread(&mh, 1, sizeof(mh), fp) != sizeof(mh) ||
+            mh.magic != FNVPSP_MAGIC_PMAP || mh.version != FNVPSP_FMT_VERSION ||
+            mh.entry_count == 0) {
+            fclose(fp);
+            return -1;
+        }
+
+        uint32_t lo = 0, hi = mh.entry_count;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2u;
+            long pos = (long)sizeof(FnvPspPmapHeader) + (long)mid * (long)sizeof(FnvPspAssetMapEntry);
+            if (fseek(fp, pos, SEEK_SET) != 0) break;
+            if (fread(&found, sizeof(found), 1, fp) != 1) break;
+            if (found.form_id == form_id) { hit = 1; break; }
+            if (found.form_id < form_id) lo = mid + 1u;
+            else hi = mid;
+        }
+        fclose(fp);
+        if (!hit) return -1;
+    }
 
     memset(out, 0, sizeof(*out));
     out->form_id = found.form_id;
@@ -166,12 +318,12 @@ int assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntr
     out->race_form_id = found.race_form_id;
     out->voice_type_id = found.voice_type_id;
     out->flags = found.flags;
-    read_ptxt_string_disk(s->data_dir, found.name_str_id, out->name, sizeof(out->name));
-    read_ptxt_string_disk(s->data_dir, found.model_str_id, out->model_path, sizeof(out->model_path));
-    read_ptxt_string_disk(s->data_dir, found.txst_diffuse_str_id, out->txst_diffuse_path, sizeof(out->txst_diffuse_path));
-    read_ptxt_string_disk(s->data_dir, found.head_str_id, out->head_path, sizeof(out->head_path));
-    read_ptxt_string_disk(s->data_dir, found.hair_str_id, out->hair_path, sizeof(out->hair_path));
-    read_ptxt_string_disk(s->data_dir, found.hat_str_id, out->hat_path, sizeof(out->hat_path));
+    read_ptxt_string_cached(s, found.name_str_id, out->name, sizeof(out->name));
+    read_ptxt_string_cached(s, found.model_str_id, out->model_path, sizeof(out->model_path));
+    read_ptxt_string_cached(s, found.txst_diffuse_str_id, out->txst_diffuse_path, sizeof(out->txst_diffuse_path));
+    read_ptxt_string_cached(s, found.head_str_id, out->head_path, sizeof(out->head_path));
+    read_ptxt_string_cached(s, found.hair_str_id, out->hair_path, sizeof(out->hair_path));
+    read_ptxt_string_cached(s, found.hat_str_id, out->hat_path, sizeof(out->hat_path));
     return 0;
 }
 
@@ -181,9 +333,7 @@ int assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntr
  */
 int assets_lookup_door_disk(const EngineState *s, uint32_t src_ref_form_id, RetailDoorRam *out) {
     if (!s || !out || src_ref_form_id == 0u || !s->data_dir[0]) return -1;
-    char path[512];
-    if (assets_resolve_file_path(s, "world_doors.pdr", path, sizeof(path)) != 0) return -1;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = assets_open_resolved_file(s, "world_doors.pdr", NULL, 0);
     if (!fp) return -1;
     FnvPspPdrHeader dh;
     if (fread(&dh, 1, sizeof(dh), fp) != sizeof(dh) ||
@@ -215,7 +365,7 @@ int assets_lookup_door_disk(const EngineState *s, uint32_t src_ref_form_id, Reta
     memcpy(out->dst_pos, found.dst_pos, sizeof(out->dst_pos));
     out->dst_yaw = found.dst_yaw;
     out->dst_is_interior = found.dst_is_interior ? 1u : 0u;
-    if (read_ptxt_string_disk(s->data_dir, found.dst_name_str_id, out->dst_name, sizeof(out->dst_name)) != 0 ||
+    if (read_ptxt_string_cached(s, found.dst_name_str_id, out->dst_name, sizeof(out->dst_name)) != 0 ||
         !out->dst_name[0]) {
         snprintf(out->dst_name, sizeof(out->dst_name), "%s",
                  out->dst_is_interior ? "Mojave Interior" : "Mojave Wasteland");
@@ -226,9 +376,7 @@ int assets_lookup_door_disk(const EngineState *s, uint32_t src_ref_form_id, Reta
 /* O(log N) lookup in v2 cell_refs.pref FnvPspCellSpan[] directory by cell_form_id */
 int assets_find_cell_span_disk(const EngineState *s, uint32_t cell_form_id, FnvPspCellSpan *out_span) {
     if (!s || !out_span || cell_form_id == 0u || !s->data_dir[0]) return -1;
-    char path[512];
-    if (assets_resolve_file_path(s, "cell_refs.pref", path, sizeof(path)) != 0) return -1;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = assets_open_resolved_file(s, "cell_refs.pref", NULL, 0);
     if (!fp) return -1;
     FnvPspPrefHeader rh;
     if (fread(&rh, 1, sizeof(rh), fp) != sizeof(rh) ||
@@ -257,9 +405,7 @@ int assets_find_cell_span_disk(const EngineState *s, uint32_t cell_form_id, FnvP
 int assets_find_exterior_cell_span(const EngineState *s, uint32_t world_form_id, int gx, int gy,
                                    FnvPspCellSpan *out_span) {
     if (!s || !out_span || world_form_id == 0u || !s->data_dir[0]) return -1;
-    char path[512];
-    if (assets_resolve_file_path(s, "cell_refs.pref", path, sizeof(path)) != 0) return -1;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = assets_open_resolved_file(s, "cell_refs.pref", NULL, 0);
     if (!fp) return -1;
     FnvPspPrefHeader rh;
     if (fread(&rh, 1, sizeof(rh), fp) != sizeof(rh) ||
@@ -287,9 +433,7 @@ int assets_find_exterior_cell_span(const EngineState *s, uint32_t world_form_id,
 int assets_read_cell_span_refs(const EngineState *s, const FnvPspCellSpan *span,
                                FnvPspCellRef *out_refs, int max_refs) {
     if (!s || !span || !out_refs || max_refs <= 0 || span->ref_count == 0u) return 0;
-    char path[512];
-    if (assets_resolve_file_path(s, "cell_refs.pref", path, sizeof(path)) != 0) return 0;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = assets_open_resolved_file(s, "cell_refs.pref", NULL, 0);
     if (!fp) return 0;
     FnvPspPrefHeader rh;
     if (fread(&rh, 1, sizeof(rh), fp) != sizeof(rh) ||
@@ -323,9 +467,7 @@ int assets_resolve_land_tile_path(const EngineState *s, uint32_t world_form_id, 
 int assets_load_cell_lights_disk(EngineState *s, uint32_t world_form_id, uint32_t cell_form_id) {
     if (!s) return 0;
     s->cell_light_count = 0;
-    char p[512];
-    if (assets_resolve_file_path(s, "cell_lights.plgt", p, sizeof(p)) != 0) return 0;
-    FILE *fp = fopen(p, "rb");
+    FILE *fp = assets_open_resolved_file(s, "cell_lights.plgt", NULL, 0);
     if (!fp) return 0;
     FnvPspPlgtHeader hdr;
     if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
@@ -370,9 +512,7 @@ int assets_load_exterior_lights_disk(EngineState *s, uint32_t world_form_id, int
     if (!s) return 0;
     s->cell_light_count = 0;
     if (world_form_id == 0u) return 0;
-    char p[512];
-    if (assets_resolve_file_path(s, "cell_lights.plgt", p, sizeof(p)) != 0) return 0;
-    FILE *fp = fopen(p, "rb");
+    FILE *fp = assets_open_resolved_file(s, "cell_lights.plgt", NULL, 0);
     if (!fp) return 0;
     FnvPspPlgtHeader hdr;
     if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
@@ -413,9 +553,7 @@ int assets_load_lod_entries_disk(EngineState *s, uint32_t world_form_id) {
     s->lod_chunk_count = 0;
     for (int k = 0; k < MAX_LOD_CHUNKS; k++) s->lod_model_slots[k] = -1;
     if (world_form_id == 0u) return 0;
-    char p[512];
-    if (assets_resolve_file_path(s, "lod_index.plod", p, sizeof(p)) != 0) return 0;
-    FILE *fp = fopen(p, "rb");
+    FILE *fp = assets_open_resolved_file(s, "lod_index.plod", NULL, 0);
     if (!fp) return 0;
     FnvPspPlodHeader hdr;
     if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
@@ -677,9 +815,7 @@ int loot_resolve_container_disk(EngineState *s, uint32_t cont_form_id, uint32_t 
                                 char *out_summary, size_t out_sz) {
     if (out_summary && out_sz > 0) out_summary[0] = '\0';
     if (!s || cont_form_id == 0u) return -1;
-    char p[512];
-    if (assets_resolve_file_path(s, "world_loot.plut", p, sizeof(p)) != 0) return -1;
-    FILE *fp = fopen(p, "rb");
+    FILE *fp = assets_open_resolved_file(s, "world_loot.plut", NULL, 0);
     if (!fp) return -1;
     FnvPspPlutHeader hdr;
     if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
@@ -802,30 +938,51 @@ static int tex_is_non_western_surface(const char *rel) {
            str_contains_ci(rel, "gore") || str_contains_ci(rel, "nuka");
 }
 
+static int assets_load_ptex_fp(FILE *fp, FnvPspTexHeader *out_hdr, uint8_t **out_data) {
+    if (!fp || !out_hdr || !out_data) return -1;
+    if (fread(out_hdr, 1, sizeof(*out_hdr), fp) != sizeof(*out_hdr)) return -1;
+    if (out_hdr->magic != FNVPSP_MAGIC_PTEX || out_hdr->version != FNVPSP_FMT_VERSION ||
+        out_hdr->data_size == 0 || out_hdr->data_size > 2u * 1024u * 1024u) {
+        return -1;
+    }
+    uint8_t *buf = (uint8_t *)malloc(out_hdr->data_size);
+    if (!buf) return -1;
+    if (fread(buf, 1, out_hdr->data_size, fp) != out_hdr->data_size) {
+        free(buf);
+        return -1;
+    }
+    *out_data = buf;
+    return 0;
+}
+
 /* quality_mode: 0=any, 1=warm sand ground, 2=warm western wood, 3=warm desert rock,
  * 4=warm neutral plaster/adobe (NO Vault green!), 5=warm interior hardwood floor, 6=neutral corrugated roof */
 static int upload_ptex_rel_checked(EngineState *s, const char *rel_path, const char *tag, int quality_mode) {
     if (!rel_path || !rel_path[0] || !s->data_dir[0]) return -1;
-    char low[256], tp[640];
+    char low[256];
     str_lower_copy(rel_path, low, sizeof(low));
+    if (miss_cache_contains(g_ptex_miss, g_ptex_miss_count, low)) return -1;
 
     FnvPspTexHeader th;
     uint8_t *px = NULL;
     int ok = 0;
-    if (assets_resolve_file_path(s, low, tp, sizeof(tp)) == 0) {
-        ok = (assets_load_ptex_file(tp, &th, &px) == 0);
-    }
-    if (!ok && strncmp(low, "textures/", 9) != 0) {
+    FILE *fp = assets_open_resolved_file(s, low, NULL, 0);
+    if (!fp && strncmp(low, "textures/", 9) != 0) {
         char pref[280];
         snprintf(pref, sizeof(pref), "textures/%.255s", low);
-        if (assets_resolve_file_path(s, pref, tp, sizeof(tp)) == 0) {
-            ok = (assets_load_ptex_file(tp, &th, &px) == 0);
-        }
+        fp = assets_open_resolved_file(s, pref, NULL, 0);
     }
-    if (!ok && assets_resolve_file_path(s, rel_path, tp, sizeof(tp)) == 0) {
-        ok = (assets_load_ptex_file(tp, &th, &px) == 0);
+    if (!fp && strcmp(low, rel_path) != 0) {
+        fp = assets_open_resolved_file(s, rel_path, NULL, 0);
     }
-    if (!ok) return -1;
+    if (fp) {
+        ok = (assets_load_ptex_fp(fp, &th, &px) == 0);
+        fclose(fp);
+    }
+    if (!ok) {
+        miss_cache_insert(g_ptex_miss, &g_ptex_miss_count, MAX_PTEX_MISS_CACHE, low);
+        return -1;
+    }
 
     if (quality_mode > 0) {
         int ar = 0, ag = 0, ab = 0;
@@ -971,6 +1128,8 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
             return i;
         }
     }
+    if (miss_cache_contains(g_pmdl_miss, g_pmdl_miss_count, low)) return -1;
+
     int slot = -1;
     if (s->model_count < MAX_LOADED_MODELS) {
         slot = s->model_count;
@@ -988,22 +1147,21 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         if (slot < 0) return -1;
     }
 
-    char full[512];
     FILE *fp = NULL;
-    if (assets_resolve_file_path(s, low, full, sizeof(full)) == 0) {
-        fp = fopen(full, "rb");
-    }
+    g_pmdl_probes++;
+    fp = assets_open_resolved_file(s, low, NULL, 0);
     if (!fp && strncmp(low, "meshes/", 7) != 0) {
         char pref[160];
         snprintf(pref, sizeof(pref), "meshes/%.127s", low);
-        if (assets_resolve_file_path(s, pref, full, sizeof(full)) == 0) {
-            fp = fopen(full, "rb");
-        }
+        fp = assets_open_resolved_file(s, pref, NULL, 0);
     }
-    if (!fp && assets_resolve_file_path(s, rel_path, full, sizeof(full)) == 0) {
-        fp = fopen(full, "rb");
+    if (!fp && strcmp(low, rel_path) != 0) {
+        fp = assets_open_resolved_file(s, rel_path, NULL, 0);
     }
-    if (!fp) return -1;
+    if (!fp) {
+        miss_cache_insert(g_pmdl_miss, &g_pmdl_miss_count, MAX_PMDL_MISS_CACHE, low);
+        return -1;
+    }
 
     FnvPspModelHeader mh;
     if (fread(&mh, 1, sizeof(mh), fp) != sizeof(mh) ||
@@ -2625,11 +2783,13 @@ static int load_ui_sprite_candidates(EngineState *s, UiSpriteSlot *dst,
     static int s_host_ui_slot = 100;
 #endif
     for (int i = 0; i < count; i++) {
-        char full[512];
-        if (assets_resolve_file_path(s, paths[i], full, sizeof(full)) != 0) continue;
+        FILE *fp = assets_open_resolved_file(s, paths[i], NULL, 0);
+        if (!fp) continue;
         FnvPspTexHeader th;
         uint8_t *px = NULL;
-        if (assets_load_ptex_file(full, &th, &px) != 0) continue;
+        int ok = (assets_load_ptex_fp(fp, &th, &px) == 0);
+        fclose(fp);
+        if (!ok) continue;
         int slot = -1;
 #ifdef TARGET_PSP
         slot = engine_gfx_upload_ptex_lru(tag ? tag : paths[i], &th, px);

@@ -87,14 +87,13 @@ void audio_set_sidecar_dir(const char *sidecar_dir) {
 
 static void audio_resolve_path(const char *rel, char *out, size_t out_sz) {
     snprintf(out, out_sz, "%.255s/%.220s", g_data_dir, rel);
+    if (!g_sidecar_dir[0]) return;
     FILE *fp = fopen(out, "rb");
     if (fp) { fclose(fp); return; }
-    if (g_sidecar_dir[0]) {
-        char alt[512];
-        snprintf(alt, sizeof(alt), "%.255s/%.220s", g_sidecar_dir, rel);
-        FILE *fp2 = fopen(alt, "rb");
-        if (fp2) { fclose(fp2); snprintf(out, out_sz, "%s", alt); return; }
-    }
+    char alt[512];
+    snprintf(alt, sizeof(alt), "%.255s/%.220s", g_sidecar_dir, rel);
+    FILE *fp2 = fopen(alt, "rb");
+    if (fp2) { fclose(fp2); snprintf(out, out_sz, "%s", alt); return; }
 }
 static char      g_rnv_list[MAX_PLAYLIST_ITEMS][128];
 static int       g_rnv_count = 0;
@@ -1127,7 +1126,7 @@ static void me_play_music_file_psp(const char *full, const char *label_override,
                                    int st, int ctx_snap,
                                    int *src_reserved, int *src_sr, int *src_samples, int *src_ch) {
     SceUID fd = sceIoOpen(full, PSP_O_RDONLY, 0777);
-    if (fd < 0) { sceKernelDelayThread(15000); return; }
+    if (fd < 0) { sceKernelDelayThread(250000); return; }
     SceOff fsize = sceIoLseek(fd, 0, PSP_SEEK_END);
     int is_m2 = 0;
     SceOff sync = mp3_find_mpeg1_sync(fd, fsize, &is_m2);

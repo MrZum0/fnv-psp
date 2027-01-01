@@ -9,7 +9,7 @@
 #include <psputility_avmodules.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 22);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 23);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048); /* Leave 2 MB headroom for PSP Media Engine AV PRX modules (62 MB user heap!) */
 
@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
 
     static EngineState g_state;
     engine_init_defaults(&g_state);
+    engine_set_boot_argv0(&g_state, (argc > 0 && argv) ? argv[0] : NULL);
     engine_audio_init();
     engine_boot_sequence(&g_state, NULL);
     engine_apply_cpu_clock(g_state.cfg_clock_222);

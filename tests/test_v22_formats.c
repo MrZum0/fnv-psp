@@ -9,7 +9,7 @@
 int main(void) {
     assert(FNVPSP_VERSION_MAJOR == 0);
     assert(FNVPSP_VERSION_MINOR == 23);
-    assert(FNVPSP_VERSION_PATCH == 0);
+    assert(FNVPSP_VERSION_PATCH == 1);
     assert(FNVPSP_FMT_VERSION == 3u);
     assert(FNVPSP_MAX_SUBMESHES == 16u);
     assert(sizeof(FnvPspVertex) == 28u);

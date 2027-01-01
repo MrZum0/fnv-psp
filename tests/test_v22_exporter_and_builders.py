@@ -107,7 +107,7 @@ def test_builders_docs_and_ci_contracts() -> None:
     # Preserve user's personal note verbatim!
     assert "Thanks to everyone who's been taking a look at this project" in readme
     assert "I don't think this project will be completed before March/April, at the earliest." in readme
-    assert "v0.23.0" in readme
+    assert "v0.23.1" in readme
     for ver in ("v0.23.0", "v0.24.0", "v0.25.0", "v1.0.0"):
         assert ver in readme, f"README.md missing hardware-ceiling roadmap entry {ver}"
 
@@ -119,7 +119,7 @@ def test_builders_docs_and_ci_contracts() -> None:
     swift_src = "\n".join(
         p.read_text(encoding="utf-8") for p in sorted((ROOT / "macos_app" / "Sources").glob("*.swift"))
     )
-    assert "v0.23.0" in swift_src, "macOS SwiftUI app must display v0.23.0"
+    assert "v0.23.1" in swift_src, "macOS SwiftUI app must display v0.23.1"
     assert "Next (v0.22.0)" not in swift_src, "macOS SwiftUI app has stale Next (v0.22.0) roadmap row!"
     for ver in ("v0.23.0", "v0.24.0", "v0.25.0", "v1.0.0"):
         assert ver in swift_src, f"ContentView.swift missing synced roadmap entry {ver}"
@@ -129,7 +129,7 @@ def test_builders_docs_and_ci_contracts() -> None:
 
     # Cross-platform Tkinter builder contracts (Windows + Linux)
     tk_src = (ROOT / "desktop_builder" / "fnv_psp_builder.py").read_text(encoding="utf-8")
-    assert 'VERSION = "0.23.0"' in tk_src
+    assert 'VERSION = "0.23.1"' in tk_src
     assert "[v0.22.0] Retail FaceGen" not in tk_src, "Tkinter app has stale [v0.22.0] Retail FaceGen roadmap row!"
     for ver in ("v0.23.0", "v0.24.0", "v0.25.0", "v1.0.0"):
         assert ver in tk_src, f"fnv_psp_builder.py missing synced roadmap entry {ver}"
@@ -146,10 +146,10 @@ def test_builders_docs_and_ci_contracts() -> None:
         "scripts/make_controls_guide_pdf.py",
     ]:
         txt = (ROOT / rel).read_text(encoding="utf-8")
-        assert "0.23.0" in txt, f"{rel} still missing 0.23.0 version bump"
+        assert "0.23.1" in txt, f"{rel} still missing 0.23.1 version bump"
 
     pdf_bytes = (ROOT / "docs" / "FNV_PSP_Controls_Guide.pdf").read_bytes()
-    assert b"v0.23.0" in pdf_bytes, "docs/FNV_PSP_Controls_Guide.pdf must be regenerated for v0.23.0"
+    assert b"v0.23.1" in pdf_bytes, "docs/FNV_PSP_Controls_Guide.pdf must be regenerated for v0.23.1"
 
     # CI workflow wires all v0.22.0 & v0.23.0 C, Rust & Python test suites
     ci = (ROOT / ".github" / "workflows" / "build-cross-platform.yml").read_text(encoding="utf-8")
@@ -166,6 +166,7 @@ def test_builders_docs_and_ci_contracts() -> None:
         "test_v23_hw_gfx.c",
         "test_v23_loot_chems_mines.c",
         "test_v23_combat_comp_ctda.c",
+        "test_v23_boot_perf.c",
         "test_v22_exporter_and_builders.py",
         "test_engine_and_pipeline.c",
     ]:
