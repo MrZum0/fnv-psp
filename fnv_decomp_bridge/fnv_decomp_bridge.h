@@ -1,309 +1,319 @@
 #ifndef FNV_DECOMP_BRIDGE_H
 #define FNV_DECOMP_BRIDGE_H
 
-#include "fnvpsp_v2.h"
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* ============================================================================
- * momusdigital/fnv_decomp Compatible FormID Game-Logic ABI Bridge (v2)
- * Clean-slate FormID-driven RPG, Combat, V.A.T.S., Companion, World Memory &
- * Save v2 contracts shared between psp_engine, psp_rust_core, and host tests.
- * ============================================================================ */
+/*
+ * Hybrid Architecture Bridge (v0.4.0): momusdigital/fnv_decomp <-> New PSP Engine
+ *
+ * Isolates portable Fallout: New Vegas game logic cleanly from PSP hardware:
+ *  - S.P.E.C.I.A.L., Skills, Perks, Leveling & Skill-Point Allocation
+ *  - Limb Condition (6 body parts), Radiation (RAD), Stimpak / RadAway / Doctor's Bag
+ *  - Faction Reputation (Fame / Infamy & authentic FNV Reputation Titles)
+ *  - Weapon Condition (CND), Repair, Ammo pools, Barter pricing
+ *  - V.A.T.S. AP & Hit-Chance, DT/DR with New Vegas 20% minimum damage floor
+ */
 
-/* Canonical Fallout: New Vegas retail FormIDs (used for default starts & checks) */
-#define FNV2_FORM_CELL_DOC_MITCHELL 0x00104C1Au
-#define FNV2_FORM_CELL_GOODSPRINGS  0x000DA726u
-#define FNV2_FORM_WORLD_MOJAVE      0x000DA726u
-#define FNV2_FORM_VAULT21_SUIT      0x00127C6Bu
-#define FNV2_FORM_9MM_PISTOL        0x000E3778u
-#define FNV2_FORM_NPC_DOC_MITCHELL  0x00104C0Cu
-#define FNV2_FORM_NPC_USANAGI       0x0012224Fu
-#define FNV2_FORM_NPC_SUNNY_SMILES  0x00104E85u
-#define FNV2_FORM_NPC_VICTOR        0x00104E93u
-#define FNV2_FORM_NPC_BENNY         0x0010C6F1u
-#define FNV2_FORM_NPC_CAESAR        0x00121139u
+#define FNV_MAX_INVENTORY 28
+#define FNV_FACTION_COUNT 7
+#define FNV_PERK_COUNT    16
+#define FNV_IMPLANT_COUNT 9
+#define FNV_TRAIT_COUNT   8
+#define FNV_SKILL_COUNT   13
+#define FNV_ARMOR_COUNT   12
+#define FNV_HELM_COUNT    5
 
-/* S.P.E.C.I.A.L. indices */
-enum {
-    FNV2_STAT_STR = 0, FNV2_STAT_PER = 1, FNV2_STAT_END = 2,
-    FNV2_STAT_CHR = 3, FNV2_STAT_INT = 4, FNV2_STAT_AGL = 5,
-    FNV2_STAT_LCK = 6, FNV2_STAT_COUNT = 7
-};
+/* 3-Slot Weapon Modification Bitmask (v0.13.0) */
+#define FNV_WMOD_SCOPE    (1u << 0) /* Optics/Scope: +25% range, +6% crit */
+#define FNV_WMOD_EXTMAG   (1u << 1) /* Extended Mag / Heavy Frame: +50% clip */
+#define FNV_WMOD_BARREL   (1u << 2) /* Silencer / Rifled Barrel / Splitter: +20% DMG + silent sneak */
 
-/* All 13 Fallout: New Vegas skills */
-enum {
-    FNV2_SKILL_BARTER = 0, FNV2_SKILL_ENERGY = 1, FNV2_SKILL_EXPLOSIVES = 2,
-    FNV2_SKILL_GUNS = 3, FNV2_SKILL_LOCKPICK = 4, FNV2_SKILL_MEDICINE = 5,
-    FNV2_SKILL_MELEE = 6, FNV2_SKILL_REPAIR = 7, FNV2_SKILL_SCIENCE = 8,
-    FNV2_SKILL_SNEAK = 9, FNV2_SKILL_SPEECH = 10, FNV2_SKILL_SURVIVAL = 11,
-    FNV2_SKILL_UNARMED = 12, FNV2_SKILL_COUNT = 13
-};
+typedef enum FnvWeaponClass {
+    FNV_WCLASS_GUN       = 0,
+    FNV_WCLASS_ENERGY    = 1,
+    FNV_WCLASS_MELEE     = 2,
+    FNV_WCLASS_UNARMED   = 3,
+    FNV_WCLASS_EXPLOSIVE = 4
+} FnvWeaponClass;
 
-/* 16 Core Perks (bit indices into perk_mask) */
-enum {
-    FNV2_PERK_CONFIRMED_BACHELOR = 0,
-    FNV2_PERK_RAPID_RELOAD       = 1,
-    FNV2_PERK_EDUCATED           = 2,
-    FNV2_PERK_BLOODY_MESS        = 3,
-    FNV2_PERK_TOUGHNESS          = 4,
-    FNV2_PERK_COMMANDO           = 5,
-    FNV2_PERK_SNIPER             = 6,
-    FNV2_PERK_ACTION_BOY         = 7,
-    FNV2_PERK_JURY_RIGGING       = 8,
-    FNV2_PERK_GRIM_REAPER        = 9,
-    FNV2_PERK_BETTER_CRITICALS   = 10,
-    FNV2_PERK_ADAMANTIUM         = 11,
-    FNV2_PERK_CHEMIST            = 12,
-    FNV2_PERK_RAD_CHILD          = 13,
-    FNV2_PERK_SILENT_RUNNING     = 14,
-    FNV2_PERK_POWER_ARMOR_TRAIN  = 15,
-    FNV2_PERK_COUNT              = 16
-};
+typedef enum FnvTraitId {
+    FNV_TRAIT_WILD_WASTELAND    = 0, /* Unlocks quirky Mojave events & encounters */
+    FNV_TRAIT_BUILT_TO_DESTROY  = 1, /* +3% Crit Chance, +15% faster weapon wear */
+    FNV_TRAIT_TRIGGER_DISC      = 2, /* +20% V.A.T.S. accuracy, -20% fire rate */
+    FNV_TRAIT_FAST_SHOT         = 3, /* +20% fire rate, -20% V.A.T.S. accuracy */
+    FNV_TRAIT_GOOD_NATURED      = 4, /* +5 non-combat skills, -5 combat skills */
+    FNV_TRAIT_FOUR_EYES         = 5, /* +2 PER with headgear, -1 PER without */
+    FNV_TRAIT_KAMIKAZE          = 6, /* +10 Max AP, -2 DT */
+    FNV_TRAIT_SKILLED           = 7  /* +5 to all 13 skills, -10% XP gain */
+} FnvTraitId;
 
-/* 9 Canonical New Vegas Medical Clinic Implants (Endurance-capped!) */
-enum {
-    FNV2_IMPLANT_STR      = 0,
-    FNV2_IMPLANT_PER      = 1,
-    FNV2_IMPLANT_END      = 2,
-    FNV2_IMPLANT_CHR      = 3,
-    FNV2_IMPLANT_INT      = 4,
-    FNV2_IMPLANT_AGL      = 5,
-    FNV2_IMPLANT_LCK      = 6,
-    FNV2_IMPLANT_SUBDERM  = 7, /* +4 DT */
-    FNV2_IMPLANT_MONOCYTE = 8, /* Slow HP regen */
-    FNV2_IMPLANT_COUNT    = 9
-};
+typedef enum FnvBodyPart {
+    FNV_PART_TORSO = 0,
+    FNV_PART_HEAD  = 1,
+    FNV_PART_L_ARM = 2,
+    FNV_PART_R_ARM = 3,
+    FNV_PART_L_LEG = 4,
+    FNV_PART_R_LEG = 5,
+    FNV_PART_COUNT = 6
+} FnvBodyPart;
 
-/* Ammo subtypes */
-enum {
-    FNV2_AMMO_STD = 0, /* 1.0x dmg, 0 DT mod */
-    FNV2_AMMO_HP  = 1, /* 1.75x dmg, 3x target DT */
-    FNV2_AMMO_AP  = 2, /* 0.95x dmg, -15 target DT */
-    FNV2_AMMO_OC  = 3, /* 1.25x dmg, -2 DT */
-    FNV2_AMMO_MC  = 4, /* 1.50x dmg, -5 DT */
-    FNV2_AMMO_COUNT = 5
-};
+typedef enum FnvFactionId {
+    FNV_FAC_GOODSPRINGS   = 0,
+    FNV_FAC_POWDERGANGERS = 1,
+    FNV_FAC_NCR           = 2,
+    FNV_FAC_LEGION        = 3,
+    FNV_FAC_STRIP         = 4,
+    FNV_FAC_BOOMERS       = 5,
+    FNV_FAC_KHANS         = 6
+} FnvFactionId;
 
-/* V.A.T.S. target limbs */
-enum {
-    FNV2_LIMB_HEAD  = 0,
-    FNV2_LIMB_TORSO = 1,
-    FNV2_LIMB_LARMS = 2,
-    FNV2_LIMB_RARMS = 3,
-    FNV2_LIMB_LEGS  = 4,
-    FNV2_LIMB_COUNT = 5
-};
+typedef enum FnvPerkId {
+    FNV_PERK_TOUGHNESS            = 0,  /* +3 DT */
+    FNV_PERK_ACTION_BOY           = 1,  /* +15 Max AP */
+    FNV_PERK_BLOODY_MESS          = 2,  /* +5% All Damage */
+    FNV_PERK_SWIFT_LEARNER        = 3,  /* +10% XP */
+    FNV_PERK_COMMANDO             = 4,  /* +20% V.A.T.S. accuracy */
+    FNV_PERK_RAPID_RELOAD         = 5,  /* -25% reload time */
+    FNV_PERK_EDUCATED             = 6,  /* +2 Skill Points per level */
+    FNV_PERK_CONFIRMED            = 7,  /* +10% damage vs humanoids */
+    FNV_PERK_JURY_RIGGING         = 8,  /* Half repair cap cost + +35% bonus CND restored */
+    FNV_PERK_GRIM_REAPERS_SPRINT  = 9,  /* +20 AP restored on every V.A.T.S. kill */
+    FNV_PERK_BETTER_CRITICALS     = 10, /* +50% Critical Hit damage */
+    FNV_PERK_ADAMANTIUM_SKELETON  = 11, /* -50% incoming limb damage */
+    FNV_PERK_CHEMIST              = 12, /* +100% Stimpak / Hardcore chem effectiveness */
+    FNV_PERK_RAD_CHILD            = 13, /* Passive HP regeneration when irradiated (RAD >= 200) */
+    FNV_PERK_SILENT_RUNNING       = 14, /* Full movement speed while sneaking & harder to spot */
+    FNV_PERK_POWER_ARMOR_TRAINING = 15  /* Unlocks full T-45d / Remnants Power Armor (+4 DT, +2 STR) */
+} FnvPerkId;
 
-/* 8 Iconic Companions */
-enum {
-    FNV2_COMP_EDE     = 0,
-    FNV2_COMP_REX     = 1,
-    FNV2_COMP_BOONE   = 2,
-    FNV2_COMP_CASS    = 3,
-    FNV2_COMP_VERONICA= 4,
-    FNV2_COMP_ARCADE  = 5,
-    FNV2_COMP_RAUL    = 6,
-    FNV2_COMP_LILY    = 7,
-    FNV2_COMP_COUNT   = 8
-};
+/* New Vegas Medical Clinic (Dr. Usanagi) 9 Canonical Implants (capped by Endurance!) */
+typedef enum FnvImplantId {
+    FNV_IMPLANT_STR      = 0, /* Hypertrophy Accelerator (+1 STR, 4000 caps) */
+    FNV_IMPLANT_PER      = 1, /* Optics Enhancer (+1 PER, 4000 caps) */
+    FNV_IMPLANT_END      = 2, /* Nociception Regulator (+1 END, 4000 caps) */
+    FNV_IMPLANT_CHA      = 3, /* Empathy Synthesizer (+1 CHA, 4000 caps) */
+    FNV_IMPLANT_INT      = 4, /* Logic Co-Processor (+1 INT, 4000 caps) */
+    FNV_IMPLANT_AGI      = 5, /* Reflex Booster (+1 AGI, 4000 caps) */
+    FNV_IMPLANT_LCK      = 6, /* Probability Calculator (+1 LCK, 4000 caps) */
+    FNV_IMPLANT_SUBDERMAL= 7, /* Sub-Dermal Armor (+4 DT permanent, 8000 caps) */
+    FNV_IMPLANT_MONOCYTE = 8  /* Monocyte Breeder (passive HP regeneration, 12000 caps) */
+} FnvImplantId;
 
-/* Faction reputation slots */
-enum {
-    FNV2_FAC_GOODSPRINGS = 0,
-    FNV2_FAC_POWDER      = 1,
-    FNV2_FAC_NCR         = 2,
-    FNV2_FAC_LEGION      = 3,
-    FNV2_FAC_STRIP       = 4,
-    FNV2_FAC_BOS         = 5,
-    FNV2_FAC_BOOMERS     = 6,
-    FNV2_FAC_KHANS       = 7,
-    FNV2_FAC_COUNT       = 8
-};
+typedef struct FnvFactionRep {
+    uint8_t fame;   /* 0..100 */
+    uint8_t infamy; /* 0..100 */
+} FnvFactionRep;
 
-#define FNV2_MAX_INV_SLOTS     64u
-#define FNV2_MAX_QUEST_SLOTS   48u
-#define FNV2_MAX_WORLD_MEM     256u
-#define FNV2_MAX_NOTES_UNLOCK  64u
+typedef struct FnvArmorDef {
+    uint8_t  id;
+    char     name[28];
+    int32_t  dt;
+    float    weight;
+    int32_t  value;
+    uint32_t torso_abgr;
+    uint32_t leg_abgr;
+    uint32_t tint_abgr;
+    char     bonus_desc[24];
+} FnvArmorDef;
 
-typedef struct Fnv2PlayerStats {
-    uint8_t  special[FNV2_STAT_COUNT];
-    uint8_t  base_endurance; /* Implant cap uses base END before implants */
-    uint8_t  skills[FNV2_SKILL_COUNT];
-    uint8_t  tag_mask_lo;
-    uint8_t  tag_mask_hi;
-    uint8_t  traits_mask;
-    uint16_t level;
-    uint32_t xp;
-    int32_t  caps;
-    int32_t  karma;
-    float    hp, max_hp;
-    float    ap, max_ap;
-    float    rads;
-    float    h2o, fod, slp;  /* Hardcore survival meters (0..1000) */
-    uint8_t  hardcore_mode;
-    uint8_t  implants_installed;
-    uint16_t implant_mask;
-    uint32_t perk_mask;
-    int16_t  faction_fame[FNV2_FAC_COUNT];
-    int16_t  faction_infamy[FNV2_FAC_COUNT];
-    uint32_t equipped_weapon_form_id;
-    uint32_t equipped_armor_form_id;
-    uint32_t equipped_helm_form_id;
-    uint8_t  ammo_subtype;
-    uint8_t  disguise_faction;
-    uint16_t stimpaks;
-    float    limb_hp[FNV2_LIMB_COUNT];
-} Fnv2PlayerStats;
+typedef struct FnvHelmDef {
+    uint8_t  id;
+    char     name[24];
+    int32_t  dt;
+    int32_t  crit_bonus;
+    int32_t  value;
+    uint32_t color_abgr;
+    uint8_t  has_visor; /* 1 = glowing red NCR Ranger Riot visor */
+} FnvHelmDef;
 
-typedef struct Fnv2InvEntry {
+typedef struct FnvActorStats {
+    int32_t       hp;
+    int32_t       hp_max;
+    int32_t       ap;
+    int32_t       ap_max;
+    int32_t       level;
+    int32_t       xp;
+    int32_t       caps;
+    int32_t       karma;
+    int32_t       rads;               /* 0..1000 */
+    int32_t       dehydration;        /* 0..1000 Hardcore H2O */
+    int32_t       starvation;         /* 0..1000 Hardcore FOD */
+    int32_t       dt;                 /* Base/Bonus Damage Threshold */
+    float         dr;                 /* Damage Resistance (0.0..0.85) */
+    uint8_t       special[7];         /* S, P, E, C, I, A, L */
+    /* All 13 Original Fallout: New Vegas Skills */
+    uint8_t       guns_skill;
+    uint8_t       medicine_skill;
+    uint8_t       speech_skill;
+    uint8_t       barter_skill;
+    uint8_t       science_skill;
+    uint8_t       repair_skill;
+    uint8_t       energy_skill;
+    uint8_t       explosives_skill;
+    uint8_t       lockpick_skill;
+    uint8_t       melee_skill;
+    uint8_t       sneak_skill;
+    uint8_t       survival_skill;
+    uint8_t       unarmed_skill;
+    uint8_t       limb_cnd[FNV_PART_COUNT]; /* 0..100 (0 = crippled) */
+    uint16_t      pending_skill_pts;
+    uint8_t       pending_perk_picks;
+    uint8_t       difficulty;         /* 0=NORMAL, 1=HARD, 2=VERY HARD */
+    uint8_t       hardcore;           /* 0=OFF, 1=HARDCORE MODE */
+    uint8_t       equipped_armor;     /* 0..FNV_ARMOR_COUNT-1 */
+    uint8_t       equipped_helm;      /* 0..FNV_HELM_COUNT-1 */
+    uint8_t       chargen_done;       /* 1 after Doc Mitchell Vigor Tester / CharGen */
+    uint32_t      owned_armor_mask;
+    uint32_t      owned_helm_mask;
+    uint32_t      perk_mask;          /* bitmask of FnvPerkId (16 perks) */
+    uint32_t      trait_mask;         /* bitmask of FnvTraitId (max 2 active) */
+    uint32_t      tag_skill_mask;     /* bitmask of 3 tagged skills (+15 each) */
+    uint16_t      implant_mask;       /* bitmask of FnvImplantId (0..8 Dr. Usanagi Clinic Implants) */
+    uint16_t      implant_pad;
+    FnvFactionRep factions[FNV_FACTION_COUNT];
+} FnvActorStats;
+
+typedef enum FnvItemKind {
+    FNV_ITEM_WEAPON = 0,
+    FNV_ITEM_AID    = 1,
+    FNV_ITEM_AMMO   = 2,
+    FNV_ITEM_MISC   = 3,
+    FNV_ITEM_ARMOR  = 4,
+    FNV_ITEM_HELM   = 5,
+    FNV_ITEM_MOD    = 6
+} FnvItemKind;
+
+typedef struct FnvInventoryItem {
+    uint32_t    form_id;
+    char        name[28];
+    FnvItemKind kind;
+    int32_t     quantity;
+    float       weight;
+    int32_t     value;
+    int32_t     effect_power;
+} FnvInventoryItem;
+
+typedef struct FnvInventory {
+    FnvInventoryItem items[FNV_MAX_INVENTORY];
+    int32_t          count;
+    float            carry_weight;
+    float            max_carry_weight;
+} FnvInventory;
+
+typedef struct FnvWeaponDef {
     uint32_t form_id;
-    uint16_t count;
-    uint8_t  condition_pct; /* 0..100 */
-    uint8_t  mod_mask;
-} Fnv2InvEntry;
+    char     name[32];
+    char     ammo_name[24];
+    int32_t  base_damage;
+    int32_t  ap_cost;
+    int32_t  clip_size;
+    float    range_units;
+    float    fire_interval_sec;
+    float    spread_deg;
+    int32_t  crit_bonus_pct;
+    float    condition;    /* 0.0..100.0 (FNV CND) */
+    uint8_t  mod_mask;     /* Bitmask of FNV_WMOD_* attached mods */
+    uint8_t  weapon_class; /* FnvWeaponClass */
+    uint16_t w_pad;
+} FnvWeaponDef;
 
-typedef struct Fnv2Inventory {
-    uint16_t     count;
-    uint16_t     reserved;
-    float        carry_weight;
-    float        max_carry_weight;
-    Fnv2InvEntry items[FNV2_MAX_INV_SLOTS];
-} Fnv2Inventory;
+#define FNV_MAX_QUEST_OBJS 6
 
-typedef struct Fnv2WeaponState {
-    uint32_t form_id;
-    uint16_t mag_cur;
-    uint16_t mag_max;
-    uint16_t reserve_ammo;
-    uint8_t  ammo_subtype;
-    uint8_t  mod_mask;
-    float    damage;
-    float    condition_pct;
-    float    fire_cooldown;
-    float    reload_timer;
-} Fnv2WeaponState;
+typedef struct FnvQuestObjective {
+    char    text[44];
+    uint8_t status;   /* 0=hidden, 1=active [ ], 2=completed [X], 3=failed [-] */
+    uint8_t optional; /* 1=(OPT) optional sub-objective */
+} FnvQuestObjective;
 
-typedef struct Fnv2QuestRuntime {
-    uint32_t quest_form_id;
-    uint16_t stage;
-    uint8_t  active;
-    uint8_t  completed;
-} Fnv2QuestRuntime;
+typedef struct FnvQuestState {
+    uint32_t          form_id;
+    char              title[40];
+    char              objective[48];
+    char              journal_note[68];
+    uint16_t          stage;
+    uint16_t          total_stages;
+    uint8_t           active;
+    uint8_t           completed;
+    uint8_t           failed;
+    uint8_t           target_hub; /* Exact Mojave hub index (0..27) for compass & Pip-Boy Map */
+    uint8_t           obj_count;
+    FnvQuestObjective objectives[FNV_MAX_QUEST_OBJS];
+} FnvQuestState;
 
-typedef struct Fnv2CompanionState {
-    uint8_t recruited;
-    uint8_t following;
-    uint8_t aggressive;
-    uint8_t ranged_pref;
-    uint8_t loyalty_stage;
-    uint8_t pad[3];
-    float   hp;
-    float   max_hp;
-} Fnv2CompanionState;
+/* Portable game-logic functions */
+const char *fnv_bridge_backend_name(void);
+int32_t     fnv_calc_max_ap(const FnvActorStats *actor);
+int32_t     fnv_calc_max_hp(const FnvActorStats *actor);
+int32_t     fnv_calc_effective_dt(const FnvActorStats *actor);
+float       fnv_calc_carry_weight(const FnvActorStats *actor);
+int32_t     fnv_calc_xp_for_next_level(int32_t level);
+int32_t     fnv_award_xp(FnvActorStats *actor, int32_t amount); /* returns 1 on level-up */
+int32_t     fnv_calc_stimpak_heal(const FnvActorStats *actor);
+int32_t     fnv_calc_radaway_cleanse(const FnvActorStats *actor);
+int32_t     fnv_calc_weapon_eff_damage(const FnvWeaponDef *weapon, const FnvActorStats *attacker);
+int32_t     fnv_calc_barter_buy_price(int32_t base_value, const FnvActorStats *buyer);
+int32_t     fnv_calc_barter_sell_price(int32_t base_value, const FnvActorStats *seller);
+int32_t     fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
+                                     const FnvWeaponDef *weapon,
+                                     float distance,
+                                     FnvBodyPart part);
+int32_t     fnv_calc_damage_after_dt_dr(int32_t raw_damage,
+                                        const FnvActorStats *target,
+                                        FnvBodyPart part,
+                                        int is_crit);
+int32_t     fnv_calc_vats_ap_cost(const FnvWeaponDef *weapon,
+                                  const FnvActorStats *attacker);
+const char *fnv_body_part_name(FnvBodyPart part);
 
-/* RAM + Save v2 World Memory (dead enemies, looted containers, unlocked doors) */
-typedef struct Fnv2WorldMemEntry {
-    uint32_t ref_form_id;
-    uint8_t  flags; /* bit0=dead, bit1=looted, bit2=unlocked, bit3=interacted */
-    uint8_t  pad[3];
-} Fnv2WorldMemEntry;
+/* Full 13 Skills, Original FNV Armor & Headgear Systems */
+const char        *fnv_skill_name(int skill_idx);
+uint8_t           *fnv_skill_ptr(FnvActorStats *actor, int skill_idx);
+const FnvArmorDef *fnv_get_armor(uint8_t armor_id);
+const FnvHelmDef  *fnv_get_helm(uint8_t helm_id);
+const char        *fnv_difficulty_name(uint8_t diff);
 
-typedef struct Fnv2WorldMem {
-    uint32_t          count;
-    Fnv2WorldMemEntry entries[FNV2_MAX_WORLD_MEM];
-} Fnv2WorldMem;
+/* Perks, Traits, Karma, Weapon Mods & Faction Disguises */
+const char *fnv_perk_name(FnvPerkId perk);
+const char *fnv_perk_desc(FnvPerkId perk);
+int         fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk);
+int         fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk);
+const char *fnv_implant_name(FnvImplantId imp);
+int32_t     fnv_implant_cost(FnvImplantId imp);
+int         fnv_implant_count_installed(const FnvActorStats *actor);
+int         fnv_can_install_implant(const FnvActorStats *actor, FnvImplantId imp);
+int         fnv_install_implant(FnvActorStats *actor, FnvImplantId imp);
+const char *fnv_trait_name(FnvTraitId trait);
+const char *fnv_trait_desc(FnvTraitId trait);
+int         fnv_has_trait(const FnvActorStats *actor, FnvTraitId trait);
+const char *fnv_karma_title(int32_t karma);
+int         fnv_armor_disguise_faction(uint8_t armor_id); /* -1 if non-faction armor */
+const char *fnv_weapon_mod_name(uint8_t mod_bit);
+int32_t     fnv_calc_weapon_eff_clip(const FnvWeaponDef *weapon);
+float       fnv_calc_weapon_eff_range(const FnvWeaponDef *weapon);
+float       fnv_calc_weapon_eff_interval(const FnvWeaponDef *weapon, const FnvActorStats *attacker);
+const char *fnv_faction_name(FnvFactionId fac);
+const char *fnv_faction_rep_title(const FnvFactionRep *rep);
+void        fnv_faction_add_rep(FnvActorStats *actor, FnvFactionId fac, int fame_delta, int infamy_delta);
 
-typedef struct Fnv2SaveFile {
-    uint32_t           magic;        /* FNV2_MAGIC_SAV2 */
-    uint32_t           crc32;        /* CRC32 over bytes from .version to end */
-    uint16_t           version;      /* FNV2_FORMAT_VERSION (2) */
-    uint16_t           slot_index;
-    uint32_t           playtime_sec;
-    uint32_t           cell_form_id;
-    uint32_t           worldspace_id;
-    float              player_pos[3];
-    float              player_yaw;
-    float              time_of_day;  /* 0.0 .. 24.0 hours */
-    uint32_t           day_count;
-    uint8_t            weather_kind;
-    uint8_t            radio_station;
-    uint8_t            ending_choice;
-    uint8_t            story_flags;
-    Fnv2PlayerStats    stats;
-    Fnv2Inventory      inv;
-    uint16_t           quest_count;
-    uint16_t           notes_count;
-    Fnv2QuestRuntime   quests[FNV2_MAX_QUEST_SLOTS];
-    uint32_t           notes_unlocked[FNV2_MAX_NOTES_UNLOCK];
-    uint8_t            markers_discovered[FNV2_MAX_MARKERS / 8u];
-    Fnv2CompanionState companions[FNV2_COMP_COUNT];
-    Fnv2WorldMem       world_mem;
-    char               location_name[32];
-} Fnv2SaveFile;
+/* Limb condition helpers */
+void        fnv_limbs_init(FnvActorStats *actor);
+int         fnv_apply_limb_damage(FnvActorStats *actor, FnvBodyPart part, int amount); /* returns 1 if newly crippled */
+int         fnv_has_crippled_leg(const FnvActorStats *actor);
+int         fnv_has_crippled_arm(const FnvActorStats *actor);
+void        fnv_heal_all_limbs(FnvActorStats *actor);
 
-/* Pure-C inline FNV game-logic helpers (matching fnv_decomp 1.4.0.525 formulas) */
-static inline int fnv2_has_perk(const Fnv2PlayerStats *ps, uint32_t perk_id) {
-    if (!ps || perk_id >= FNV2_PERK_COUNT) return 0;
-    return (ps->perk_mask & (1u << perk_id)) ? 1 : 0;
-}
-
-static inline int fnv2_apply_implant(Fnv2PlayerStats *ps, uint32_t implant_id) {
-    if (!ps || implant_id >= FNV2_IMPLANT_COUNT) return 0;
-    if (ps->implant_mask & (1u << implant_id)) return 0;
-    uint8_t cap = ps->base_endurance ? ps->base_endurance : ps->special[FNV2_STAT_END];
-    if (ps->implants_installed >= cap) return 0;
-    ps->implant_mask |= (uint16_t)(1u << implant_id);
-    ps->implants_installed++;
-    if (implant_id < FNV2_STAT_COUNT && ps->special[implant_id] < 10u) {
-        ps->special[implant_id]++;
-    }
-    return 1;
-}
-
-static inline float fnv2_calc_damage(float base_dmg, float cond_01, float target_dt,
-                                     float target_dr, uint8_t ammo_sub, int is_crit,
-                                     int has_better_crits) {
-    if (base_dmg <= 0.0f) return 0.0f;
-    if (cond_01 < 0.0f) cond_01 = 0.0f;
-    if (cond_01 > 1.0f) cond_01 = 1.0f;
-    float cond_mult = 0.5f + 0.5f * cond_01;
-    float ammo_mult = 1.0f;
-    float dt_eff = target_dt;
-    if (ammo_sub == FNV2_AMMO_HP)      { ammo_mult = 1.75f; dt_eff = target_dt * 3.0f; }
-    else if (ammo_sub == FNV2_AMMO_AP) { ammo_mult = 0.95f; dt_eff = target_dt - 15.0f; }
-    else if (ammo_sub == FNV2_AMMO_OC) { ammo_mult = 1.25f; dt_eff = target_dt - 2.0f; }
-    else if (ammo_sub == FNV2_AMMO_MC) { ammo_mult = 1.50f; dt_eff = target_dt - 5.0f; }
-    if (dt_eff < 0.0f) dt_eff = 0.0f;
-
-    float raw = base_dmg * cond_mult * ammo_mult;
-    if (is_crit) raw += base_dmg * (has_better_crits ? 1.5f : 1.0f);
-    if (target_dr > 85.0f) target_dr = 85.0f;
-    if (target_dr < 0.0f) target_dr = 0.0f;
-    float after_dr = raw * (1.0f - target_dr * 0.01f);
-    float floor_20 = after_dr * 0.20f;
-    float after_dt = after_dr - dt_eff;
-    return (after_dt > floor_20) ? after_dt : floor_20;
-}
-
-static inline int fnv2_calc_vats_hit(int skill, float dist_m, uint8_t limb, int has_sniper) {
-    float base = 42.0f + (float)skill * 0.58f - dist_m * 1.45f;
-    if (limb == FNV2_LIMB_HEAD) {
-        base -= 22.0f;
-        if (has_sniper) base += 25.0f;
-    } else if (limb == FNV2_LIMB_LARMS || limb == FNV2_LIMB_RARMS) {
-        base -= 10.0f;
-    } else if (limb == FNV2_LIMB_LEGS) {
-        base -= 8.0f;
-    }
-    int pct = (int)(base + 0.5f);
-    if (pct < 5) pct = 5;
-    if (pct > 95) pct = 95;
-    return pct;
-}
+/* Inventory helpers */
+void        fnv_inv_init(FnvInventory *inv, const FnvActorStats *actor);
+int         fnv_inv_add(FnvInventory *inv, const FnvInventoryItem *item);
+int         fnv_inv_find_kind(const FnvInventory *inv, FnvItemKind kind, const char *name_substr);
+int         fnv_inv_count_ammo(const FnvInventory *inv, const char *ammo_name);
+int         fnv_inv_take_ammo(FnvInventory *inv, const char *ammo_name, int max_take);
+int         fnv_inv_consume(FnvInventory *inv, int idx, int qty);
+void        fnv_inv_recalc_weight(FnvInventory *inv, const FnvActorStats *actor);
 
 #ifdef __cplusplus
 }

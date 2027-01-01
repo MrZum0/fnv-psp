@@ -8,21 +8,17 @@ find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 
 add_executable(fnv-pipeline
-    pipeline_cli.c
-    bsa_reader.c
-    esm_parser.c
-    nif_compiler.c
-    kf_compiler.c
-    tex_compiler.c
-    pack_writer.c
-    audio_video_stage.c
-    self_test_fixture.c
+    pipeline_main.c
+    bsa_tool.c
+    tex_tool.c
+    nif_tool.c
+    esm_tool.c
+    profile_tool.c
 )
 
 target_include_directories(fnv-pipeline PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../common
-    ${CMAKE_CURRENT_SOURCE_DIR}/../fnv_decomp_bridge
 )
 
 target_link_libraries(fnv-pipeline PRIVATE ZLIB::ZLIB Threads::Threads)
@@ -35,5 +31,5 @@ if(MSVC)
     target_compile_definitions(fnv-pipeline PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(fnv-pipeline PRIVATE /W3 /O2)
 else()
-    target_compile_options(fnv-pipeline PRIVATE -O2 -Wall -Wextra -Werror)
+    target_compile_options(fnv-pipeline PRIVATE -O2 -Wall -Wextra)
 endif()

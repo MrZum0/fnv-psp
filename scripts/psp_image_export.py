@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-PSP Folder / UMD ISO / CSO (zlib) / ZSO (LZ4) Exporter & Converter.
-Integrated from PSP Converter.app (psp2cso.py) for FNV PSP Builder v0.5.0.
+PSP Folder / UMD ISO / CSO (zlib) / ZSO (LZ4) Exporter & Hybrid <1.8 GB Splitter.
+Integrated from PSP Converter.app (psp2cso.py) for FNV PSP Builder v0.22.0.
 
 Usage:
   psp_image_export.py INPUT OUTPUT1 [OUTPUT2 ...] [--verify]
+                      [--hybrid-umd-limit-mb 1792] [--sidecar-dir DIR]
 
 Supported inputs:
   - PSP Homebrew folder containing EBOOT.PBP (and sibling data/ assets)
@@ -14,12 +15,15 @@ Supported inputs:
 Supported outputs:
   - .iso  (Bootable ISO-9660 PSP UMD image with PSP_GAME/SYSDIR/EBOOT.BIN + data/)
   - .cso  (CISO v1 zlib-deflate compressed UMD image)
-  - .zso  (ZISO v1 LZ4 compressed UMD image via macOS libcompression.dylib)
+  - .zso  (ZISO v1 LZ4 compressed UMD image via macOS libcompression / python-lz4 / pure Python)
 """
+
+from __future__ import annotations
 
 import ctypes
 import hashlib
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -473,87 +477,120 @@ def verify_image(path):
             verify_image(check_iso)
 
 
-def _tree_total_bytes(node):
+def _tree_payload_bytes(node):
     if isinstance(node, dict):
-        return sum(_tree_total_bytes(v) for v in node.values())
-    if isinstance(node, (bytes, bytearray)):
-        return len(node)
-    return node.stat().st_size
+        return sum(_tree_payload_bytes(v) for v in node.values())
+    if isinstance(node, bytes):
+        return sectors(len(node)) * SEC
+    return sectors(node.stat().st_size) * SEC
 
 
-def _apply_hybrid_umd_split(src_dir, tree, limit_bytes, sidecar_root):
-    """If the UMD tree exceeds limit_bytes (~1.75 GiB), move voices_*.pvpk & dlc_*.ppak
-    to <sidecar_root>/PSP/GAME/FNVPSP/packs/ so the UMD ISO/CSO/ZSO stays bootable and
-    the v2 engine auto-mounts the full 5-DLC & 65k-voice packs from ms0:/ seamlessly."""
-    import shutil
-    total = _tree_total_bytes(tree)
-    if total <= limit_bytes:
-        return tree, []
+def _copy_tree_to_dir(node, dst_dir: Path) -> int:
+    """Recursively copy a scanned node (Path or dict) into dst_dir, returning bytes copied."""
+    copied = 0
+    if isinstance(node, dict):
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for name, child in node.items():
+            copied += _copy_tree_to_dir(child, dst_dir / name)
+    elif isinstance(node, bytes):
+        dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        dst_dir.write_bytes(node)
+        copied += len(node)
+    else:
+        src_p = Path(node)
+        dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            same = dst_dir.exists() and src_p.resolve() == dst_dir.resolve()
+        except OSError:
+            same = False
+        if not same:
+            shutil.copy2(src_p, dst_dir)
+        copied += src_p.stat().st_size
+    return copied
 
-    # Locate PSP_GAME/SYSDIR/data/packs or PSP_GAME/USRDIR/data/packs inside the disc tree
-    psp_game = tree.get("PSP_GAME", {})
-    packs_node = None
-    for sub in ("SYSDIR", "USRDIR"):
-        parent = psp_game.get(sub, {}) if isinstance(psp_game, dict) else {}
-        if not isinstance(parent, dict):
-            continue
-        data_node = next((v for k, v in parent.items() if k.lower() == "data" and isinstance(v, dict)), None)
-        if data_node:
-            packs_node = next((v for k, v in data_node.items() if k.lower() == "packs" and isinstance(v, dict)), None)
-            if packs_node:
+
+def partition_hybrid_loose_files(tree, limit_bytes: int, sidecar_dir: Path | None):
+    """
+    Hybrid <1.8 GB UMD Splitter (v0.22.0):
+    When the UMD ISO tree exceeds limit_bytes, offloads loose streaming media
+    (voices/, music/, video/, movies/) and then largest excess DLC directories
+    into <sidecar_dir>/PSP/GAME/FNVPSP/data/ so the PSP engine's dual-root VFS
+    (`disc0:/` -> `ms0:/PSP/GAME/FNVPSP/data/`) resolves them transparently.
+    """
+    if limit_bytes <= 0:
+        return tree
+    est_bytes = _tree_payload_bytes(tree) + 64 * 1024
+    if est_bytes <= limit_bytes:
+        return tree
+    if sidecar_dir is None:
+        raise ValueError("UMD exceeds --hybrid-umd-limit-mb and no --sidecar-dir was provided.")
+
+    psp_game_key = find_ci(tree, "PSP_GAME")
+    if not psp_game_key or not isinstance(tree[psp_game_key], dict):
+        return tree
+    sysdir_key = find_ci(tree[psp_game_key], "SYSDIR")
+    if not sysdir_key or not isinstance(tree[psp_game_key][sysdir_key], dict):
+        return tree
+    sysdir = tree[psp_game_key][sysdir_key]
+    data_key = find_ci(sysdir, "DATA")
+    if not data_key or not isinstance(sysdir[data_key], dict):
+        return tree
+    data_tree = sysdir[data_key]
+    sc_data_root = Path(sidecar_dir) / "PSP" / "GAME" / "FNVPSP" / "data"
+
+    offloaded_names = []
+    # Phase 1: Offload streaming audio/video folders first (better streaming from ms0:/ too!)
+    for media_name in ("VOICES", "MUSIC", "VIDEO", "MOVIES"):
+        mk = find_ci(data_tree, media_name)
+        if mk:
+            node = data_tree.pop(mk)
+            moved = _copy_tree_to_dir(node, sc_data_root / mk)
+            offloaded_names.append(f"{mk}/ ({moved // 1024} KB)")
+
+    # Also handle sound/voice or sound/songs if present
+    snd_key = find_ci(data_tree, "SOUND")
+    if snd_key and isinstance(data_tree[snd_key], dict):
+        for sub in ("VOICE", "SONGS"):
+            sk = find_ci(data_tree[snd_key], sub)
+            if sk:
+                node = data_tree[snd_key].pop(sk)
+                moved = _copy_tree_to_dir(node, sc_data_root / snd_key / sk)
+                offloaded_names.append(f"{snd_key}/{sk}/ ({moved // 1024} KB)")
+
+    # Phase 2: If still above limit, peel off DLC subdirectories largest-first
+    est_bytes = _tree_payload_bytes(tree) + 64 * 1024
+    if est_bytes > limit_bytes:
+        dlc_candidates = []
+        dlc_tokens = ("nvdlc", "dlc0", "deadmoney", "honesthearts", "oldworldblues", "lonesomeroad")
+        for parent_key in list(data_tree.keys()):
+            val = data_tree[parent_key]
+            if not isinstance(val, dict):
+                continue
+            low_p = parent_key.lower()
+            if any(tok in low_p for tok in dlc_tokens):
+                dlc_candidates.append((_tree_payload_bytes(val), data_tree, parent_key, Path(parent_key)))
+            elif low_p in ("meshes", "textures", "land_tiles"):
+                for sub_key, sub_val in list(val.items()):
+                    if any(tok in sub_key.lower() for tok in dlc_tokens):
+                        dlc_candidates.append((_tree_payload_bytes(sub_val), val, sub_key, Path(parent_key) / sub_key))
+        dlc_candidates.sort(key=lambda item: item[0], reverse=True)
+        for sz, container, key, rel in dlc_candidates:
+            if est_bytes <= limit_bytes:
                 break
-    if not packs_node:
-        return tree, []
+            node = container.pop(key)
+            moved = _copy_tree_to_dir(node, sc_data_root / rel)
+            offloaded_names.append(f"{rel.as_posix()} ({moved // 1024} KB)")
+            est_bytes = _tree_payload_bytes(tree) + 64 * 1024
 
-    # Eligible sidecar packs: voices_*.pvpk and dlc_*.ppak (never move world_core.ppak!)
-    cands = []
-    for pname, pval in list(packs_node.items()):
-        low = pname.lower()
-        if low.startswith("voices_") or low.startswith("dlc_"):
-            sz = _tree_total_bytes(pval)
-            cands.append((sz, pname, pval))
-    cands.sort(reverse=True)
-
-    sidecar_packs = sidecar_root / "PSP" / "GAME" / "FNVPSP" / "packs"
-    moved = []
-    for sz, pname, pval in cands:
-        if total <= limit_bytes:
-            break
-        sidecar_packs.mkdir(parents=True, exist_ok=True)
-        dst = sidecar_packs / pname
-        if isinstance(pval, Path):
-            shutil.copy2(pval, dst)
-        else:
-            dst.write_bytes(pval)
-        del packs_node[pname]
-        total -= sz
-        moved.append((pname, sz))
-
-    if moved:
-        readme = sidecar_root / "README_MS0_SIDECAR.txt"
-        lines = [
-            "Fallout: New Vegas PSP v2 — Hybrid UMD + Memory Stick Sidecar Packs",
-            "Copy the PSP/ folder onto your PSP Memory Stick root (ms0:/).",
-            "The UMD ISO/CSO/ZSO automatically mounts ms0:/PSP/GAME/FNVPSP/packs/ at boot!",
-            "",
-            "Sidecar packs moved out of the UMD image to stay under the PSP 1.8 GB limit:",
-        ] + [f"  - {n} ({s:,} bytes)" for n, s in moved]
-        readme.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if offloaded_names:
         print(
-            f"[LOG] HYBRID UMD SPLIT: moved {len(moved)} pack(s) to {sidecar_packs} "
-            f"(core UMD tree now {total // 1024:,} KB <= {limit_bytes // 1024:,} KB)",
+            f"[LOG] Hybrid UMD split -> {sc_data_root}: offloaded {', '.join(offloaded_names)}",
             flush=True,
         )
-    if total > limit_bytes:
-        raise RuntimeError(
-            f"Core UMD image still exceeds Hybrid limit ({total / (1024 * 1024):.1f} MiB > "
-            f"{limit_bytes / (1024 * 1024):.1f} MiB) after moving {len(moved)} sidecar pack(s). "
-            f"Lower world texture size or export as Folder to ms0:/PSP/GAME/FNVPSP/."
-        )
-    return tree, moved
+    return tree
 
 
-def export_multi(source, outputs, do_verify=False, hybrid_limit_mb=0, sidecar_dir=None):
+def export_multi(source, outputs, do_verify=False, hybrid_limit_mb=0.0, sidecar_dir=None):
     ext = source.suffix.lower()
     for out in outputs:
         if out.suffix.lower() not in (".iso", ".cso", ".zso"):
@@ -564,15 +601,16 @@ def export_multi(source, outputs, do_verify=False, hybrid_limit_mb=0, sidecar_di
             raise ValueError("Save the image outside the game folder.")
         out.parent.mkdir(parents=True, exist_ok=True)
 
+    limit_bytes = int(hybrid_limit_mb * 1024 * 1024) if hybrid_limit_mb and hybrid_limit_mb > 0 else 0
     work_dir = outputs[0].parent
     with tempfile.TemporaryDirectory(dir=work_dir) as tmp:
         iso_tmp = Path(tmp, "base.iso")
         if source.is_dir():
             emit_progress(15, f"Building PSP UMD ISO-9660 image from {source.name}...")
             tree = disc_tree(source)
-            if hybrid_limit_mb and hybrid_limit_mb > 0:
-                sc_root = Path(sidecar_dir).resolve() if sidecar_dir else (outputs[0].parent / (outputs[0].stem + "_ms0_sidecar"))
-                tree, _ = _apply_hybrid_umd_split(source, tree, int(hybrid_limit_mb) * 1024 * 1024, sc_root)
+            if limit_bytes > 0:
+                sc_root = Path(sidecar_dir).resolve() if sidecar_dir else (work_dir / "Hybrid_MS0")
+                tree = partition_hybrid_loose_files(tree, limit_bytes, sc_root)
             build_iso(tree, iso_tmp)
         elif ext in (".cso", ".zso"):
             emit_progress(15, f"Decompressing {source.name} to temporary ISO...")
@@ -583,6 +621,12 @@ def export_multi(source, outputs, do_verify=False, hybrid_limit_mb=0, sidecar_di
             raise ValueError("Input must be a PSP folder, .iso, .cso, or .zso")
 
         iso_size = os.path.getsize(iso_tmp)
+        if limit_bytes > 0 and iso_size > limit_bytes:
+            raise ValueError(
+                f"Core UMD ISO ({iso_size:,} bytes) exceeds --hybrid-umd-limit-mb "
+                f"({hybrid_limit_mb:g} MiB / {limit_bytes:,} bytes) even after offloading loose media & DLC. "
+                f"Lower texture resolution caps or export in PSP Folder format."
+            )
         n_out = len(outputs)
         for idx, out in enumerate(outputs):
             kind = out.suffix.lower()
@@ -615,32 +659,40 @@ def export_multi(source, outputs, do_verify=False, hybrid_limit_mb=0, sidecar_di
 def main():
     raw = sys.argv[1:]
     do_verify = False
-    hybrid_limit_mb = 1792  # Default Hybrid <1.8 GB PSP UMD threshold
+    hybrid_limit_mb = 0.0
     sidecar_dir = None
-    pos = []
+    positional = []
     i = 0
     while i < len(raw):
         a = raw[i]
         if a == "--verify":
             do_verify = True
-        elif a == "--no-hybrid-split":
-            hybrid_limit_mb = 0
+            i += 1
         elif a == "--hybrid-umd-limit-mb" and i + 1 < len(raw):
-            i += 1
-            hybrid_limit_mb = int(raw[i])
+            try:
+                hybrid_limit_mb = float(raw[i + 1])
+            except ValueError:
+                sys.exit(f"Error: invalid --hybrid-umd-limit-mb value: {raw[i + 1]}")
+            i += 2
         elif a == "--sidecar-dir" and i + 1 < len(raw):
-            i += 1
-            sidecar_dir = raw[i]
+            sidecar_dir = Path(raw[i + 1]).resolve()
+            i += 2
         else:
-            pos.append(a)
-        i += 1
-    if len(pos) < 2:
+            positional.append(a)
+            i += 1
+
+    if len(positional) < 2:
         sys.exit(__doc__)
-    source = Path(pos[0]).resolve()
-    outputs = [Path(p).resolve() for p in pos[1:]]
+    source = Path(positional[0]).resolve()
+    outputs = [Path(p).resolve() for p in positional[1:]]
     try:
-        export_multi(source, outputs, do_verify=do_verify,
-                     hybrid_limit_mb=hybrid_limit_mb, sidecar_dir=sidecar_dir)
+        export_multi(
+            source,
+            outputs,
+            do_verify=do_verify,
+            hybrid_limit_mb=hybrid_limit_mb,
+            sidecar_dir=sidecar_dir,
+        )
     except (ValueError, OSError, struct.error, IndexError, zlib.error) as e:
         sys.exit(f"Error: {e}")
 

@@ -101,7 +101,7 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0-alpha.1</string>
+    <string>0.22.0</string>
     <key>CFBundleVersion</key>
     <string>20</string>
     <key>LSMinimumSystemVersion</key>

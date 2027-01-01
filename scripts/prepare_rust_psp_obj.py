@@ -23,14 +23,19 @@ import tempfile
 
 ALLOWED_RELOCS = {"R_MIPS_26", "R_MIPS_32", "R_MIPS_HI16", "R_MIPS_LO16"}
 REQUIRED_SYMS = {
+    "__fnv_rs_o32_backend_flags",
     "__fnv_rs_o32_backend_name",
-    "__fnv_rs_o32_cull_aabbs_frustum",
-    "__fnv_rs_o32_stream_plan",
-    "__fnv_rs_o32_terrain_sample",
-    "__fnv_rs_o32_collide_capsule_mesh",
-    "__fnv_rs_o32_combat_damage",
-    "__fnv_rs_o32_vats_hit",
-    "__fnv_rs_o32_skin_verts_lbs",
+    "__fnv_rs_o32_ammo_name",
+    "__fnv_rs_o32_calc_combat_damage",
+    "__fnv_rs_o32_calc_vats_hit_req",
+    "__fnv_rs_o32_cull_spheres_batch",
+    "__fnv_rs_o32_cull_aabbs_frustum_batch",
+    "__fnv_rs_o32_skin_pmdl_verts",
+    "__fnv_rs_o32_eval_point_req",
+    "__fnv_rs_o32_eval_terrain_grid_req",
+    "__fnv_rs_o32_hub_count",
+    "__fnv_rs_o32_get_hub_meta",
+    "__fnv_rs_o32_plan_stream_req",
 }
 DOUBLE_FPU_RE = re.compile(r"\b([a-z0-9_]+\.d|ldc1|sdc1|dmfc1|dmtc1)\b")
 

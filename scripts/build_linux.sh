@@ -2,24 +2,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="2.0.0-alpha.1"
+VERSION="0.22.0"
 ARCH="$(uname -m)"
 PKG_NAME="FNV-PSP-Builder-${VERSION}-Linux-${ARCH}"
 STAGE="$ROOT/dist/${PKG_NAME}"
 TAR_OUT="$ROOT/dist/${PKG_NAME}.tar.gz"
 
-echo "[1/4] Building native Linux fnv-pipeline (v2)..."
+echo "[1/4] Building native Linux fnv-pipeline..."
 make -C "$ROOT/pipeline_core" clean all
 
 echo "[2/4] Generating Controls Guide PDF..."
 python3 "$ROOT/scripts/make_controls_guide_pdf.py"
 
-echo "[3/4] Running fnv-pipeline --self-test verification..."
-rm -rf /tmp/fnv_linux_selftest
-"$ROOT/pipeline_core/fnv-pipeline" --self-test --output /tmp/fnv_linux_selftest --report-json /tmp/fnv_linux_selftest/budget.json
-test -f /tmp/fnv_linux_selftest/data/packs/world_core.ppak
-test -f /tmp/fnv_linux_selftest/data/voice_index.pvox
-rm -rf /tmp/fnv_linux_selftest
+echo "[3/4] Running fnv-pipeline selftest-fixture & build verification..."
+rm -rf /tmp/fnv_linux_selftest /tmp/fnv_linux_out
+"$ROOT/pipeline_core/fnv-pipeline" selftest-fixture --out /tmp/fnv_linux_selftest
+"$ROOT/pipeline_core/fnv-pipeline" build --data /tmp/fnv_linux_selftest --out /tmp/fnv_linux_out
+rm -rf /tmp/fnv_linux_selftest /tmp/fnv_linux_out
 
 echo "[4/4] Packaging $TAR_OUT..."
 rm -rf "$STAGE" "$TAR_OUT"
@@ -33,13 +32,16 @@ cp "$ROOT/scripts/psp_image_export.py" "$STAGE/psp_image_export.py"
 chmod +x "$STAGE/psp_image_export.py"
 cp "$ROOT/docs/FNV_PSP_Controls_Guide.pdf" "$STAGE/FNV_PSP_Controls_Guide.pdf"
 cp "$ROOT/README.md" "$STAGE/README.md"
-for bin in EBOOT.PBP fnv_edram.prx; do
-    if [ -f "$ROOT/psp_engine/$bin" ]; then
-        cp "$ROOT/psp_engine/$bin" "$STAGE/$bin"
-    elif [ -f "$ROOT/dist/$bin" ]; then
-        cp "$ROOT/dist/$bin" "$STAGE/$bin"
-    fi
-done
+if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
+    cp "$ROOT/psp_engine/EBOOT.PBP" "$STAGE/EBOOT.PBP"
+elif [ -f "$ROOT/dist/EBOOT.PBP" ]; then
+    cp "$ROOT/dist/EBOOT.PBP" "$STAGE/EBOOT.PBP"
+fi
+if [ -f "$ROOT/psp_engine/fnv_edram.prx" ]; then
+    cp "$ROOT/psp_engine/fnv_edram.prx" "$STAGE/fnv_edram.prx"
+elif [ -f "$ROOT/dist/fnv_edram.prx" ]; then
+    cp "$ROOT/dist/fnv_edram.prx" "$STAGE/fnv_edram.prx"
+fi
 
 cat > "$STAGE/FNV-PSP-Builder.sh" << 'EOF'
 #!/usr/bin/env bash

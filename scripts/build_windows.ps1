@@ -1,25 +1,23 @@
-# Build FNV PSP Builder (v2.0.0-alpha.1) for Windows x64
+# Build FNV PSP Builder (v0.22.0) for Windows x64
+# Supports MinGW-w64 (MSYS2) or CMake/MSVC + optional PyInstaller standalone .exe.
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "2.0.0-alpha.1"
+$Version = "0.22.0"
 $PkgName = "FNV-PSP-Builder-$Version-Windows-x64"
 $Stage = Join-Path $Root "dist\$PkgName"
 $ZipOut = Join-Path $Root "dist\$PkgName.zip"
 
-Write-Host "[1/4] Compiling native Windows x64 fnv-pipeline.exe (v2)..."
+Write-Host "[1/4] Compiling native Windows x64 fnv-pipeline.exe..."
 $PipeDir = Join-Path $Root "pipeline_core"
 $PipeExe = Join-Path $PipeDir "fnv-pipeline.exe"
 
 if (Get-Command gcc -ErrorAction SilentlyContinue) {
     $Sources = @(
-        "pipeline_cli.c", "bsa_reader.c", "esm_parser.c",
-        "nif_compiler.c", "kf_compiler.c", "tex_compiler.c",
-        "pack_writer.c", "audio_video_stage.c", "self_test_fixture.c"
+        "pipeline_main.c", "bsa_tool.c", "tex_tool.c",
+        "nif_tool.c", "esm_tool.c", "profile_tool.c"
     ) | ForEach-Object { Join-Path $PipeDir $_ }
-    $IncCommon = Join-Path $Root "common"
-    $IncBridge = Join-Path $Root "fnv_decomp_bridge"
-    & gcc -std=c11 -O2 -Wall -Wextra -Werror "-I$IncCommon" "-I$IncBridge" "-I$PipeDir" @Sources -o $PipeExe "-Wl,-Bstatic" -lz -lpthread "-Wl,-Bdynamic" -lm
+    & gcc -std=c11 -O2 -Wall -Wextra -Wno-format-truncation @Sources -o $PipeExe "-Wl,-Bstatic" -lz -lpthread "-Wl,-Bdynamic" -lm
     if ($LASTEXITCODE -ne 0) { throw "gcc compilation of fnv-pipeline.exe failed" }
 } else {
     $BuildDir = Join-Path $PipeDir "build"
@@ -32,14 +30,19 @@ if (Get-Command gcc -ErrorAction SilentlyContinue) {
     Copy-Item $Found.FullName $PipeExe -Force
 }
 
-Write-Host "[2/4] Generating Controls Guide PDF & running fnv-pipeline.exe --self-test..."
+Write-Host "[2/4] Generating Controls Guide PDF & running fnv-pipeline.exe selftest verification..."
 python (Join-Path $Root "scripts\make_controls_guide_pdf.py")
-$TestOut = Join-Path $env:TEMP "fnv2_win_selftest"
+$TestFix = Join-Path $env:TEMP "fnv_win_selftest"
+$TestOut = Join-Path $env:TEMP "fnv_win_out"
+if (Test-Path $TestFix) { Remove-Item -Recurse -Force $TestFix }
 if (Test-Path $TestOut) { Remove-Item -Recurse -Force $TestOut }
-& $PipeExe --self-test --output $TestOut --report-json (Join-Path $TestOut "budget.json")
-if ($LASTEXITCODE -ne 0) { throw "fnv-pipeline.exe --self-test failed" }
-if (-not (Test-Path (Join-Path $TestOut "data\packs\world_core.ppak"))) { throw "world_core.ppak missing" }
-Remove-Item -Recurse -Force $TestOut -ErrorAction SilentlyContinue
+& $PipeExe selftest-fixture --out $TestFix
+if ($LASTEXITCODE -ne 0) { throw "fnv-pipeline.exe selftest-fixture failed" }
+& $PipeExe build --data $TestFix --out $TestOut
+if ($LASTEXITCODE -ne 0) { throw "fnv-pipeline.exe build failed" }
+Remove-Item -Recurse -Force $TestFix, $TestOut -ErrorAction SilentlyContinue
+python (Join-Path $Root "tests\test_v22_exporter_and_builders.py")
+if ($LASTEXITCODE -ne 0) { throw "test_v22_exporter_and_builders.py failed" }
 
 Write-Host "[3/4] Staging Windows release package..."
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
@@ -52,15 +55,28 @@ Copy-Item (Join-Path $Root "desktop_builder\fnv_psp_builder.py") (Join-Path $Sta
 Copy-Item (Join-Path $Root "docs\FNV_PSP_Controls_Guide.pdf") (Join-Path $Stage "FNV_PSP_Controls_Guide.pdf")
 Copy-Item (Join-Path $Root "README.md") (Join-Path $Stage "README.md")
 
-foreach ($bin in @("EBOOT.PBP", "fnv_edram.prx")) {
-    foreach ($cand in @((Join-Path $Root "psp_engine\$bin"), (Join-Path $Root "dist\$bin"))) {
-        if (Test-Path $cand) {
-            Copy-Item $cand (Join-Path $Stage $bin)
-            break
-        }
+$EbootCands = @(
+    (Join-Path $Root "psp_engine\EBOOT.PBP"),
+    (Join-Path $Root "dist\EBOOT.PBP")
+)
+foreach ($eb in $EbootCands) {
+    if (Test-Path $eb) {
+        Copy-Item $eb (Join-Path $Stage "EBOOT.PBP")
+        break
+    }
+}
+$PrxCands = @(
+    (Join-Path $Root "psp_engine\fnv_edram.prx"),
+    (Join-Path $Root "dist\fnv_edram.prx")
+)
+foreach ($px in $PrxCands) {
+    if (Test-Path $px) {
+        Copy-Item $px (Join-Path $Stage "fnv_edram.prx")
+        break
     }
 }
 
+# Build standalone GUI FNV-PSP-Builder.exe if PyInstaller is installed
 $HasPyInstaller = $false
 try {
     python -m PyInstaller --version | Out-Null
@@ -82,6 +98,7 @@ if ($HasPyInstaller) {
     Remove-Item -Recurse -Force $PyDist, (Join-Path $Root "build"), (Join-Path $Root "FNV-PSP-Builder.spec") -ErrorAction SilentlyContinue
 }
 
+# Always include a clean double-click .bat launcher as fallback
 @"
 @echo off
 cd /d "%~dp0"
