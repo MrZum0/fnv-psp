@@ -215,7 +215,7 @@ int bsa_pool_open(BsaPool *pool, const char *data_dir) {
     for (uint32_t i = 0; i < nnames; i++) {
         uint8_t ai = (uint8_t)pool->archive_count;
         snprintf(pool->archive_paths[ai], sizeof(pool->archive_paths[ai]),
-                 "%s/%s", data_dir, names[i]);
+                 "%.250s/%.250s", data_dir, names[i]);
         if (bsa_index_archive(pool, pool->archive_paths[ai], ai) == 0) {
             pool->archive_count++;
         }

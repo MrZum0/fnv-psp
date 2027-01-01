@@ -119,8 +119,8 @@ typedef struct VoiceJob {
 /* Streaming per-DLC PVPK writer: writes payloads directly to disk (zero 65k-voice RAM bloat!)
  * and computes exact post-write 16-byte-aligned file offsets matching voice_index.pvox! */
 typedef struct PvpkStream {
-    char            path[640];
-    char            tmp_payload[660];
+    char            path[768];
+    char            tmp_payload[784];
     FILE           *pay_fp;
     Fnv2PackEntry  *entries;
     uint32_t       *job_indices; /* index into ventries[] */
