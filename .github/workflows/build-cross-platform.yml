@@ -18,7 +18,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux build dependencies
         run: |
@@ -61,7 +61,7 @@ jobs:
           python3 tests/test_builders_contract.py
 
       - name: Upload Linux workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fnv-psp-builder-linux-x64
           path: dist/FNV-PSP-Builder-*-Linux-*.tar.gz
@@ -76,7 +76,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up MSYS2 UCRT64 GCC + static zlib
         uses: msys2/setup-msys2@v2
@@ -89,7 +89,7 @@ jobs:
             mingw-w64-ucrt-x86_64-winpthreads-git
 
       - name: Set up Python & PyInstaller + lz4
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -125,7 +125,7 @@ jobs:
           ./scripts/build_windows.ps1
 
       - name: Upload Windows workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fnv-psp-builder-windows-x64
           path: dist/FNV-PSP-Builder-*-Windows-x64.zip
