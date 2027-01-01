@@ -1425,19 +1425,64 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     write_rec(f, "ACHR", base_id + 21, buf, (uint32_t)len, 0);
     free(buf); buf = NULL; len = 0;
 
-    /* Emit DOOR definition + REFR with XTEL teleport link into Prospector Saloon interior */
+    /* Emit DOOR definition + full 28-byte XTEL teleport link into Interior CELL + XMRK Map Marker! */
     write_sub(&buf, &len, "EDID", "SaloonDoor01", 13);
-    write_sub(&buf, &len, "FULL", "Prospector Saloon", 18);
+    write_sub(&buf, &len, "FULL", "Goodsprings General Store", 26);
     write_rec(f, "DOOR", base_id + 40, buf, (uint32_t)len, 0);
     free(buf); buf = NULL; len = 0;
 
+    /* Retail XMRK Map Marker -> world_markers.pmrk */
+    uint32_t mrk_base = base_id + 10;
+    uint16_t tnam_settle = 2;
+    uint8_t  fnam_vis = 3;
+    float mdata[6] = { -16384.0f, -12288.0f, 128.0f, 0.0f, 0.0f, 0.0f };
+    write_sub(&buf, &len, "NAME", &mrk_base, 4);
+    write_sub(&buf, &len, "XMRK", "", 0);
+    write_sub(&buf, &len, "FNAM", &fnam_vis, 1);
+    write_sub(&buf, &len, "FULL", "Goodsprings Schoolhouse", 24);
+    write_sub(&buf, &len, "TNAM", &tnam_settle, 2);
+    write_sub(&buf, &len, "DATA", mdata, sizeof(mdata));
+    write_rec(f, "REFR", base_id + 65, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Exterior XTEL Door linking to destination door REFR (base_id + 99) inside Interior CELL (base_id + 60) */
     uint32_t door_base = base_id + 40;
+    uint8_t xtel[28];
+    memset(xtel, 0, sizeof(xtel));
     uint32_t xtel_dest = base_id + 99;
+    float dpos[3] = { 0.0f, -192.0f, 0.0f };
+    memcpy(xtel + 0, &xtel_dest, 4);
+    memcpy(xtel + 4, dpos, 12);
     float ddata[6] = { -6.0f, 0.0f, -6.2f, 0.0f, 0.0f, 0.0f };
     write_sub(&buf, &len, "NAME", &door_base, 4);
-    write_sub(&buf, &len, "XTEL", &xtel_dest, 4);
+    write_sub(&buf, &len, "XTEL", xtel, sizeof(xtel));
     write_sub(&buf, &len, "DATA", ddata, sizeof(ddata));
     write_rec(f, "REFR", base_id + 41, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    /* Destination Interior CELL (base_id + 60) containing linked return door (base_id + 99) & interior prop! */
+    uint8_t int_flag = 0x01;
+    write_sub(&buf, &len, "EDID", "GSGeneralStoreInt", 18);
+    write_sub(&buf, &len, "FULL", "Goodsprings General Store", 26);
+    write_sub(&buf, &len, "DATA", &int_flag, 1);
+    write_rec(f, "CELL", base_id + 60, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    uint8_t xtel_back[28];
+    memset(xtel_back, 0, sizeof(xtel_back));
+    uint32_t back_ref = base_id + 41;
+    memcpy(xtel_back + 0, &back_ref, 4);
+    float bdata[6] = { 0.0f, -256.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    write_sub(&buf, &len, "NAME", &door_base, 4);
+    write_sub(&buf, &len, "XTEL", xtel_back, sizeof(xtel_back));
+    write_sub(&buf, &len, "DATA", bdata, sizeof(bdata));
+    write_rec(f, "REFR", base_id + 99, buf, (uint32_t)len, 0);
+    free(buf); buf = NULL; len = 0;
+
+    float idata[6] = { 128.0f, 64.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    write_sub(&buf, &len, "NAME", &stat_base, 4);
+    write_sub(&buf, &len, "DATA", idata, sizeof(idata));
+    write_rec(f, "REFR", base_id + 61, buf, (uint32_t)len, 0);
     free(buf);
     fclose(f);
 }

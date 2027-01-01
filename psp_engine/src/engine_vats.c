@@ -192,6 +192,10 @@ void engine_vats_update(EngineState *s, float dt) {
                 if (e->stats.hp <= 0) {
                     e->stats.hp = 0; e->dying = 1; e->death_timer = 0.0f;
                     s->score_kills++;
+                    if (fnv_has_perk(&s->player_stats, FNV_PERK_GRIM_REAPERS_SPRINT)) {
+                        s->player_stats.ap += 20;
+                        if (s->player_stats.ap > s->player_stats.ap_max) s->player_stats.ap = s->player_stats.ap_max;
+                    }
                     world_mem_mark_dead(s, e->persist_key, e->name);
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s -> %s KO (+75XP)", vats_melee_special_name(&s->weapon, (int)q.part), e->name);
@@ -223,7 +227,8 @@ void engine_vats_update(EngineState *s, float dt) {
                 ci.body_part = (uint8_t)q.part;
                 ci.is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;
                 ci.is_vats = 1;
-                ci.has_better_crits = fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED) ? 1 : 0;
+                ci.has_better_crits = (fnv_has_perk(&s->player_stats, FNV_PERK_BETTER_CRITICALS) ||
+                                       fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED)) ? 1 : 0;
                 ci.has_bloody_mess = fnv_has_perk(&s->player_stats, FNV_PERK_BLOODY_MESS) ? 1 : 0;
                 ci.target_dt = (float)fnv_calc_effective_dt(&e->stats);
                 ci.target_dr = e->stats.dr;
@@ -245,6 +250,10 @@ void engine_vats_update(EngineState *s, float dt) {
                     e->dying = 1;
                     e->death_timer = 0.0f;
                     s->score_kills++;
+                    if (fnv_has_perk(&s->player_stats, FNV_PERK_GRIM_REAPERS_SPRINT)) {
+                        s->player_stats.ap += 20;
+                        if (s->player_stats.ap > s->player_stats.ap_max) s->player_stats.ap = s->player_stats.ap_max;
+                    }
                     world_mem_mark_dead(s, e->persist_key, e->name);
                     snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
                              "%s DOWN (%s +75XP)", e->name, is_crit ? "CRIT" : "HIT");

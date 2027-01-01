@@ -1994,6 +1994,191 @@ static void test_v200_complete_music_radio_and_voice_index(void) {
     printf("[PASS] v0.20.0 Complete Original Music & Voice System (voice_index.pvox Exact INFO + 48 Roles, 6 Radio Stations + DJs, 9 Dynamic Base+DLC Music Contexts)\n");
 }
 
+static void test_v210_psp_hardware_4mb_me_and_1to1_world_systems(void) {
+    /* 1. 4 MiB eDRAM Unlock & Media Engine (ME + MIST + VME) 3-Job Coprocessor Bridge! */
+    me_init(NULL);
+    assert(me_get_edram_bytes() == 4u * 1024u * 1024u);
+    assert(me_get_mode_label()[0] != '\0');
+    uint32_t jobs0 = me_get_jobs_completed();
+
+    /* Job 1: Exact 16-byte x 8-row PSP GE hardware texture swizzle */
+    uint8_t src_tex[32 * 16], dst_tex[32 * 16];
+    for (int i = 0; i < 32 * 16; i++) src_tex[i] = (uint8_t)(i & 0xFF);
+    memset(dst_tex, 0, sizeof(dst_tex));
+    me_dispatch_swizzle_tex(src_tex, dst_tex, 32u, 16u);
+    /* Row 0 of tile (0,0) = bytes 0..15; Row 1 of tile (0,0) = bytes 32..47 */
+    assert(dst_tex[0] == 0 && dst_tex[15] == 15 && dst_tex[16] == 32 && dst_tex[31] == 47);
+
+    /* Job 2: 6-plane homogeneous AABB frustum + detailGroup clipper */
+    const float planes[6][4] = {
+        { 1.0f, 0.0f, 0.0f, 10.0f }, { -1.0f, 0.0f, 0.0f, 10.0f },
+        { 0.0f, 1.0f, 0.0f, 10.0f }, {  0.0f,-1.0f, 0.0f, 10.0f },
+        { 0.0f, 0.0f, 1.0f, 50.0f }, {  0.0f, 0.0f,-1.0f, 50.0f }
+    };
+    const float eye[3] = { 0.0f, 0.0f, 0.0f };
+    const float ddist[3] = { 80.0f, 20.0f, 40.0f };
+    MeFrustumClipBox boxes[3] = {
+        { -1.0f, -1.0f, -5.0f,  1.0f,  1.0f, -3.0f, 0, {0,0,0} }, /* visible */
+        { 25.0f, -1.0f, -5.0f, 27.0f,  1.0f, -3.0f, 0, {0,0,0} }, /* outside right plane */
+        { -1.0f, -1.0f,-30.0f,  1.0f,  1.0f,-28.0f, 1, {0,0,0} }  /* beyond detailGroup 1 dist (20m) */
+    };
+    uint8_t vis[3] = { 0, 0, 0 };
+    uint32_t vcnt = me_dispatch_frustum_clip(planes, eye, ddist, boxes, vis, 3u);
+    assert(vcnt == 1u && vis[0] == 1 && vis[1] == 0 && vis[2] == 0);
+
+    /* Job 3: 16-sample-block Q15 VME SFX mixer */
+    int32_t acc[64];
+    int16_t mono[32];
+    memset(acc, 0, sizeof(acc));
+    for (int i = 0; i < 32; i++) mono[i] = 1000;
+    me_dispatch_vme_mix_q15(acc, mono, 32u, 128); /* 0.5x gain */
+    assert(acc[0] == 500 && acc[1] == 500 && acc[62] == 500 && acc[63] == 500);
+    assert(me_get_jobs_completed() >= jobs0 + 3u);
+
+    /* 2. Retail ESM XMRK Map Markers (world_markers.pmrk) & XTEL Teleport Doors (world_doors.pdr) + Non-Indexed Static .pmdl! */
+    const char *out_dir = "/tmp/fnv_v210_out";
+    assert(system("rm -rf /tmp/fnv_v210_in /tmp/fnv_v210_out && mkdir -p /tmp/fnv_v210_in /tmp/fnv_v210_out") == 0);
+    assert(system("./pipeline_core/fnv-pipeline selftest-fixture --out /tmp/fnv_v210_in > /dev/null") == 0);
+    assert(system("./pipeline_core/fnv-pipeline build --data /tmp/fnv_v210_in --out /tmp/fnv_v210_out --no-audio > /dev/null") == 0);
+
+    char data_dir[256];
+    snprintf(data_dir, sizeof(data_dir), "%s/PSP/GAME/FNVPSP/data", out_dir);
+
+    /* Verify binary world_markers.pmrk & world_doors.pdr */
+    {
+        char mp[320], dp[320];
+        snprintf(mp, sizeof(mp), "%s/world_markers.pmrk", data_dir);
+        snprintf(dp, sizeof(dp), "%s/world_doors.pdr", data_dir);
+        FILE *fm = fopen(mp, "rb");
+        assert(fm != NULL);
+        FnvPspPmrkHeader mh;
+        assert(fread(&mh, sizeof(mh), 1, fm) == 1 && mh.magic == FNVPSP_MAGIC_PMRK && mh.marker_count >= 1u);
+        fclose(fm);
+
+        FILE *fd = fopen(dp, "rb");
+        assert(fd != NULL);
+        FnvPspPdrHeader dh;
+        assert(fread(&dh, sizeof(dh), 1, fd) == 1 && dh.magic == FNVPSP_MAGIC_PDR && dh.door_count >= 1u);
+        fclose(fd);
+    }
+
+    EngineState s;
+    engine_init_defaults(&s);
+    snprintf(s.save_path, sizeof(s.save_path), "%s/slot0.fnvsav", out_dir);
+    assert(engine_load_data_assets(&s, data_dir) == 0);
+    assert(s.retail_marker_count >= 1u && s.retail_door_ram_count >= 1);
+
+    /* Verify Non-Indexed flat_verts fast-path was baked for static saloon .pmdl! */
+    int has_flat = 0;
+    for (int i = 0; i < s.model_count; i++) {
+        if (s.models[i].loaded && s.models[i].flat_verts != NULL &&
+            s.models[i].flat_vert_count == s.models[i].hdr.index_count) {
+            has_flat = 1;
+            break;
+        }
+    }
+    assert(has_flat == 1);
+
+    /* Fast-travel to retail ESM XMRK marker ("Goodsprings Schoolhouse") & enter linked retail XTEL interior! */
+    s.mode = MODE_PLAY;
+    int sch_idx = find_travel_cell_by_substr(&s, "Schoolhouse");
+    assert(sch_idx >= 0 && s.travel_cells[sch_idx].is_retail_marker == 1);
+    assert(engine_travel_to_cell(&s, sch_idx) == 0);
+    int rdoor = -1;
+    for (int i = 0; i < s.prop_count; i++) {
+        if (s.props[i].kind == 6 && s.props[i].interior_id == INT_RETAIL_CELL && s.props[i].dest_cell_id != 0u) {
+            rdoor = i;
+            break;
+        }
+    }
+    assert(rdoor >= 0);
+    s.player_pos = s.props[rdoor].pos;
+    assert(engine_try_interact(&s) == 1);
+    assert(s.in_interior == 1 && s.current_interior == INT_RETAIL_CELL && s.active_retail_cell_id != 0u);
+    assert(strstr(s.manifest.active_cell, "General Store") != NULL);
+    /* Exit retail XTEL interior back to exterior cleanly */
+    engine_exit_to_exterior(&s);
+    assert(s.in_interior == 0 && s.current_interior == INT_NONE);
+
+    /* 3. 1:1 Swimming & Underwater Breath (O2) in Goodsprings Source water plane! */
+    int i_src = find_travel_cell_by_substr(&s, "Source");
+    assert(i_src >= 0 && engine_travel_to_cell(&s, i_src) == 0);
+    int widx = -1;
+    for (int i = 0; i < s.prop_count; i++) if (s.props[i].style == 31) { widx = i; break; }
+    assert(widx >= 0);
+    s.player_pos = s.props[widx].pos;
+    s.player_crouching = 1;
+    s.player_o2 = 100.0f;
+    world_update_swimming(&s, 2.0f);
+    assert(s.player_swimming == 1 && s.player_o2 < 80.0f);
+    s.player_crouching = 0;
+    world_update_swimming(&s, 1.5f);
+    assert(s.player_o2 > 95.0f);
+
+    /* 4. 1:1 Radiant AI 24-Hour NPC Schedules (day vs night friendly NPC movement!) */
+    int i_gs = find_travel_cell_by_substr(&s, "Goodsprings");
+    assert(i_gs >= 0 && engine_travel_to_cell(&s, i_gs) == 0);
+    int sunny = find_actor_by_substr(&s, "SUNNY");
+    assert(sunny >= 0);
+    s.player_pos.x = s.enemies[sunny].pos.x + 12.0f; /* Step outside 3.6m conversation pause radius */
+    float sx0 = s.enemies[sunny].pos.x;
+    s.game_hour = 13.0f;
+    for (int step = 0; step < 15; step++) {
+        s.enemies[sunny].patrol_angle += 0.12f;
+        world_update_radiant_ai(&s, 0.1f);
+    }
+    assert(fabsf(s.enemies[sunny].pos.x - sx0) > 0.05f);
+
+    /* 5. 1:1 New Vegas Medical Clinic (Dr. Usanagi's 9 Implants w/ Endurance Cap!) + 16 Perks + Power Armor Training! */
+    int i_gr = find_travel_cell_by_substr(&s, "Gun Runners");
+    assert(i_gr >= 0 && engine_travel_to_cell(&s, i_gr) == 0);
+    int usa = find_actor_by_substr(&s, "USANAGI");
+    assert(usa >= 0);
+    s.player_stats.caps = 25000;
+    int dt_before = fnv_calc_effective_dt(&s.player_stats);
+    uint8_t str_before = s.player_stats.special[0];
+    dialogue_open_for_actor(&s, usa);
+    dialogue_select_option(&s, 1); /* Node 0 -> Node 1 (S.P.E.C.I.A.L. Implants) */
+    dialogue_select_option(&s, 0); /* Install STR Implant (-4000 caps, +1 STR) */
+    assert(s.player_stats.special[0] == str_before + 1);
+    dialogue_select_option(&s, 4); /* Back to Node 0 */
+    dialogue_select_option(&s, 2); /* Node 0 -> Node 2 (Combat Implants) */
+    dialogue_select_option(&s, 0); /* Install Sub-Dermal Armor (-8000 caps, +4 DT!) */
+    dialogue_select_option(&s, 1); /* Install Monocyte Breeder (-12000 caps, HP regen!) */
+    s.dialogue.active = 0;
+    assert(fnv_calc_effective_dt(&s.player_stats) == dt_before + 4);
+    assert(fnv_implant_count_installed(&s.player_stats) == 3);
+
+    /* Verify all 16 Perks + Jury Rigging + Power Armor Training + Save v10 + clock_222 cfg! */
+    assert(FNV_PERK_COUNT == 16);
+    assert(fnv_grant_perk(&s.player_stats, FNV_PERK_JURY_RIGGING) == 1);
+    assert(fnv_grant_perk(&s.player_stats, FNV_PERK_GRIM_REAPERS_SPRINT) == 1);
+    assert(fnv_grant_perk(&s.player_stats, FNV_PERK_POWER_ARMOR_TRAINING) == 1);
+    s.player_stats.equipped_armor = 7; /* T-45d Power Armor gains +4 DT with Power Armor Training */
+    int dt_pa = fnv_calc_effective_dt(&s.player_stats);
+    assert(dt_pa >= 26);
+
+    s.cfg_clock_222 = 1;
+    assert(cfg_save_runtime(&s) == 0);
+    const char *sv10 = "/tmp/fnv_v210_out/slot_v10.fnvsav";
+    assert(save_write_slot(&s, sv10) == 0);
+
+    EngineState s2;
+    engine_init_defaults(&s2);
+    snprintf(s2.save_path, sizeof(s2.save_path), "%s/slot0.fnvsav", out_dir);
+    assert(cfg_load_runtime(&s2) == 0 && s2.cfg_clock_222 == 1);
+    assert(save_read_slot(&s2, sv10) == 0);
+    assert(s2.player_stats.implant_mask == s.player_stats.implant_mask);
+    assert(fnv_has_perk(&s2.player_stats, FNV_PERK_JURY_RIGGING) == 1);
+    assert(fnv_has_perk(&s2.player_stats, FNV_PERK_POWER_ARMOR_TRAINING) == 1);
+    assert(s2.cfg_clock_222 == 1);
+
+    engine_free_assets(&s);
+    engine_free_assets(&s2);
+    me_shutdown();
+    printf("[PASS] v0.21.0 PSP Hardware (4MB eDRAM + ME/MIST/VME + Non-Indexed PMDL + 222MHz) & 1:1 World (XMRK/XTEL Interiors, Swimming/O2, Radiant AI, Clinic Implants, 16 Perks & Save v10)\n");
+}
+
 int main(int argc, char **argv) {
     test_v11_rust_core_and_28hub_open_world_mojave();
     test_v10_rpg_armor_hardcore_and_4slot_saves();
@@ -2006,6 +2191,7 @@ int main(int argc, char **argv) {
     test_v180_retail_base_and_all_dlc_visual_parity();
     test_v190_deep_story_dialogue_notes_and_esm_pipeline();
     test_v200_complete_music_radio_and_voice_index();
+    test_v210_psp_hardware_4mb_me_and_1to1_world_systems();
     if (argc >= 2) test_v10_retail_models_catalog_and_opaque_textures(argv[1]);
     return 0;
 }

@@ -72,6 +72,9 @@ fi
 if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
     cp "$ROOT/psp_engine/EBOOT.PBP" "$RES_DIR/EBOOT.PBP"
 fi
+if [ -f "$ROOT/psp_engine/fnv_edram.prx" ]; then
+    cp "$ROOT/psp_engine/fnv_edram.prx" "$RES_DIR/fnv_edram.prx"
+fi
 if [ -f "$ROOT/macos_app/Resources/AppIcon.icns" ]; then
     cp "$ROOT/macos_app/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 fi
@@ -98,9 +101,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.20.0</string>
+    <string>0.21.0</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>18</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>

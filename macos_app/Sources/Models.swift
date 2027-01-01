@@ -30,14 +30,18 @@ enum PspModel: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .psp3000: return "PSP-3000 (64 MB RAM)"
-        case .psp2000: return "PSP-2000 (64 MB RAM)"
-        case .psp1000: return "PSP-1000 (32 MB — Tight)"
+        case .psp3000: return "PSP-3000 (64 MB RAM / 4 MB eDRAM)"
+        case .psp2000: return "PSP-2000 (64 MB RAM / 4 MB eDRAM)"
+        case .psp1000: return "PSP-1000 (32 MB RAM / 2 MB VRAM)"
         }
     }
 
     var usableRamMB: Double {
         self == .psp1000 ? 24.0 : 52.0
+    }
+
+    var usableVramKB: Double {
+        self == .psp1000 ? 2048.0 : 4096.0
     }
 }
 

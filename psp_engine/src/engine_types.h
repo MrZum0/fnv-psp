@@ -8,6 +8,7 @@
 #include "../../common/fnvpsp_formats.h"
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
 #include "../../psp_rust_core/include/fnv_psp_rs.h"
+#include "engine_me.h"
 
 #define MAX_ENEMIES       32
 #define MAX_PROPS         128
@@ -19,7 +20,8 @@
 #define MAX_LOADED_MODELS 64
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
-#define MAX_FAST_CELLS      40
+#define MAX_FAST_CELLS      192
+#define MAX_RETAIL_DOORS    128
 #define MAX_DLG_CHOICES     5
 #define MAX_STORY_NOTES     32
 #define MAX_VENDOR_STOCK    14
@@ -60,7 +62,8 @@ typedef enum InteriorId {
     INT_SALOON       = 2,
     INT_VIKKI_VANCE  = 3,
     INT_THE_TOPS     = 4,
-    INT_LUCKY_38     = 5
+    INT_LUCKY_38     = 5,
+    INT_RETAIL_CELL  = 6  /* Dynamically streamed retail FalloutNV.esm XTEL interior cell! */
 } InteriorId;
 
 /* Story progression bitmask (Act I Main Quest + Side Quests + Act II Lucky 38) */
@@ -465,6 +468,8 @@ typedef struct LoadedModel {
     FnvPspModelHeader hdr;
     FnvPspVertex     *verts;
     FnvPspVertex     *rest_verts;   /* Pre-baked de-T-posed resting vertices for 0-CPU-overhead idle draw */
+    FnvPspVertex     *flat_verts;   /* Non-indexed flat GU_TRIANGLES stream (PSP Survival Guide: zero GU_INDEX_16BIT stalls!) */
+    uint32_t          flat_vert_count;
     FnvPspSkinWeight *skin_weights; /* Per-vertex 2-bone canonical weights (NiSkinData or smooth anatomical) */
     uint16_t         *indices;
     int               tex_slot;
@@ -509,6 +514,16 @@ typedef struct AssetMapEntryRam {
     int32_t  stat_a;
 } AssetMapEntryRam;
 
+typedef struct RetailDoorRam {
+    uint32_t src_cell_form_id;
+    uint32_t dst_cell_form_id;
+    float    src_pos[3];
+    float    dst_pos[3];
+    float    dst_yaw;
+    uint8_t  dst_is_interior;
+    char     dst_name[36];
+} RetailDoorRam;
+
 typedef struct FastTravelCell {
     uint32_t form_id;
     uint32_t world_form_id;
@@ -521,6 +536,9 @@ typedef struct FastTravelCell {
     uint8_t  map_x;       /* 0..100 normalized Mojave tactical map X */
     uint8_t  map_y;       /* 0..100 normalized Mojave tactical map Y */
     uint8_t  on_mojave;   /* 1 = plotted on Mojave highway map, 0 = DLC zone */
+    uint8_t  is_retail_marker; /* 1 = loaded directly from retail ESM world_markers.pmrk */
+    float    world_x;     /* Projected 2.4km Mojave X for retail ESM markers */
+    float    world_z;     /* Projected 2.4km Mojave Z for retail ESM markers */
     uint32_t sky_abgr;
     uint32_t fog_abgr;
     uint32_t ground_abgr;
@@ -731,6 +749,15 @@ typedef struct EngineState {
     uint32_t             perf_culled_props;  /* Props dropped by Rust 6-plane frustum + detailGroup */
     float                cfg_fov;            /* Runtime fnv_psp.cfg FOV (55..85, default 62) */
     uint8_t              cfg_detail_dist;    /* 0=SHORT, 1=NORMAL, 2=FAR clutter/flora detailGroup */
+    uint8_t              cfg_clock_222;      /* 0=333 MHz max, 1=222 MHz PSP Survival Guide test clock */
+    uint32_t             retail_marker_count;/* Retail ESM XMRK markers loaded from world_markers.pmrk */
+    uint32_t             retail_door_count;  /* Retail ESM XTEL teleport doors in world_doors.pdr */
+    RetailDoorRam        retail_doors[MAX_RETAIL_DOORS];
+    int                  retail_door_ram_count;
+    uint32_t             active_retail_cell_id;
+    int                  player_swimming;    /* 1 when swimming in Mojave / Zion / Hoover water plane */
+    float                player_o2;          /* 0..100 underwater oxygen breath meter */
+    float                mon_regen_acc;      /* Monocyte Breeder / Rad Child HP regen accumulator */
     Vec3                 last_stream_pos;
     Vec3                 ext_return_pos;
     float                ext_return_yaw;
@@ -1169,9 +1196,13 @@ void quest_hydrate_log_entry(EngineState *s, uint32_t form_id, uint16_t is_obj, 
 int  quest_target_hub(const EngineState *s);
 int  quest_target_zone(const EngineState *s);
 
-/* Math helpers */
+/* Math helpers & v0.21.0 1:1 World/Hardware Hooks */
 float engine_dist3(Vec3 a, Vec3 b);
 float engine_wrap_angle(float a);
+void  engine_enter_retail_interior(EngineState *s, uint32_t cell_form_id, const char *interior_name);
+void  world_update_swimming(EngineState *s, float dt);
+void  world_update_radiant_ai(EngineState *s, float dt);
+void  engine_apply_cpu_clock(int mhz_222);
 
 #ifdef TARGET_PSP
 void engine_input_read_psp(const ControlConfig *cfg, InputState *out);
@@ -1182,6 +1213,8 @@ int  engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, con
 void engine_gfx_pin_tex_slot(int slot);
 void engine_gfx_ensure_surface_textures(EngineState *s);
 void engine_gfx_reset_tex_cache(void);
+uint32_t engine_gfx_get_vram_used_bytes(void);
+uint32_t engine_gfx_get_vram_total_bytes(void);
 void engine_ui_draw_hud(const EngineState *s);
 #endif
 

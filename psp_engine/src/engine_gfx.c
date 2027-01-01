@@ -1,6 +1,7 @@
 #ifdef TARGET_PSP
 
 #include "engine_types.h"
+#include "psp_vfpu_math.h"
 #include <pspgu.h>
 #include <pspgum.h>
 #include <pspdisplay.h>
@@ -16,15 +17,20 @@
 #define SCR_WIDTH     480
 #define SCR_HEIGHT    272
 #define VRAM_FB_Z_END (BUF_WIDTH * SCR_HEIGHT * 6)
-#define VRAM_TOTAL    (2 * 1024 * 1024)
-#define MAX_TEX_SLOTS 256
+#define MAX_TEX_SLOTS 384
 
 /* Atmospheric Mojave distance fog defaults (clearly visible desert haze, crisp towns!) */
 #define EXT_FOG_NEAR  28.0f
 #define EXT_FOG_FAR   82.0f
 #define EXT_CULL_DIST 88.0f
 
-static unsigned int __attribute__((aligned(16))) g_gu_list[262144];
+/* PSP Survival Guide / PSPSDK Double-Buffered GE Display Lists (CPU overlaps Frame N+1 while GE draws Frame N!) */
+static unsigned int __attribute__((aligned(64))) g_gu_list[2][131072];
+static PspGeContext __attribute__((aligned(64))) g_gu_ctx;
+static int          g_gu_buf_idx = 0;
+static int          g_gu_in_flight = 0;
+static void        *g_gu_fbp[2] = { (void *)0, (void *)(BUF_WIDTH * SCR_HEIGHT * 2) };
+static uint32_t     g_vram_total = 2u * 1024u * 1024u;
 
 typedef struct VramTexSlot {
     int       used;
@@ -47,6 +53,9 @@ typedef struct VramTexSlot {
 static VramTexSlot g_tex_slots[MAX_TEX_SLOTS];
 static uint32_t    g_vram_cursor = VRAM_FB_Z_END;
 static uint32_t    g_lru_tick = 1;
+
+uint32_t engine_gfx_get_vram_used_bytes(void) { return g_vram_cursor; }
+uint32_t engine_gfx_get_vram_total_bytes(void) { return g_vram_total; }
 
 typedef struct ColorVert { uint32_t color; float x, y, z; } ColorVert;
 typedef struct TexVert   { float u, v; uint32_t color; float x, y, z; } TexVert;
@@ -123,7 +132,7 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
         if (!g_tex_slots[i].used) { slot = i; break; }
     }
     if (slot >= 0) {
-        if (g_vram_cursor + aligned <= VRAM_TOTAL) {
+        if (g_vram_cursor + aligned <= g_vram_total) {
             dst = vram_base + g_vram_cursor;
             g_vram_cursor += aligned;
             in_ram = 0;
@@ -161,7 +170,7 @@ int engine_gfx_upload_ptex_lru(const char *tag, const FnvPspTexHeader *hdr, cons
         }
     }
 
-    memcpy(dst, pix, hdr->data_size);
+    fnv_vfpu_memcpy16(dst, pix, hdr->data_size);
     sceKernelDcacheWritebackRange(dst, aligned);
 
     VramTexSlot *t = &g_tex_slots[slot];
@@ -213,15 +222,8 @@ static uint32_t hash2i(int x, int y) {
 }
 
 static void swizzle_128x128_8bit(const uint8_t *src, uint8_t *dst) {
-    /* PSP 16-byte x 8-row tile swizzle for crisp 128x128 8-bit CLUT8 texture */
-    for (int by = 0; by < 16; by++) {
-        for (int bx = 0; bx < 8; bx++) {
-            for (int y = 0; y < 8; y++) {
-                memcpy(dst, src + (by * 8 + y) * 128 + bx * 16, 16);
-                dst += 16;
-            }
-        }
-    }
+    /* Dispatches 16x8 PSP GE swizzle via ME/MIST bridge (oot-PSP pattern, SC fallback!) */
+    me_dispatch_swizzle_tex(src, dst, 128u, 128u);
 }
 
 static int upload_proc_clut8_128(const char *tag, int kind) {
@@ -742,10 +744,17 @@ static void draw_weapon_in_hand(const EngineState *s, Vec3 pos, float yaw, float
         sceGuEnable(GU_LIGHTING);
         sceGuColor(0xFFFFFFFFu);
         bind_tex_slot(wm->tex_slot >= 0 ? wm->tex_slot : s->metal_tex_slot);
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                        (int)wm->hdr.index_count, wm->indices, wm->verts);
+        if (wm->flat_verts && wm->flat_vert_count >= 3u) {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                            (int)wm->flat_vert_count, NULL, wm->flat_verts);
+        } else {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                            (int)wm->hdr.index_count, wm->indices, wm->verts);
+        }
         sceGuDisable(GU_TEXTURE_2D);
         sceGuDisable(GU_LIGHTING);
         if (pose->gun_kick > 0.45f && wcat != 5 && wcat != 6) {
@@ -975,10 +984,17 @@ static void draw_character_head(const EngineState *s, Vec3 pos, float yaw, float
                    ? s->head_old_tex_slot
                    : (hm->tex_slot >= 0 ? hm->tex_slot : s->char_tex_slot);
         bind_tex_slot(htex);
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                        (int)hm->hdr.index_count, hm->indices, hm->verts);
+        if (hm->flat_verts && hm->flat_vert_count >= 3u) {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                            (int)hm->flat_vert_count, NULL, hm->flat_verts);
+        } else {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                            (int)hm->hdr.index_count, hm->indices, hm->verts);
+        }
         sceGuDisable(GU_TEXTURE_2D);
         sceGuDisable(GU_LIGHTING);
         used_retail_head = 1;
@@ -3404,19 +3420,33 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
                        ((m->tex_slot >= 0) ? m->tex_slot : s->world_tex_slot);
             int use_alpha = (m->submesh_alpha_mask & (1u << si)) ? 1 : 0;
             bind_tex_slot_ex(slot, use_alpha);
-            sceGumDrawArray(GU_TRIANGLES,
-                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                            (int)sm->idx_count, m->indices + sm->first_idx, m->verts);
+            if (m->flat_verts && sm->first_idx + sm->idx_count <= m->flat_vert_count) {
+                sceGumDrawArray(GU_TRIANGLES,
+                                GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                                GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                                (int)sm->idx_count, NULL, m->flat_verts + sm->first_idx);
+            } else {
+                sceGumDrawArray(GU_TRIANGLES,
+                                GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                                GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                                (int)sm->idx_count, m->indices + sm->first_idx, m->verts);
+            }
         }
     } else {
         int use_slot = (p->kind == 2 && s->rock_tex_slot >= 0) ? s->rock_tex_slot :
                        (m->tex_slot >= 0 ? m->tex_slot : s->world_tex_slot);
         bind_tex_slot_ex(use_slot, (p->kind != 2 && m->has_alpha) ? 1 : 0);
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                        (int)m->hdr.index_count, m->indices, m->verts);
+        if (m->flat_verts && m->flat_vert_count >= 3u) {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                            (int)m->flat_vert_count, NULL, m->flat_verts);
+        } else {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                            (int)m->hdr.index_count, m->indices, m->verts);
+        }
     }
     sceGuDisable(GU_ALPHA_TEST);
     sceGuDisable(GU_TEXTURE_2D);
@@ -3427,10 +3457,17 @@ void engine_gfx_init(void) {
     void *fbp0 = (void *)0;
     void *fbp1 = (void *)(BUF_WIDTH * SCR_HEIGHT * 2);
     void *zbp  = (void *)(BUF_WIDTH * SCR_HEIGHT * 4);
+    /* Query unlocked 4 MiB Slim/3000 hardware eDRAM (or safe 2 MiB fallback on PSP-1000 / PPSSPP!) */
+    g_vram_total = me_get_edram_bytes();
+    if (g_vram_total < 2u * 1024u * 1024u) g_vram_total = 2u * 1024u * 1024u;
+    g_gu_buf_idx = 0;
+    g_gu_in_flight = 0;
+    g_gu_fbp[0] = fbp0;
+    g_gu_fbp[1] = fbp1;
     engine_gfx_reset_tex_cache();
 
     sceGuInit();
-    sceGuStart(GU_DIRECT, g_gu_list);
+    sceGuStart(GU_DIRECT, g_gu_list[0]);
     sceGuDrawBuffer(GU_PSM_5650, fbp0, BUF_WIDTH);
     sceGuDispBuffer(SCR_WIDTH, SCR_HEIGHT, fbp1, BUF_WIDTH);
     sceGuDepthBuffer(zbp, BUF_WIDTH);
@@ -3463,7 +3500,34 @@ void engine_gfx_init(void) {
     sceGuDisplay(GU_TRUE);
 }
 
-void engine_gfx_shutdown(void) { sceGuTerm(); }
+void engine_gfx_shutdown(void) {
+    if (g_gu_in_flight) {
+        sceGuSync(0, 0);
+        g_gu_in_flight = 0;
+    }
+    sceGuTerm();
+}
+
+/* PSP Survival Guide Double-Buffered GE Display List Submit (asynchronous CPU/GPU overlap!) */
+static void gfx_begin_frame_list(void) {
+    sceGuStart(GU_SEND, g_gu_list[g_gu_buf_idx]);
+    sceGuDrawBufferList(GU_PSM_5650, g_gu_fbp[g_gu_buf_idx], BUF_WIDTH);
+}
+
+static void gfx_submit_frame_list(void) {
+    int list_bytes = sceGuFinish();
+    if (list_bytes > 0) {
+        sceKernelDcacheWritebackRange(g_gu_list[g_gu_buf_idx], (list_bytes + 63) & ~63);
+    }
+    if (g_gu_in_flight) {
+        sceGuSync(0, 0);
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
+    }
+    sceGuSendList(GU_TAIL, g_gu_list[g_gu_buf_idx], &g_gu_ctx);
+    g_gu_in_flight = 1;
+    g_gu_buf_idx ^= 1;
+}
 
 /*
  * Iconic Live 3D Mojave Sunset Title Backdrop (v0.17.0):
@@ -3568,10 +3632,7 @@ static void draw_title_backdrop_3d(const EngineState *s) {
 
     sceGuEnable(GU_BLEND);
     engine_ui_draw_hud(s);
-    sceGuFinish();
-    sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
-    sceGuSwapBuffers();
+    gfx_submit_frame_list();
 }
 
 /*
@@ -3666,10 +3727,7 @@ static void draw_intro_cutscene_3d(const EngineState *s) {
 
     sceGuEnable(GU_BLEND);
     engine_ui_draw_hud(s);
-    sceGuFinish();
-    sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
-    sceGuSwapBuffers();
+    gfx_submit_frame_list();
 }
 
 void engine_gfx_render_frame(const EngineState *s) {
@@ -3682,7 +3740,7 @@ void engine_gfx_render_frame(const EngineState *s) {
         engine_gfx_ensure_surface_textures((EngineState *)s);
     }
 
-    sceGuStart(GU_DIRECT, g_gu_list);
+    gfx_begin_frame_list();
 
     if (s->mode == MODE_TITLE) {
         draw_title_backdrop_3d(s);
@@ -3810,7 +3868,22 @@ void engine_gfx_render_frame(const EngineState *s) {
                                      ((p->kind == 5 || (p->kind == 7 && p->style == 0)) ? 1u : 0u);
         prop_boxes[i].pad[0] = prop_boxes[i].pad[1] = prop_boxes[i].pad[2] = 0;
     }
-    uint32_t vis_props = fnv_rs_cull_aabbs_frustum_batch(&fr6, prop_boxes, prop_vis, (uint32_t)s->prop_count);
+    uint32_t vis_props = 0;
+    if (me_get_mode() == ME_MODE_MIST_DUAL && s->prop_count > 0) {
+        static MeFrustumClipBox me_boxes[MAX_PROPS] __attribute__((aligned(64)));
+        static uint8_t me_vis[MAX_PROPS] __attribute__((aligned(64)));
+        for (int i = 0; i < s->prop_count; i++) {
+            me_boxes[i].min_x = prop_boxes[i].min_x; me_boxes[i].min_y = prop_boxes[i].min_y; me_boxes[i].min_z = prop_boxes[i].min_z;
+            me_boxes[i].max_x = prop_boxes[i].max_x; me_boxes[i].max_y = prop_boxes[i].max_y; me_boxes[i].max_z = prop_boxes[i].max_z;
+            me_boxes[i].detail_group = prop_boxes[i].detail_group;
+            me_boxes[i].pad[0] = me_boxes[i].pad[1] = me_boxes[i].pad[2] = 0;
+        }
+        float me_eye[3] = { fr6.eye_x, fr6.eye_y, fr6.eye_z };
+        vis_props = me_dispatch_frustum_clip(fr6.planes, me_eye, fr6.detail_dist, me_boxes, me_vis, (uint32_t)s->prop_count);
+        memcpy(prop_vis, me_vis, (size_t)s->prop_count);
+    } else {
+        vis_props = fnv_rs_cull_aabbs_frustum_batch(&fr6, prop_boxes, prop_vis, (uint32_t)s->prop_count);
+    }
 
     for (int i = 0; i < s->prop_count; i++) {
         if (!prop_vis[i]) continue;
@@ -4041,10 +4114,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuEnable(GU_BLEND);
     engine_ui_draw_hud(s);
 
-    sceGuFinish();
-    sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
-    sceGuSwapBuffers();
+    gfx_submit_frame_list();
 }
 
 #endif /* TARGET_PSP */

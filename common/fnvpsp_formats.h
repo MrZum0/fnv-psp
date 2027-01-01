@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 20
+#define FNVPSP_VERSION_MINOR 21
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -30,6 +30,8 @@ extern "C" {
 #define FNVPSP_MAGIC_PDLG 0x474C4450u /* "PDLG" - dialogue topics, lines, skill checks & quest logs */
 #define FNVPSP_MAGIC_PNOT 0x544F4E50u /* "PNOT" - retail NOTE & TERM story codex & holotape archive */
 #define FNVPSP_MAGIC_PVOX 0x584F5650u /* "PVOX" - sorted binary voice index (all 65,000+ Base+DLC INFO/VoiceType lines) */
+#define FNVPSP_MAGIC_PMRK 0x4B524D50u /* "PMRK" - retail ESM XMRK Map Markers (~187 Mojave + DLC locations) */
+#define FNVPSP_MAGIC_PDR  0x31524450u /* "PDR1" - retail ESM XTEL enterable teleport doors */
 #define FNVPSP_MAGIC_PLND 0x444E4C50u /* "PLND" - ESM LAND 33x33 -> 9x9 Mojave heightmap tiles */
 #define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
@@ -420,6 +422,51 @@ typedef struct FnvPspVoiceEntry {
     uint8_t  resp_idx;      /* Response index (1, 2, 3...) */
     uint8_t  dlc_bit;       /* 0=Base, 1=DM, 2=HH, 3=OWB, 4=LR */
 } FnvPspVoiceEntry;
+
+/*
+ * Retail ESM Map Markers (world_markers.pmrk — v0.21.0):
+ * Extracted from Bethesda REFR records carrying XMRK + FULL + TNAM + DATA (~187 Mojave + 5 DLC sites!).
+ */
+typedef struct FnvPspPmrkHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PMRK */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t marker_count;
+    uint32_t reserved;
+} FnvPspPmrkHeader;
+
+typedef struct FnvPspMapMarker {
+    uint32_t ref_form_id;
+    uint32_t world_form_id;
+    uint32_t name_str_id;  /* Display name in strings.ptxt */
+    float    pos[3];       /* Raw Gamebryo X, Y, Z coordinates */
+    int16_t  grid_x;       /* Derived exterior cell X (floor(pos.x / 4096)) */
+    int16_t  grid_y;       /* Derived exterior cell Y (floor(pos.y / 4096)) */
+    uint16_t marker_type;  /* TNAM icon type (City, Settlement, Vault, Cave, Military, etc.) */
+    uint16_t flags;        /* FNAM flags (bit 0=visible, bit 1=can travel) */
+} FnvPspMapMarker;
+
+/*
+ * Retail ESM XTEL Teleport Doors (world_doors.pdr — v0.21.0):
+ * Connects exterior buildings & interiors directly to their destination CELL FormID & arrival coords!
+ */
+typedef struct FnvPspPdrHeader {
+    uint32_t magic;        /* FNVPSP_MAGIC_PDR */
+    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t door_count;
+    uint32_t reserved;
+} FnvPspPdrHeader;
+
+typedef struct FnvPspTeleportDoor {
+    uint32_t src_ref_form_id;
+    uint32_t src_cell_form_id;
+    uint32_t dst_ref_form_id;  /* Linked door REFR FormID from XTEL[0..3] */
+    uint32_t dst_cell_form_id; /* Resolved target CELL FormID */
+    uint32_t dst_name_str_id;  /* Resolved destination CELL FULL name in strings.ptxt */
+    float    src_pos[3];       /* Door world position (Gamebryo X, Y, Z) */
+    float    dst_pos[3];       /* Arrival position inside target cell (XTEL[4..15]) */
+    float    dst_yaw;          /* Arrival facing (XTEL rot Z) */
+    uint32_t dst_is_interior;  /* 1 if destination CELL has interior flag */
+} FnvPspTeleportDoor;
 
 /*
  * Compact retail ESM LAND heightmap archive (mojave_land.plnd):

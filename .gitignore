@@ -4,9 +4,11 @@
 
 # Build outputs & packaged artifacts (distributed via GitHub Releases)
 dist/
+release/
 *.o
 *.elf
 *.PBP
+*.prx
 PARAM.SFO
 pipeline_core/fnv-pipeline
 macos_app/Resources/AppIcon.iconset/

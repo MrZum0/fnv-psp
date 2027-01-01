@@ -225,7 +225,11 @@ void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part) {
     int dmg = fnv_calc_damage_after_dt_dr(scaled, &eff_st, part, 0);
     s->player_stats.hp -= dmg;
     s->player_hurt_flash = 0.28f;
-    int crippled = fnv_apply_limb_damage(&s->player_stats, part, dmg * 2);
+    int limb_dmg = dmg * 2;
+    if (fnv_has_perk(&s->player_stats, FNV_PERK_ADAMANTIUM_SKELETON)) {
+        limb_dmg = (limb_dmg + 1) / 2;
+    }
+    int crippled = fnv_apply_limb_damage(&s->player_stats, part, limb_dmg);
     if (crippled) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s CRIPPLED!", fnv_body_part_name(part));
         s->vats.banner_timer = 1.6f;

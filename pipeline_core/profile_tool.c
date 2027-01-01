@@ -1445,7 +1445,7 @@ int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stat
     FILE *rf = fopen(rep_path, "w");
     if (!rf) return -1;
     uint64_t ram_cap = (opts->psp_model == 1000) ? (24ull * 1024 * 1024) : (52ull * 1024 * 1024);
-    uint64_t vram_cap = 2ull * 1024 * 1024;
+    uint64_t vram_cap = (opts->psp_model == 1000) ? (2ull * 1024 * 1024) : (4ull * 1024 * 1024);
     fprintf(rf, "{\n");
     fprintf(rf, "  \"pspModel\": %d,\n", opts->psp_model);
     fprintf(rf, "  \"targetFps\": %d,\n", opts->target_fps);
@@ -1472,6 +1472,8 @@ int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stat
     fprintf(rf, "  \"stringsIndexed\": %u,\n", stats->strings_indexed);
     fprintf(rf, "  \"assetMapEntries\": %u,\n", stats->asset_map_entries);
     fprintf(rf, "  \"questLogs\": %u,\n", stats->quest_logs);
+    fprintf(rf, "  \"mapMarkers\": %u,\n", stats->map_markers);
+    fprintf(rf, "  \"teleportDoors\": %u,\n", stats->teleport_doors);
     fprintf(rf, "  \"animBaked\": %u,\n", stats->anim_baked);
     fprintf(rf, "  \"audioFound\": %u,\n", stats->audio_found);
     fprintf(rf, "  \"audioConverted\": %u,\n", stats->audio_converted);
@@ -1491,6 +1493,24 @@ int profile_write_outputs(const PipelineOptions *opts, const PipelineStats *stat
             fnv_emit_log("Packaged EBOOT.PBP -> %s", eboot_dst);
         } else {
             fnv_emit_log("Warning: failed to copy EBOOT.PBP from %s", opts->eboot_path);
+        }
+        /* Bundle companion 4 MiB Slim/3000 eDRAM unlock kernel PRX (`fnv_edram.prx`) alongside EBOOT.PBP! */
+        char prx_src[2048];
+        snprintf(prx_src, sizeof(prx_src), "%s", opts->eboot_path);
+        char *sl = strrchr(prx_src, '/');
+#ifdef _WIN32
+        char *bsl = strrchr(prx_src, '\\');
+        if (bsl && (!sl || bsl > sl)) sl = bsl;
+#endif
+        if (sl) {
+            snprintf(sl + 1, sizeof(prx_src) - (size_t)(sl + 1 - prx_src), "fnv_edram.prx");
+            if (fs_file_exists(prx_src)) {
+                char prx_dst[2048];
+                snprintf(prx_dst, sizeof(prx_dst), "%s/fnv_edram.prx", game_dir);
+                if (fs_copy_file(prx_src, prx_dst) == 0) {
+                    fnv_emit_log("Packaged 4 MiB eDRAM PRX -> %s", prx_dst);
+                }
+            }
         }
     }
 

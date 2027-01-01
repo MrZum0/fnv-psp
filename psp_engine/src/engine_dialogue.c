@@ -411,7 +411,7 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
     d->node_id = node_id;
 
     /* 1. DOC MITCHELL (Multi-Turn Canonical Awakening + Clinic Medicine Check + Vigor Tester) */
-    if (a->is_doctor || strstr(a->name, "DOC MITCHELL")) {
+    if ((a->is_doctor && !strstr(a->name, "USANAGI")) || strstr(a->name, "DOC MITCHELL")) {
         if (node_id == 0) {
             if (!keep_subtitle) {
                 snprintf(d->subtitle, sizeof(d->subtitle),
@@ -1034,11 +1034,67 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
         add_opt(d, "See you around the Outpost.", "Keep your powder dry.", 0, 0, 1, 0, 0);
         return;
     }
+    if (strstr(a->name, "USANAGI")) {
+        int inst = fnv_implant_count_installed(&s->player_stats);
+        int cap_end = (int)s->player_stats.special[2] - ((s->player_stats.implant_mask & (1u << FNV_IMPLANT_END)) ? 1 : 0);
+        if (cap_end < 1) cap_end = 1;
+        if (node_id == 0) {
+            if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
+                     "Welcome to the New Vegas Medical Clinic! I'm Dr. Usanagi. Your Endurance supports up to %d cybernetic implants (%d/%d installed).",
+                     cap_end, inst, cap_end);
+            add_opt(d, "Patch up my wounds, limbs & radiation (Free Clinic Care).",
+                    "There you go - vitals stabilized and limbs mended!", 0, 0, 0, 2, 0);
+            add_opt_ex(d, "Browse S.P.E.C.I.A.L. Implants (+1 Stat, 4,000 Caps each)",
+                       "Each S.P.E.C.I.A.L. implant permanently raises that attribute by +1!", 0, 0, 0, 13, 0, 1, 0);
+            add_opt_ex(d, "Browse Combat Implants (Sub-Dermal +4 DT / Monocyte Regen)",
+                       "Sub-Dermal Armor grants +4 permanent DT (8,000 Caps); Monocyte Breeder regenerates HP (12,000 Caps).",
+                       0, 0, 0, 13, 0, 2, 0);
+            add_opt(d, "Maybe later, Doctor.", "Stay healthy out there in the Mojave.", 0, 0, 1, 0, 0);
+        } else if (node_id == 1) {
+            if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
+                     "S.P.E.C.I.A.L. IMPLANTS (4,000 CAPS EACH | SLOTS %d/%d):", inst, cap_end);
+            add_opt(d, "Install STR Implant (+1 Strength - 4,000 Caps)",
+                    "Hypertrophy Accelerator implanted! +1 permanent Strength!", 0, 0, 0, 16, FNV_IMPLANT_STR);
+            add_opt(d, "Install PER Implant (+1 Perception - 4,000 Caps)",
+                    "Optics Enhancer implanted! +1 permanent Perception!", 0, 0, 0, 16, FNV_IMPLANT_PER);
+            add_opt(d, "Install END Implant (+1 Endurance - 4,000 Caps)",
+                    "Nociception Regulator implanted! +1 permanent Endurance!", 0, 0, 0, 16, FNV_IMPLANT_END);
+            add_opt_ex(d, "More S.P.E.C.I.A.L. Implants (INT / AGI / LCK / CHA) ->",
+                       "Here are our cognitive, reflex and probability implants.", 0, 0, 0, 13, 0, 3, 0);
+            add_opt_ex(d, "<- Back to Clinic Menu", "What else can I help you with?", 0, 0, 0, 13, 0, 0, 0);
+        } else if (node_id == 2) {
+            if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
+                     "COMBAT IMPLANTS (SLOTS %d/%d):", inst, cap_end);
+            add_opt(d, "Install Sub-Dermal Armor (+4 Permanent DT - 8,000 Caps)",
+                    "Sub-Dermal Armor weave installed! +4 permanent Damage Threshold!", 0, 0, 0, 16, FNV_IMPLANT_SUBDERMAL);
+            add_opt(d, "Install Monocyte Breeder (Passive HP Regen - 12,000 Caps)",
+                    "Monocyte Breeder online! Your tissues will now steadily regenerate HP!", 0, 0, 0, 16, FNV_IMPLANT_MONOCYTE);
+            add_opt(d, "Install CHA Implant (+1 Charisma - 4,000 Caps)",
+                    "Empathy Synthesizer implanted! +1 permanent Charisma!", 0, 0, 0, 16, FNV_IMPLANT_CHA);
+            add_opt_ex(d, "<- Back to Clinic Menu", "Anything else, Courier?", 0, 0, 0, 13, 0, 0, 0);
+        } else {
+            if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
+                     "S.P.E.C.I.A.L. IMPLANTS PAGE 2 (4,000 CAPS EACH | SLOTS %d/%d):", inst, cap_end);
+            add_opt(d, "Install INT Implant (+1 Intelligence - 4,000 Caps)",
+                    "Logic Co-Processor implanted! +1 permanent Intelligence!", 0, 0, 0, 16, FNV_IMPLANT_INT);
+            add_opt(d, "Install AGI Implant (+1 Agility - 4,000 Caps)",
+                    "Reflex Booster implanted! +1 permanent Agility!", 0, 0, 0, 16, FNV_IMPLANT_AGI);
+            add_opt(d, "Install LCK Implant (+1 Luck - 4,000 Caps)",
+                    "Probability Calculator implanted! +1 permanent Luck!", 0, 0, 0, 16, FNV_IMPLANT_LCK);
+            add_opt_ex(d, "<- Back to Clinic Menu", "Take care of those new implants!", 0, 0, 0, 13, 0, 0, 0);
+        }
+        return;
+    }
     if (strstr(a->name, "ARCADE")) {
         if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
                  "Arcade Gannon, Followers of the Apocalypse. Freeside's short on medicine - maybe I can do more good out with you.");
         add_opt(d, "Join me, Arcade! (Companion: +20%% Healing & Plasma)",
                 "Splendid. I'll keep my Plasma Defender charged and patch up your wounds.", 0, 0, 1, 8, COMP_ARCADE);
+        if (!fnv_has_perk(&s->player_stats, FNV_PERK_POWER_ARMOR_TRAINING)) {
+            add_opt(d, "Teach me Remnants Power Armor Training! (For Auld Lang Syne)",
+                    "Alright - keep it quiet! Here's the Remnants servo calibration: Power Armor Training unlocked (+4 DT)!",
+                    5, 35, 0, 17, 0);
+        }
         add_opt(d, "Keep up the good work at Old Mormon Fort.", "Take care out there.", 0, 0, 1, 0, 0);
         return;
     }
@@ -1080,7 +1136,11 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
         if (!keep_subtitle) snprintf(d->subtitle, sizeof(d->subtitle),
                  "Elder McNamara of the Brotherhood of Steel. Help secure our Hidden Valley bunker and earn Power Armor training.");
         add_opt(d, "Complete BoS Mojave recon (Still in the Dark -> Power Armor!)",
-                "Outstanding service! T-45d Power Armor & Tri-Beam Laser Rifle are yours, Paladin!", 5, 25, 0, 9, 1);
+                "Outstanding service! Power Armor Training, T-45d Power Armor & Tri-Beam Laser Rifle are yours, Paladin!", 5, 25, 0, 9, 1);
+        if (!fnv_has_perk(&s->player_stats, FNV_PERK_POWER_ARMOR_TRAINING)) {
+            add_opt(d, "Grant Brotherhood Power Armor Training (+4 DT w/ T-45d)",
+                    "Very well, Paladin. Power Armor Training is now recorded in your Pip-Boy!", 0, 0, 0, 17, 0);
+        }
         add_opt(d, "Ad Victoriam, Elder.", "Keep our bunker's location secret.", 0, 0, 1, 0, 0);
         return;
     }
@@ -1510,6 +1570,29 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
                 s->elijah_fate = 2;
                 quest_on_story4_beat(s, STORY4_ELIJAH_DEFEATED);
             }
+        } else if (opt.action == 16) {
+            /* Dr. Usanagi New Vegas Medical Clinic Cybernetic Implants (v0.21.0) */
+            FnvImplantId imp = (FnvImplantId)opt.story_beat;
+            int32_t cost = fnv_implant_cost(imp);
+            if (!fnv_can_install_implant(&s->player_stats, imp)) {
+                snprintf(d->subtitle, sizeof(d->subtitle),
+                         "Sorry Courier - you already have that implant or reached your Endurance slot limit!");
+            } else if (s->player_stats.caps < cost) {
+                snprintf(d->subtitle, sizeof(d->subtitle),
+                         "That procedure requires %d Caps (you currently have %d Caps).", (int)cost, (int)s->player_stats.caps);
+            } else {
+                s->player_stats.caps -= cost;
+                fnv_install_implant(&s->player_stats, imp);
+                audio_play_sfx(SFX_STIMPAK);
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "IMPLANT: %s!", fnv_implant_name(imp));
+                s->vats.banner_timer = 2.0f;
+            }
+        } else if (opt.action == 17) {
+            /* Power Armor Training (Brotherhood of Steel / Remnants) */
+            fnv_grant_perk(&s->player_stats, FNV_PERK_POWER_ARMOR_TRAINING);
+            audio_play_sfx(SFX_LEVELUP);
+            snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "PERK: POWER ARMOR TRAINING!");
+            s->vats.banner_timer = 1.8f;
         } else if (opt.action == 3 && !d->has_spoken_intro) {
             d->has_spoken_intro = 1;
             fnv_award_xp(&s->player_stats, 40);

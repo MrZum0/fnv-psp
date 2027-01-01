@@ -20,7 +20,8 @@ extern "C" {
 
 #define FNV_MAX_INVENTORY 28
 #define FNV_FACTION_COUNT 7
-#define FNV_PERK_COUNT    8
+#define FNV_PERK_COUNT    16
+#define FNV_IMPLANT_COUNT 9
 #define FNV_TRAIT_COUNT   8
 #define FNV_SKILL_COUNT   13
 #define FNV_ARMOR_COUNT   12
@@ -71,15 +72,36 @@ typedef enum FnvFactionId {
 } FnvFactionId;
 
 typedef enum FnvPerkId {
-    FNV_PERK_TOUGHNESS    = 0, /* +3 DT */
-    FNV_PERK_ACTION_BOY   = 1, /* +15 Max AP */
-    FNV_PERK_BLOODY_MESS  = 2, /* +5% All Damage */
-    FNV_PERK_SWIFT_LEARNER = 3, /* +10% XP */
-    FNV_PERK_COMMANDO     = 4, /* +20% V.A.T.S. accuracy */
-    FNV_PERK_RAPID_RELOAD = 5, /* -25% reload time */
-    FNV_PERK_EDUCATED     = 6, /* +2 Skill Points per level */
-    FNV_PERK_CONFIRMED    = 7  /* +10% damage vs humanoids */
+    FNV_PERK_TOUGHNESS            = 0,  /* +3 DT */
+    FNV_PERK_ACTION_BOY           = 1,  /* +15 Max AP */
+    FNV_PERK_BLOODY_MESS          = 2,  /* +5% All Damage */
+    FNV_PERK_SWIFT_LEARNER        = 3,  /* +10% XP */
+    FNV_PERK_COMMANDO             = 4,  /* +20% V.A.T.S. accuracy */
+    FNV_PERK_RAPID_RELOAD         = 5,  /* -25% reload time */
+    FNV_PERK_EDUCATED             = 6,  /* +2 Skill Points per level */
+    FNV_PERK_CONFIRMED            = 7,  /* +10% damage vs humanoids */
+    FNV_PERK_JURY_RIGGING         = 8,  /* Half repair cap cost + +35% bonus CND restored */
+    FNV_PERK_GRIM_REAPERS_SPRINT  = 9,  /* +20 AP restored on every V.A.T.S. kill */
+    FNV_PERK_BETTER_CRITICALS     = 10, /* +50% Critical Hit damage */
+    FNV_PERK_ADAMANTIUM_SKELETON  = 11, /* -50% incoming limb damage */
+    FNV_PERK_CHEMIST              = 12, /* +100% Stimpak / Hardcore chem effectiveness */
+    FNV_PERK_RAD_CHILD            = 13, /* Passive HP regeneration when irradiated (RAD >= 200) */
+    FNV_PERK_SILENT_RUNNING       = 14, /* Full movement speed while sneaking & harder to spot */
+    FNV_PERK_POWER_ARMOR_TRAINING = 15  /* Unlocks full T-45d / Remnants Power Armor (+4 DT, +2 STR) */
 } FnvPerkId;
+
+/* New Vegas Medical Clinic (Dr. Usanagi) 9 Canonical Implants (capped by Endurance!) */
+typedef enum FnvImplantId {
+    FNV_IMPLANT_STR      = 0, /* Hypertrophy Accelerator (+1 STR, 4000 caps) */
+    FNV_IMPLANT_PER      = 1, /* Optics Enhancer (+1 PER, 4000 caps) */
+    FNV_IMPLANT_END      = 2, /* Nociception Regulator (+1 END, 4000 caps) */
+    FNV_IMPLANT_CHA      = 3, /* Empathy Synthesizer (+1 CHA, 4000 caps) */
+    FNV_IMPLANT_INT      = 4, /* Logic Co-Processor (+1 INT, 4000 caps) */
+    FNV_IMPLANT_AGI      = 5, /* Reflex Booster (+1 AGI, 4000 caps) */
+    FNV_IMPLANT_LCK      = 6, /* Probability Calculator (+1 LCK, 4000 caps) */
+    FNV_IMPLANT_SUBDERMAL= 7, /* Sub-Dermal Armor (+4 DT permanent, 8000 caps) */
+    FNV_IMPLANT_MONOCYTE = 8  /* Monocyte Breeder (passive HP regeneration, 12000 caps) */
+} FnvImplantId;
 
 typedef struct FnvFactionRep {
     uint8_t fame;   /* 0..100 */
@@ -147,9 +169,11 @@ typedef struct FnvActorStats {
     uint8_t       chargen_done;       /* 1 after Doc Mitchell Vigor Tester / CharGen */
     uint32_t      owned_armor_mask;
     uint32_t      owned_helm_mask;
-    uint32_t      perk_mask;          /* bitmask of FnvPerkId */
+    uint32_t      perk_mask;          /* bitmask of FnvPerkId (16 perks) */
     uint32_t      trait_mask;         /* bitmask of FnvTraitId (max 2 active) */
     uint32_t      tag_skill_mask;     /* bitmask of 3 tagged skills (+15 each) */
+    uint16_t      implant_mask;       /* bitmask of FnvImplantId (0..8 Dr. Usanagi Clinic Implants) */
+    uint16_t      implant_pad;
     FnvFactionRep factions[FNV_FACTION_COUNT];
 } FnvActorStats;
 
@@ -257,6 +281,11 @@ const char *fnv_perk_name(FnvPerkId perk);
 const char *fnv_perk_desc(FnvPerkId perk);
 int         fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk);
 int         fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk);
+const char *fnv_implant_name(FnvImplantId imp);
+int32_t     fnv_implant_cost(FnvImplantId imp);
+int         fnv_implant_count_installed(const FnvActorStats *actor);
+int         fnv_can_install_implant(const FnvActorStats *actor, FnvImplantId imp);
+int         fnv_install_implant(FnvActorStats *actor, FnvImplantId imp);
 const char *fnv_trait_name(FnvTraitId trait);
 const char *fnv_trait_desc(FnvTraitId trait);
 int         fnv_has_trait(const FnvActorStats *actor, FnvTraitId trait);

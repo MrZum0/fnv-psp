@@ -393,6 +393,83 @@ void world_update_weather_and_hazards(EngineState *s, float dt) {
     }
 }
 
+/* ============================================================================
+ * v0.21.0 1:1 RETAIL SWIMMING & O2 BREATH + 24-HOUR RADIANT AI NPC SCHEDULES
+ * ============================================================================ */
+
+void world_update_swimming(EngineState *s, float dt) {
+    if (!s) return;
+    int in_water = 0;
+    if (!s->in_interior) {
+        for (int i = 0; i < s->prop_count; i++) {
+            const WorldProp *p = &s->props[i];
+            if (p->style != 31) continue; /* Shimmering water plane (Source/Virgin River/Lake Mead/Colorado) */
+            float hx = p->scale.x * 0.5f;
+            float hz = p->scale.z * 0.5f;
+            if (fabsf(s->player_pos.x - p->pos.x) <= hx &&
+                fabsf(s->player_pos.z - p->pos.z) <= hz) {
+                in_water = 1;
+                break;
+            }
+        }
+    }
+    s->player_swimming = in_water;
+    if (in_water) {
+        /* Crouching in water dives underwater (drains O2); surface swimming recovers O2! */
+        if (s->player_crouching) {
+            s->player_o2 -= dt * 12.0f;
+            if (s->player_o2 < 0.0f) {
+                s->player_o2 = 0.0f;
+                if (fmodf(s->time_sec, 1.5f) < dt && s->player_stats.hp > 5) {
+                    s->player_stats.hp -= 4;
+                }
+            }
+        } else {
+            s->player_o2 += dt * 35.0f;
+            if (s->player_o2 > 100.0f) s->player_o2 = 100.0f;
+        }
+    } else {
+        s->player_o2 += dt * 45.0f;
+        if (s->player_o2 > 100.0f) s->player_o2 = 100.0f;
+    }
+}
+
+void world_update_radiant_ai(EngineState *s, float dt) {
+    if (!s || s->in_interior) return;
+    int is_night = (s->game_hour >= 20.0f || s->game_hour < 6.0f) ? 1 : 0;
+    for (int i = 0; i < s->enemy_count; i++) {
+        ActorEntity *e = &s->enemies[i];
+        if (!e->active || e->dying || e->is_hostile) continue;
+        /* Pause schedule when Courier 6 approaches within conversation range! */
+        if (engine_dist3(e->pos, s->player_pos) <= 3.6f) continue;
+
+        int is_guard = (strstr(e->name, "NCR") || strstr(e->name, "RANGER") ||
+                        strstr(e->name, "SECURITRON") || strstr(e->name, "VICTOR") ||
+                        strstr(e->name, "PALADIN") || strstr(e->name, "GUARD") ||
+                        strstr(e->name, "CENTURION") || strstr(e->name, "PRAETORIAN")) ? 1 : 0;
+        /* Daytime: gentle town/vendor stroll; Nighttime: guards patrol wider, townsfolk settle near porches */
+        float rad = is_night ? (is_guard ? 2.4f : 0.65f) : (e->is_vendor ? 0.55f : 1.75f);
+        float off_x = is_night && !is_guard ? -0.9f : 0.0f;
+        float off_z = is_night && !is_guard ? -0.9f : 0.0f;
+        float tx = e->home_x + off_x + sinf(e->patrol_angle + (float)i * 1.3f) * rad;
+        float tz = e->home_z + off_z + cosf(e->patrol_angle * 0.8f + (float)i * 0.9f) * (rad * 0.7f);
+        float dx = tx - e->pos.x;
+        float dz = tz - e->pos.z;
+        float d2 = dx * dx + dz * dz;
+        if (d2 > 0.04f) {
+            float spd = is_guard ? 1.45f : (is_night ? 0.85f : 1.15f);
+            float inv = 1.0f / sqrtf(d2);
+            e->pos.x += dx * inv * spd * dt;
+            e->pos.z += dz * inv * spd * dt;
+            e->pos.y = world_terrain_height(s, e->pos.x, e->pos.z);
+            physics_resolve_actor_props(&e->pos, 0.45f, s->props, s->prop_count);
+            e->yaw = atan2f(dx, -dz);
+            e->walk_phase += dt * 4.2f;
+            anim_eval_pose(&e->pose, ANIM_WALK, e->walk_phase, 0.0f, 0.0f, 0.0f, s->time_sec);
+        }
+    }
+}
+
 int world_is_mojave_zone(ZoneId zone) {
     return (zone == ZONE_GOODSPRINGS || zone == ZONE_PRIMM || zone == ZONE_NOVAC ||
             zone == ZONE_BOULDER_CITY || zone == ZONE_STRIP || zone == ZONE_GUN_RUNNERS);
@@ -820,12 +897,20 @@ static void build_strip_exterior(EngineState *s, float ax, float az) {
     add_actor(s, ax, az, "CHAIRMEN THUG",      1, 0, 0,  5.5f, -11.5f, 95, 5, 0.08f, 5);
 }
 
+#ifndef TARGET_PSP
+void engine_apply_cpu_clock(int mhz_222) { (void)mhz_222; }
+#endif
+
 static void build_gun_runners(EngineState *s, float ax, float az) {
     add_prop(s, ax, az,  0.0f, 0.0f, -8.5f,  5.0f, 3.4f, 4.5f, 0.0f, 0xFF485A68u, 0, "GUN RUNNERS KIOSK");
     add_prop(s, ax, az,  0.0f, 3.4f, -6.2f,  4.2f, 1.0f, 0.35f,0.0f, 0xFF40C0FFu, 7, "GUN RUNNERS SIGN");
     add_prop(s, ax, az, -9.5f, 0.0f, -12.0f, 7.0f, 4.0f, 5.5f, 0.0f, 0xFF404850u, 0, "FACTORY WALL");
     add_prop(s, ax, az,  3.5f, 0.0f, -4.5f,  1.2f, 0.9f, 1.2f, 0.1f, 0xFF3C5C7Du, 5, "ARSENAL CRATE");
+    /* New Vegas Medical Clinic (Dr. Usanagi's 9 Cybernetic Implants — right east of Gun Runners!) */
+    add_prop(s, ax, az, 12.5f, 0.0f, -9.0f,  7.6f, 4.2f, 5.6f, 0.0f, 0xFF98A6AAu, 0, "NEW VEGAS CLINIC");
+    add_prop_styled(s, ax, az, 10.5f, 0.0f, -4.6f, 1.2f, 0.72f, 2.0f, 0.0f, 0xFF687A5Cu, 7, 1, INT_NONE, "SURGICAL BED");
     add_actor(s, ax, az, "VENDORTRON",    0, 1, 0,  0.0f, -5.2f, 300, 15, 0.25f, 8);
+    add_actor(s, ax, az, "DR. USANAGI",   0, 0, 1,  9.2f, -3.5f, 160,  6, 0.10f, 6);
     add_actor(s, ax, az, "FIEND RAIDER",  1, 0, 0, -8.0f, -5.0f, 90, 4, 0.08f, 5);
 }
 
@@ -1476,6 +1561,64 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
     companion_teleport_near_player(s);
 }
 
+void engine_enter_retail_interior(EngineState *s, uint32_t cell_form_id, const char *interior_name) {
+    if (!s) return;
+    audio_play_sfx(SFX_DOOR);
+    s->in_interior = 1;
+    s->open_world_active = 0;
+    s->current_interior = INT_RETAIL_CELL;
+    s->active_retail_cell_id = cell_form_id;
+    s->ext_return_pos = s->player_pos;
+    s->ext_return_yaw = s->cam_yaw;
+    s->prop_count = 0;
+    s->enemy_count = 0;
+    s->player_vy = 0.0f;
+    s->player_grounded = 1;
+    s->player_swimming = 0;
+    snprintf(s->manifest.active_cell, sizeof(s->manifest.active_cell), "%.39s",
+             (interior_name && interior_name[0]) ? interior_name : "Mojave Interior");
+
+    /* Enclosed furnished shell (matching Doc Mitchell/Saloon room proportions) + Exit Door */
+    add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E4D72u, 6, INT_NONE, "EXIT TO MOJAVE");
+    add_prop_styled(s, 0.0f, 0.0f, 0.0f, 0.0f, -1.5f, 4.6f, 0.04f, 4.6f, 0.0f, 0xFF3E4A5Eu, 8, 13, INT_NONE, "INTERIOR RUG");
+    add_prop(s, 0.0f, 0.0f, 5.2f, 0.0f, -5.8f, 1.1f, 0.85f, 1.1f, 0.0f, 0xFF3E6082u, 5, "INTERIOR STASH");
+
+    /* Stream REAL retail ESM cell_refs.pref objects belonging to `cell_form_id` into this room! */
+    int streamed = 0;
+    for (int i = 0; i < s->cell_ref_count && streamed < 24 && s->prop_count < MAX_PROPS - 4; i++) {
+        const FnvPspCellRef *r = &s->cell_refs[i];
+        if (r->cell_form_id != cell_form_id) continue;
+        if (r->kind == FNVPSP_REF_KIND_DOOR) continue;
+        /* Normalize Gamebryo coordinates (64 units ~ 1m) cleanly inside [-6.2..+6.2] x [-7.5..+3.5] */
+        float lx = r->pos[0] / 64.0f;
+        float lz = -r->pos[1] / 64.0f;
+        if (lx < -6.0f || lx > 6.0f) lx = fmodf(lx, 5.6f);
+        if (lz < -7.2f || lz > 3.2f) lz = -2.0f + fmodf(lz, 4.2f);
+        const AssetMapEntryRam *am = assets_lookup_form(s, r->base_form_id);
+        AssetMapEntryRam disk_am;
+        if (!am && assets_lookup_form_disk(s, r->base_form_id, &disk_am)) am = &disk_am;
+        const char *lbl = (am && am->name[0]) ? am->name : "RETAIL PROP";
+        if (r->kind == FNVPSP_REF_KIND_NPC && s->enemy_count < MAX_ENEMIES) {
+            add_actor(s, 0.0f, 0.0f, lbl, 0, 0, 0, lx, lz, 120, 4, 0.06f, 4);
+        } else {
+            add_prop_styled(s, 0.0f, 0.0f, lx, 0.0f, lz, 1.3f, 1.0f, 1.3f, r->rot[2],
+                            0xFF4C5E74u, 7, 7, INT_NONE, lbl);
+        }
+        streamed++;
+    }
+
+    s->player_pos.x = 0.0f; s->player_pos.y = 0.0f; s->player_pos.z = 3.2f;
+    s->cam_yaw = 0.0f;
+    s->cam_inited = 0;
+    assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
+    assets_bind_character_models(s);
+    assets_bind_interior_models(s);
+    companion_teleport_near_player(s);
+    save_autosave(s);
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "ENTERED: %.24s", s->manifest.active_cell);
+    s->vats.banner_timer = 1.4f;
+}
+
 void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name) {
     audio_play_sfx(SFX_DOOR);
     build_interior_room(s, id, interior_name);
@@ -1519,6 +1662,10 @@ void engine_exit_to_exterior(EngineState *s) {
     } else if (prev_int == INT_LUCKY_38) {
         s->player_pos.x = ax + 0.0f; s->player_pos.z = az - 14.5f;
         s->cam_yaw = 3.14f;
+    } else if (prev_int == INT_RETAIL_CELL) {
+        s->player_pos = s->ext_return_pos;
+        s->cam_yaw = s->ext_return_yaw;
+        s->active_retail_cell_id = 0;
     } else {
         s->player_pos.x = ax - 9.5f; s->player_pos.z = az - 3.6f;
         s->cam_yaw = 3.14f;
@@ -1690,6 +1837,8 @@ void engine_init_defaults(EngineState *s) {
     s->cam_dist = 3.65f;
     s->cfg_fov = 62.0f;
     s->cfg_detail_dist = 1; /* NORMAL detailGroup culling */
+    s->cfg_clock_222 = 0;   /* 333 MHz max by default (toggleable to 222 MHz in Pause Menu!) */
+    s->player_o2 = 100.0f;
     s->game_hour = 9.5f;   /* 09:30 AM Mojave morning */
     s->game_day = 1;
     s->flashlight_on = 0;
@@ -1884,11 +2033,11 @@ int engine_repair_active_weapon(EngineState *s) {
         if (s->weapon.condition > 100.0f) s->weapon.condition = 100.0f;
         s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
         audio_play_sfx(SFX_RELOAD);
-        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIR KIT USED -> %.0f%% CND!", s->weapon.condition);
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIR KIT USED -> %d%% CND!", (int)(s->weapon.condition + 0.5f));
         s->vats.banner_timer = 1.2f;
         return 1;
     }
-    int cost = 15;
+    int cost = fnv_has_perk(&s->player_stats, FNV_PERK_JURY_RIGGING) ? 7 : 15;
     if (s->player_stats.caps < cost) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIR NEEDS %d CAPS", cost);
         s->vats.banner_timer = 1.0f;
@@ -1896,22 +2045,24 @@ int engine_repair_active_weapon(EngineState *s) {
     }
     s->player_stats.caps -= cost;
     float gain = 18.0f + (float)s->player_stats.repair_skill * 0.45f;
+    if (fnv_has_perk(&s->player_stats, FNV_PERK_JURY_RIGGING)) gain += 35.0f;
     s->weapon.condition += gain;
     if (s->weapon.condition > 100.0f) s->weapon.condition = 100.0f;
     s->weapons[s->active_weapon_idx].condition = s->weapon.condition;
     audio_play_sfx(SFX_RELOAD);
-    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIRED %s (%.0f%%)", s->weapon.name, s->weapon.condition);
+    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "REPAIRED %s (%d%%)", s->weapon.name, (int)(s->weapon.condition + 0.5f));
     s->vats.banner_timer = 1.1f;
     return 1;
 }
 
 int engine_try_interact(EngineState *s) {
-    /* 1. Enter/Exit Doors */
+    /* 1. Enter/Exit Doors (including dynamic retail FalloutNV.esm XTEL interiors!) */
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
         if (p->kind != 6) continue;
         if (engine_dist3(s->player_pos, p->pos) <= 2.8f) {
             if (s->in_interior) engine_exit_to_exterior(s);
+            else if (p->interior_id == INT_RETAIL_CELL && p->dest_cell_id != 0u) engine_enter_retail_interior(s, p->dest_cell_id, p->label);
             else if (p->interior_id != INT_NONE) engine_enter_interior_id(s, (InteriorId)p->interior_id, p->label);
             else engine_enter_interior(s, p->label);
             return 1;
@@ -2066,6 +2217,7 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
     ZoneId z = (tc->zone_id < MAX_ZONES) ? (ZoneId)tc->zone_id : ZONE_GOODSPRINGS;
     engine_load_zone(s, z);
     if (s->open_world_active) {
+        int matched_hub = 0;
         for (int hi = 0; hi < MOJAVE_HUB_COUNT; hi++) {
             if (strcasecmp(kMojaveHubNames[hi], tc->name) == 0) {
                 RsHubMeta hm;
@@ -2073,10 +2225,29 @@ int engine_travel_to_cell(EngineState *s, int travel_idx) {
                     s->player_pos.x = hm.ax;
                     s->player_pos.z = hm.az + 5.5f;
                     s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
-    s->cam_inited = 0;
+                    s->cam_inited = 0;
                     world_stream_mojave_if_needed(s, 1);
                 }
+                matched_hub = 1;
                 break;
+            }
+        }
+        if (!matched_hub && tc->is_retail_marker) {
+            s->player_pos.x = tc->world_x;
+            s->player_pos.z = tc->world_z;
+            s->player_pos.y = world_terrain_height(s, s->player_pos.x, s->player_pos.z);
+            s->cam_inited = 0;
+            world_stream_mojave_if_needed(s, 1);
+        }
+    }
+    /* If retail ESM XTEL interior doors were loaded, expose nearby interior door prop so player can enter! */
+    if (!s->in_interior && s->retail_door_ram_count > 0 && s->prop_count < MAX_PROPS) {
+        const RetailDoorRam *rd = &s->retail_doors[travel_idx % s->retail_door_ram_count];
+        if (rd->dst_cell_form_id != 0u && rd->dst_is_interior) {
+            add_prop_ex(s, s->player_pos.x, s->player_pos.z, 3.2f, 0.0f, -4.5f,
+                        1.45f, 2.35f, 0.28f, 0.0f, 0xFF3E6288u, 6, INT_RETAIL_CELL, rd->dst_name);
+            if (s->prop_count > 0) {
+                s->props[s->prop_count - 1].dest_cell_id = rd->dst_cell_form_id;
             }
         }
     }
@@ -2318,6 +2489,87 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
     snprintf(path, sizeof(path), "%s/story_notes.pnot", data_dir);
     story_notes_load_pnot(s, path, str_blob, str_offsets, str_count, str_blob_sz);
 
+    /* v0.21.0: Load ALL ~187 retail ESM XMRK Map Markers (`world_markers.pmrk`) into Pip-Boy MAP! */
+    snprintf(path, sizeof(path), "%s/world_markers.pmrk", data_dir);
+    FILE *fmk = fopen(path, "rb");
+    if (fmk) {
+        FnvPspPmrkHeader mh;
+        if (fread(&mh, sizeof(mh), 1, fmk) == 1 &&
+            mh.magic == FNVPSP_MAGIC_PMRK && mh.version == FNVPSP_FMT_VERSION) {
+            s->retail_marker_count = mh.marker_count;
+            uint32_t scan = mh.marker_count > 1024u ? 1024u : mh.marker_count;
+            for (uint32_t i = 0; i < scan && s->travel_cell_count < MAX_FAST_CELLS; i++) {
+                FnvPspMapMarker mk;
+                if (fread(&mk, sizeof(mk), 1, fmk) != 1) break;
+                const char *mn = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, mk.name_str_id);
+                if (!mn || strlen(mn) < 3) continue;
+                int dup = 0;
+                for (int k = 0; k < s->travel_cell_count; k++) {
+                    if (strcasecmp(s->travel_cells[k].name, mn) == 0) { dup = 1; break; }
+                }
+                if (dup) continue;
+                FastTravelCell *tc = &s->travel_cells[s->travel_cell_count++];
+                memset(tc, 0, sizeof(*tc));
+                tc->form_id = mk.ref_form_id;
+                tc->world_form_id = mk.world_form_id;
+                snprintf(tc->name, sizeof(tc->name), "%.35s", mn);
+                snprintf(tc->world_name, sizeof(tc->world_name), "Mojave Wasteland");
+                tc->grid_x = mk.grid_x;
+                tc->grid_y = mk.grid_y;
+                tc->zone_id = ZONE_GOODSPRINGS;
+                tc->on_mojave = 1;
+                tc->is_retail_marker = 1;
+                /* Project retail Mojave grid (-32..+32) onto 2.4km open world & 0..100 Pip-Boy Map UV */
+                float wx = (float)mk.grid_x * 28.0f;
+                float wz = -(float)mk.grid_y * 28.0f;
+                if (wx < -1100.0f) wx = -1100.0f;
+                if (wx >  1100.0f) wx =  1100.0f;
+                if (wz < -1100.0f) wz = -1100.0f;
+                if (wz >  1100.0f) wz =  1100.0f;
+                tc->world_x = wx;
+                tc->world_z = wz;
+                int mx = 50 + (int)(mk.grid_x * 2);
+                int my = 50 - (int)(mk.grid_y * 2);
+                if (mx < 6) mx = 6;
+                if (mx > 94) mx = 94;
+                if (my < 6) my = 6;
+                if (my > 94) my = 94;
+                tc->map_x = (uint8_t)mx;
+                tc->map_y = (uint8_t)my;
+            }
+        }
+        fclose(fmk);
+    }
+
+    /* v0.21.0: Load retail ESM XTEL enterable teleport doors (`world_doors.pdr`)! */
+    snprintf(path, sizeof(path), "%s/world_doors.pdr", data_dir);
+    FILE *fdr = fopen(path, "rb");
+    if (fdr) {
+        FnvPspPdrHeader dh;
+        if (fread(&dh, sizeof(dh), 1, fdr) == 1 &&
+            dh.magic == FNVPSP_MAGIC_PDR && dh.version == FNVPSP_FMT_VERSION) {
+            s->retail_door_count = dh.door_count;
+            s->retail_door_ram_count = 0;
+            uint32_t scan = dh.door_count > 4096u ? 4096u : dh.door_count;
+            for (uint32_t i = 0; i < scan && s->retail_door_ram_count < MAX_RETAIL_DOORS; i++) {
+                FnvPspTeleportDoor dr;
+                if (fread(&dr, sizeof(dr), 1, fdr) != 1) break;
+                if (dr.dst_cell_form_id == 0u || !dr.dst_is_interior) continue;
+                const char *dn = read_ptxt_string(str_blob, str_offsets, str_count, str_blob_sz, dr.dst_name_str_id);
+                RetailDoorRam *rd = &s->retail_doors[s->retail_door_ram_count++];
+                memset(rd, 0, sizeof(*rd));
+                rd->src_cell_form_id = dr.src_cell_form_id;
+                rd->dst_cell_form_id = dr.dst_cell_form_id;
+                rd->src_pos[0] = dr.src_pos[0]; rd->src_pos[1] = dr.src_pos[1]; rd->src_pos[2] = dr.src_pos[2];
+                rd->dst_pos[0] = dr.dst_pos[0]; rd->dst_pos[1] = dr.dst_pos[1]; rd->dst_pos[2] = dr.dst_pos[2];
+                rd->dst_yaw = dr.dst_yaw;
+                rd->dst_is_interior = 1;
+                snprintf(rd->dst_name, sizeof(rd->dst_name), "%.35s", (dn && dn[0]) ? dn : "Mojave Interior");
+            }
+        }
+        fclose(fdr);
+    }
+
     /* Load optional retail ESM LAND heightmap archive (mojave_land.plnd) for real Mojave topography! */
     snprintf(path, sizeof(path), "%s/mojave_land.plnd", data_dir);
     FILE *flnd = fopen(path, "rb");
@@ -2354,10 +2606,13 @@ void engine_free_assets(EngineState *s) {
     for (int i = 0; i < MAX_LOADED_MODELS; i++) {
         free(s->models[i].verts);
         free(s->models[i].rest_verts);
+        free(s->models[i].flat_verts);
         free(s->models[i].skin_weights);
         free(s->models[i].indices);
         s->models[i].verts = NULL;
         s->models[i].rest_verts = NULL;
+        s->models[i].flat_verts = NULL;
+        s->models[i].flat_vert_count = 0;
         s->models[i].skin_weights = NULL;
         s->models[i].indices = NULL;
         s->models[i].loaded = 0;
@@ -2668,8 +2923,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             return;
         }
 
-        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 14; audio_play_sfx(SFX_UI_TICK); }
-        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 13) % 14; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_next) { s->pause_cursor = (s->pause_cursor + 1) % 15; audio_play_sfx(SFX_UI_TICK); }
+        if (in->part_prev) { s->pause_cursor = (s->pause_cursor + 14) % 15; audio_play_sfx(SFX_UI_TICK); }
         if (in->fire_pressed || in->interact_pressed) {
             if (s->pause_cursor == 0) {
                 s->paused = 0;
@@ -2712,10 +2967,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
                 cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 11) {
-                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                s->cfg_clock_222 = (uint8_t)(1 - s->cfg_clock_222);
+                engine_apply_cpu_clock(s->cfg_clock_222);
                 cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
             } else if (s->pause_cursor == 12) {
+                s->player_stats.difficulty = (uint8_t)((s->player_stats.difficulty + 1) % 3);
+                cfg_save_runtime(s);
+                audio_play_sfx(SFX_UI_TICK);
+            } else if (s->pause_cursor == 13) {
                 s->player_stats.hardcore = (uint8_t)(1 - s->player_stats.hardcore);
                 cfg_save_runtime(s);
                 audio_play_sfx(SFX_UI_TICK);
@@ -2870,6 +3130,25 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         }
     }
     world_update_weather_and_hazards(s, dt);
+    world_update_swimming(s, dt);
+
+    /* Monocyte Breeder Implant & Rad Child Perk Passive HP Regeneration (v0.21.0) */
+    {
+        float regen_rate = 0.0f;
+        if (s->player_stats.implant_mask & (1u << FNV_IMPLANT_MONOCYTE)) regen_rate += 1.2f;
+        if (fnv_has_perk(&s->player_stats, FNV_PERK_RAD_CHILD) && s->player_stats.rads >= 200) {
+            regen_rate += (s->player_stats.rads >= 600) ? 4.0f : 2.0f;
+        }
+        if (regen_rate > 0.0f && s->player_stats.hp < s->player_stats.hp_max) {
+            s->mon_regen_acc += dt * regen_rate;
+            if (s->mon_regen_acc >= 1.0f) {
+                int add = (int)s->mon_regen_acc;
+                s->mon_regen_acc -= (float)add;
+                s->player_stats.hp += add;
+                if (s->player_stats.hp > s->player_stats.hp_max) s->player_stats.hp = s->player_stats.hp_max;
+            }
+        }
+    }
 
     if (in->vats_pressed) engine_vats_toggle(s);
 
@@ -2909,7 +3188,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         if (s->player_aim_timer < 0.0f) s->player_aim_timer = 0.0f;
     }
 
-    float speed = s->player_crouching ? 3.5f : 7.2f; /* Brisk Mojave exploration speed */
+    float speed = (s->player_crouching && !fnv_has_perk(&s->player_stats, FNV_PERK_SILENT_RUNNING)) ? 3.5f : 7.2f;
+    if (s->player_swimming) speed *= 0.62f;
     if (fnv_has_crippled_leg(&s->player_stats)) speed *= 0.62f;
     float fwd_x = sinf(s->cam_yaw), fwd_z = -cosf(s->cam_yaw);
     float rgt_x = cosf(s->cam_yaw), rgt_z = sinf(s->cam_yaw);
@@ -3206,6 +3486,7 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             anim_eval_pose(&e->pose, ANIM_IDLE, 0.0f, 0.0f, 0.0f, 0.0f, s->time_sec);
         }
     }
+    world_update_radiant_ai(s, dt);
 
     for (int i = 0; i < MAX_TRACERS; i++) {
         if (s->tracers[i].active) {

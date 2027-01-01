@@ -12,7 +12,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 9u
+#define FNV_SAVE_VERSION 10u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -67,8 +67,10 @@ typedef struct FnvSaveSnapshot {
     int32_t         gold_bars_taken;
     uint8_t         ending_faction;
     uint8_t         cfg_detail_dist;
-    uint16_t        pad_v8;
+    uint8_t         cfg_clock_222;
+    uint8_t         pad_v10;
     float           cfg_fov;
+    float           player_o2;
     WorldMemory     world_mem;
     char          active_world[40];
     FnvActorStats player_stats;
@@ -213,7 +215,9 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.gold_bars_taken = s->gold_bars_taken;
     snap.ending_faction = s->ending_faction;
     snap.cfg_detail_dist = s->cfg_detail_dist;
+    snap.cfg_clock_222 = s->cfg_clock_222;
     snap.cfg_fov = s->cfg_fov;
+    snap.player_o2 = s->player_o2;
     snap.world_mem = s->world_mem;
     snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
@@ -278,6 +282,8 @@ int save_read_slot(EngineState *s, const char *save_path) {
     s->ending_faction = snap.ending_faction;
     if (snap.cfg_fov >= 50.0f && snap.cfg_fov <= 90.0f) s->cfg_fov = snap.cfg_fov;
     if (snap.cfg_detail_dist <= 2) s->cfg_detail_dist = snap.cfg_detail_dist;
+    s->cfg_clock_222 = snap.cfg_clock_222 ? 1u : 0u;
+    s->player_o2 = (snap.player_o2 >= 0.0f && snap.player_o2 <= 100.0f) ? snap.player_o2 : 100.0f;
     s->world_mem = snap.world_mem;
     s->world_mem.dirty_ops = 0;
     s->cam_inited = 0;
@@ -389,10 +395,11 @@ int cfg_save_runtime(const EngineState *s) {
     mkdir_p_parent(p);
     FILE *fp = fopen(p, "w");
     if (!fp) return -1;
-    fprintf(fp, "# Fallout: New Vegas PSP v0.16.0 Runtime Settings\n");
+    fprintf(fp, "# Fallout: New Vegas PSP v0.21.0 Runtime Settings\n");
     fprintf(fp, "fov=%.1f\n", (double)(s->cfg_fov >= 50.0f ? s->cfg_fov : 62.0f));
     fprintf(fp, "gfx_preset=%u\n", (unsigned)s->gfx_preset);
     fprintf(fp, "detail_dist=%u\n", (unsigned)s->cfg_detail_dist);
+    fprintf(fp, "clock_222=%u\n", (unsigned)s->cfg_clock_222);
     fprintf(fp, "perf_monitor=%u\n", (unsigned)s->perf_monitor);
     fprintf(fp, "hud_theme=%d\n", s->cfg.hud_theme);
     fprintf(fp, "difficulty=%u\n", (unsigned)s->player_stats.difficulty);
@@ -414,6 +421,7 @@ int cfg_load_runtime(EngineState *s) {
         if (sscanf(line, "fov=%f", &fv) == 1 && fv >= 50.0f && fv <= 90.0f) s->cfg_fov = fv;
         else if (sscanf(line, "gfx_preset=%d", &iv) == 1 && iv >= 0 && iv <= 3) s->gfx_preset = (uint8_t)iv;
         else if (sscanf(line, "detail_dist=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->cfg_detail_dist = (uint8_t)iv;
+        else if (sscanf(line, "clock_222=%d", &iv) == 1) s->cfg_clock_222 = iv ? 1u : 0u;
         else if (sscanf(line, "perf_monitor=%d", &iv) == 1) s->perf_monitor = iv ? 1 : 0;
         else if (sscanf(line, "hud_theme=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->cfg.hud_theme = iv;
         else if (sscanf(line, "difficulty=%d", &iv) == 1 && iv >= 0 && iv <= 2) s->player_stats.difficulty = (uint8_t)iv;

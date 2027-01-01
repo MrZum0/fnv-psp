@@ -14,13 +14,13 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.20.0")
+                    Text("FNV PSP Builder v0.21.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
-                    Text("Apple Silicon • PSP-2000/3000")
+                    Text("Apple Silicon • PSP-2000/3000 (4 MB eDRAM)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(runner.bundledEbootURL != nil ? "EBOOT + ISO/CSO/ZSO + PDF ✓" : "EBOOT.PBP missing")
+                    Text(runner.bundledEbootURL != nil ? "EBOOT + PRX + ISO/CSO/ZSO + PDF ✓" : "EBOOT.PBP missing")
                         .font(.caption2)
                         .foregroundStyle(runner.bundledEbootURL != nil ? .green : .orange)
                     if runner.bundledControlsGuideURL != nil {
@@ -176,7 +176,7 @@ struct ContentView: View {
     private var optimizeView: some View {
         VStack(alignment: .leading, spacing: 16) {
             SectionCard("Target PSP Hardware & Live Memory Budget",
-                        subtitle: "PSP-2000/3000 unlock 64 MB RAM (~52 MB usable) and 2 MB VRAM at 333 MHz CPU.") {
+                        subtitle: "PSP-2000/3000 unlock 64 MB RAM (~52 MB usable), 4 MB hardware eDRAM (via fnv_edram.prx), and Dual-Core 333 MHz Allegrex + 333 MHz Media Engine/VME.") {
                 Picker("PSP Model", selection: $runner.pspModel) {
                     ForEach(PspModel.allCases) { m in
                         Text(m.label).tag(m)
@@ -189,9 +189,9 @@ struct ContentView: View {
                             limit: runner.pspModel.usableRamMB,
                             unit: "MB",
                             accent: runner.hudTheme.color)
-                BudgetGauge(title: "Estimated VRAM (FB + Z + Tex Cache)",
+                BudgetGauge(title: "Estimated VRAM / eDRAM (FB + Z + 384-Slot Tex Cache)",
                             used: runner.estimatedVramKB,
-                            limit: 2048.0,
+                            limit: runner.pspModel.usableVramKB,
                             unit: "KB",
                             accent: Color(red: 0.29, green: 1.0, blue: 0.47))
             }
@@ -456,8 +456,12 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.20.0)",
+            SectionCard("Current Implementation Status (v0.21.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("4 MiB eDRAM Kernel Unlock, Dual-Core Media Engine (ME/MIST/VME) & PSP Survival Guide Architecture", "Working (v0.21.0)", .green,
+                           "Integrates PSP homebrew community optimizations from TheMrIron2's PSP Survival Guide & mcidclan's me-core/MIST/VME/edram-0x400000: ships companion kernel module fnv_edram.prx unlocking the full 4 MiB hardware eDRAM on PSP-2000/3000 (raising VRAM pool to 384 slots w/ automatic 2 MiB fallback on PSP-1000/PPSSPP); adds 3-pipeline Media Engine bridge (engine_me.c + optional ENABLE_ME_MIST=1 via setup_mcidclan_me.sh, initialized BEFORE sceUtilityLoadModule(AV) for safe sleep/wake + sceMp3/sceMpeg coexistence) offloading 16x8 texture swizzling, 6-plane AABB frustum clipping & VME Q15 audio mixing; Double-Buffered GE Display Lists (GU_SEND + sceGuSendList), non-indexed flat .pmdl fast-path (zero GU_INDEX_16BIT stalls), Allegrex VFPU math & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant, and 333/222 MHz CPU test toggle + 3-Pipeline Perf Monitor!")
+                roadmapRow("1:1 Retail ESM XMRK Map Markers, Enterable XTEL Interiors, Swimming, Radiant AI, 16 Perks & Clinic Implants", "Working (v0.21.0)", .green,
+                           "Massive 1:1 retail Fallout: New Vegas parity leap: esm_tool.c now extracts all ~187+ retail XMRK Map Markers (world_markers.pmrk -> up to 192 fast-travel hubs!) and full 28-byte XTEL Teleport Doors (world_doors.pdr -> dynamic streaming of ANY retail ESM interior cell + return door via engine_enter_retail_interior()); adds Swimming physics & HUD O2 Breath Meter across Lake Mead, Virgin River, Colorado River & Goodsprings Source; 24-hour Radiant AI NPC schedules (day patrols vs. evening home rest); New Vegas Medical Clinic + Dr. Usanagi with all 9 canonical Endurance-capped Implants (7 S.P.E.C.I.A.L. + Sub-Dermal Armor +4 DT + Monocyte Breeder HP regen); doubles Perks from 8 to 16 (+Jury Rigging, Grim Reaper's Sprint, Better Criticals, Adamantium Skeleton, Chemist, Rad Child, Silent Running & Power Armor Training gate!) + Save v10!")
                 roadmapRow("Complete Original Base + All 5 DLC Music, 6 Radio Stations, Real DJs & ALL ~65,000+ Voice Lines", "Working (v0.20.0)", .green,
                            "Removes all audio truncation limits so 100% of original Fallout: New Vegas + Dead Money, Honest Hearts, Old World Blues, Lonesome Road & GRA music and voice lines are extracted, optimized & streamed on PSP 333 MHz Media Engine hardware (0% main CPU drop!): 3-pass pipeline (Pass 1: 100% stereo 44.1 kHz music + 6 radio stations; Pass 2: 100% mono 44.1 kHz 48 kbps voice lines — 2x faster & 50% smaller, incl. .xwm/.ogg/.wav/.mp3; Pass 3: SFX + binary voice_index.pvox); on-disk voice_index.pvox uses only 408 bytes of RAM for ALL ~65,000+ retail voice lines with O(log N) exact Bethesda INFO FormID matching + O(1) 48-role Base/DLC/Companion/DJ VoiceType pools; 6 Pip-Boy Radio stations (+Mysterious Broadcast OWB & Sierra Madre Broadcast DM) with real Mr. New Vegas & Tabitha DJ interleaving + 9 Dynamic Context-Aware Music Scores (Title, Mojave, Interior, Combat, 4 DLCs, Ending)!")
                 roadmapRow("Deep Story Integration, Multi-Turn Branching Dialogue, Retail ESM Story Extraction & Notes Codex", "Working (v0.19.0)", .green,
@@ -474,12 +478,12 @@ struct ContentView: View {
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.21.0 → v1.0.0)",
+            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.22.0 → v1.0.0)",
                         subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.21.0 — 1:1 Full World (~187 Locations), XTEL Interiors, Swimming, Radiant AI & FaceGen", "Next (v0.21.0)", .orange,
-                           "Stream all ~187 Mojave exterior cells & hundreds of enterable retail XTEL interiors straight from FalloutNV.esm; Swimming & Radiant AI NPC daily schedules; FaceGen retail NPC faces + .lip lip-sync; ~120+ retail weapons, ~88 perks, Jury Rigging & Dr. Usanagi Clinic Implants.")
-                roadmapRow("v0.22.0 — 1:1 Full Multi-Cell DLC Sub-Worlds, Multi-Cell Vaults & Companion Inventory", "Planned (v0.22)", .orange,
-                           "Full multi-cell streaming for Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing UI + DLC temporary companions & full 27 GRA unique weapons / 40+ mods.")
+                roadmapRow("v0.22.0 — Retail FaceGen + .lip Sync, Full Multi-Cell DLC Sub-Worlds, Companion Inventory & 120+ Weapons", "Next (v0.22.0)", .orange,
+                           "Parse retail FaceGen .egm/.tri NPC morphs & .lip dialogue lip-sync; full multi-cell streaming across Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing UI + DLC temporary companions; expand toward ~120+ retail/GRA weapons, 40+ mods & ~88 perks.")
+                roadmapRow("v0.23.0 — Retail Multi-Cell Vaults, Full Side-Quest Catalog (~75+) & Native MIST/VME Binary Release", "Planned (v0.23)", .orange,
+                           "Stream multi-cell Vaults 3/11/19/22/34 & Nellis/Camp McCarran interiors natively; expand side-quest parity toward full retail catalog; ship pre-compiled mcidclan MIST/VME hardware-tested coprocessor modules.")
                 roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
                            "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")
             }

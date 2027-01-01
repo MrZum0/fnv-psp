@@ -1,9 +1,9 @@
-# Build FNV PSP Builder (v0.20.0) for Windows x64
+# Build FNV PSP Builder (v0.21.0) for Windows x64
 # Supports MinGW-w64 (MSYS2) or CMake/MSVC + optional PyInstaller standalone .exe.
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "0.20.0"
+$Version = "0.21.0"
 $PkgName = "FNV-PSP-Builder-$Version-Windows-x64"
 $Stage = Join-Path $Root "dist\$PkgName"
 $ZipOut = Join-Path $Root "dist\$PkgName.zip"
@@ -60,6 +60,16 @@ $EbootCands = @(
 foreach ($eb in $EbootCands) {
     if (Test-Path $eb) {
         Copy-Item $eb (Join-Path $Stage "EBOOT.PBP")
+        break
+    }
+}
+$PrxCands = @(
+    (Join-Path $Root "psp_engine\fnv_edram.prx"),
+    (Join-Path $Root "dist\fnv_edram.prx")
+)
+foreach ($px in $PrxCands) {
+    if (Test-Path $px) {
+        Copy-Item $px (Join-Path $Stage "fnv_edram.prx")
         break
     }
 }

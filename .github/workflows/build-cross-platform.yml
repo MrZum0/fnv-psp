@@ -36,13 +36,14 @@ jobs:
             echo "name=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download prebuilt EBOOT.PBP from release (if tag set)
+      - name: Download prebuilt EBOOT.PBP & fnv_edram.prx from release (if tag set)
         if: steps.tag.outputs.name != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
           gh release download "${{ steps.tag.outputs.name }}" -p "EBOOT.PBP" -D dist || true
+          gh release download "${{ steps.tag.outputs.name }}" -p "fnv_edram.prx" -D dist || true
 
       - name: Build, self-test & package Linux x64 builder
         run: |
@@ -53,6 +54,7 @@ jobs:
             -D_POSIX_C_SOURCE=200809L \
             tests/test_engine_and_pipeline.c \
             psp_engine/src/engine_logic_bridge.c \
+            psp_engine/src/engine_me.c \
             psp_engine/src/engine_world.c \
             psp_engine/src/engine_vats.c \
             psp_engine/src/engine_input.c \
@@ -119,7 +121,7 @@ jobs:
           }
           "name=$t" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Download prebuilt EBOOT.PBP from release (if tag set)
+      - name: Download prebuilt EBOOT.PBP & fnv_edram.prx from release (if tag set)
         if: steps.tag.outputs.name != ''
         shell: pwsh
         env:
@@ -127,7 +129,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           gh release download "${{ steps.tag.outputs.name }}" -p "EBOOT.PBP" -D dist
-          if ($LASTEXITCODE -ne 0) { Write-Host "No EBOOT.PBP on release yet; continuing."; exit 0 }
+          if ($LASTEXITCODE -ne 0) { Write-Host "No EBOOT.PBP on release yet; continuing." }
+          gh release download "${{ steps.tag.outputs.name }}" -p "fnv_edram.prx" -D dist
+          if ($LASTEXITCODE -ne 0) { Write-Host "No fnv_edram.prx on release yet; continuing."; exit 0 }
 
       - name: Build, self-test & package Windows x64 builder (.exe + .zip)
         shell: pwsh

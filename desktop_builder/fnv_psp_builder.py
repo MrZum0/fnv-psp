@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -302,10 +302,10 @@ class FnvPspBuilderApp:
 
     def _build_opt_tab(self):
         c1 = self._card(self.tab_opt, "PSP Target Hardware & Memory Budget",
-                        "PSP-2000/3000 unlock 64 MB RAM (~52 MB usable) & 2 MB VRAM at 333 MHz.")
+                        "PSP-2000/3000 unlock 64 MB RAM (~52 MB usable), 4 MB eDRAM (via fnv_edram.prx), and Dual-Core 333 MHz Allegrex + 333 MHz Media Engine/VME.")
         r1 = ttk.Frame(c1, style="Card.TFrame")
         r1.pack(fill="x", pady=4)
-        for val, lbl in [(3000, "PSP-3000 (64 MB)"), (2000, "PSP-2000 (64 MB)"), (1000, "PSP-1000 (32 MB)")]:
+        for val, lbl in [(3000, "PSP-3000 (64 MB / 4 MB eDRAM)"), (2000, "PSP-2000 (64 MB / 4 MB eDRAM)"), (1000, "PSP-1000 (32 MB / 2 MB)")]:
             ttk.Radiobutton(r1, text=lbl, value=val, variable=self.var_psp_model,
                             command=self._update_budget_labels).pack(side="left", padx=10)
         ttk.Label(c1, textvariable=self.var_budget_ram, style="Card.TLabel").pack(anchor="w", pady=2)
@@ -452,7 +452,29 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.20.0 (COMPLETE ORIGINAL BASE + ALL 5 DLC MUSIC & VOICE LINES) ===\n"
+            "=== IMPLEMENTED IN v0.21.0 (4 MiB eDRAM, DUAL-CORE ME/MIST/VME & 1:1 WORLD/RPG SYSTEMS) ===\n"
+            "  * PSP Hardware Breakthroughs (TheMrIron2 PSP Survival Guide + mcidclan ME/MIST/VME/eDRAM):\n"
+            "    - 4 MiB Hardware eDRAM Unlock (`fnv_edram.prx`): Companion kernel PRX automatically copied\n"
+            "      beside EBOOT.PBP calls sceGeEdramSetSize(0x400000) on PSP-2000/3000 (doubling VRAM from\n"
+            "      2 MB to 4 MB and raising texture slots to 384, w/ automatic 2 MB fallback on PSP-1000/PPSSPP!).\n"
+            "    - Dual-Core Media Engine Bridge (`engine_me.c` + `setup_mcidclan_me.sh`): 64-byte uncached\n"
+            "      MeJobPacket supporting mcidclan's me-core/MIST/VME (ENABLE_ME_MIST=1, initialized BEFORE\n"
+            "      sceUtilityLoadModule(AV)) to offload 16x8 texture swizzling, 6-plane AABB frustum clipping\n"
+            "      & VME Q15 audio mixing across 3 parallel pipelines (Allegrex + ME/VME + GE).\n"
+            "    - PSP Survival Guide GE & CPU Speedups: Double-Buffered GE Display Lists (GU_SEND +\n"
+            "      sceGuSendList), non-indexed flat .pmdl fast-path (zero GU_INDEX_16BIT stalls), Allegrex\n"
+            "      VFPU trig/sqrt & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant,\n"
+            "      and Pause Menu CPU CLOCK 333/222 MHz test toggle + 3-Pipeline Perf Monitor!\n"
+            "  * 1:1 Retail ESM World & Gameplay Parity:\n"
+            "    - Retail XMRK Map Markers (`world_markers.pmrk` -> up to 192 fast-travel hubs!) & full\n"
+            "      28-byte XTEL Teleport Doors (`world_doors.pdr` -> dynamic streaming of ANY enterable\n"
+            "      retail ESM interior cell + return door!).\n"
+            "    - Swimming physics + HUD O2 Breath Meter; 24-hour Radiant AI NPC schedules (day/night).\n"
+            "    - New Vegas Medical Clinic + Dr. Usanagi with ALL 9 canonical Endurance-capped Implants\n"
+            "      (7 S.P.E.C.I.A.L. + Sub-Dermal Armor +4 DT + Monocyte Breeder HP regen).\n"
+            "    - Expanded to 16 live Perks (+Jury Rigging, Grim Reaper's Sprint, Better Criticals,\n"
+            "      Adamantium Skeleton, Chemist, Rad Child, Silent Running, Power Armor Training) & Save v10!\n\n"
+            "=== BUILT ATOP v0.20.0 (COMPLETE ORIGINAL BASE + ALL 5 DLC MUSIC & VOICE LINES) ===\n"
             "  * ALL Original Fallout: New Vegas + 5 DLC Music & 6 Pip-Boy Radio Stations (Zero Caps!):\n"
             "    - Removed all 40/48-track truncation limits so 100% of Base Game + Dead Money, Honest\n"
             "      Hearts, Old World Blues, Lonesome Road & GRA tracks are extracted & streamed on PSP ME HW!\n"
@@ -511,11 +533,11 @@ class FnvPspBuilderApp:
             "  * Built atop v0.11-0.17.0: Articulated Mojave Creature Rigs, seamless desert terrain, 3D Sunset\n"
             "    Title Screen, 6-plane Rust culler, 3D Weather, Act III Hoover Dam (32 quests) & 333 MHz ME Radio.\n\n"
             "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.21.0] 1:1 Full World (~187 Locations), XTEL Interiors, Swimming & FaceGen: Stream all ~187\n"
-            "            Mojave cells & hundreds of enterable XTEL interiors straight from FalloutNV.esm;\n"
-            "            Swimming & Radiant AI schedules; FaceGen NPC faces + .lip sync; ~120+ weapons & ~88 perks.\n"
-            "  [v0.22.0] 1:1 Full Multi-Cell DLC Sub-Worlds, Multi-Cell Vaults & Companion Inventory:\n"
-            "            Multi-cell Sierra Madre/Zion/Big MT/Divide streaming, companion inventory sharing & GRA.\n"
+            "  [v0.22.0] Retail FaceGen + .lip Lip-Sync, Multi-Cell DLC Sub-Worlds & Companion Inventory:\n"
+            "            Parse FaceGen .egm/.tri morphs & .lip sync; multi-cell Sierra Madre/Zion/Big MT/Divide;\n"
+            "            companion inventory sharing UI + DLC companions; expand toward ~120+ weapons & ~88 perks.\n"
+            "  [v0.23.0] Retail Multi-Cell Vaults, Expanded Side Quests & Hardware-Tested MIST/VME PRX:\n"
+            "            Stream Vaults 3/11/19/22/34 & Nellis/McCarran interiors; expand side-quest parity.\n"
             "  [v1.0.0]  1:1 fnv_decomp + Clean-Room GECK Script VM Certification: Direct MIPS\n"
             "            fnv_decomp logic + SCPT/CTDA/DIAL/INFO/QUST bytecode VM running every retail\n"
             "            quest & DLC script straight from user ESMs at locked 30 FPS on PSP-2000/3000.\n\n"
@@ -534,14 +556,15 @@ class FnvPspBuilderApp:
 
     def _update_budget_labels(self):
         usable = 24.0 if self.var_psp_model.get() == 1000 else 52.0
+        vram_cap = 2048 if self.var_psp_model.get() == 1000 else 4096
         bpp = 1.15 if self.var_tex_fmt.get() == "t8" else 2.0
         mip = 1.31 if self.var_mipmaps.get() else 1.0
         w = self.var_world_tex.get()
         c = self.var_char_tex.get()
         ram = 18.0 + (w * w * bpp * mip * 42.0 + c * c * bpp * mip * 16.0) / (1024.0 * 1024.0)
-        vram = (512 * 272 * 6) / 1024.0 + min(1100.0, (w * w * bpp * mip * 14.0 + c * c * bpp * mip * 6.0) / 1024.0)
+        vram = (512 * 272 * 6) / 1024.0 + min(2600.0 if vram_cap == 4096 else 1100.0, (w * w * bpp * mip * 14.0 + c * c * bpp * mip * 6.0) / 1024.0)
         self.var_budget_ram.set(f"Estimated Active RAM:  {ram:.1f} MB / {usable:.0f} MB usable")
-        self.var_budget_vram.set(f"Estimated Active VRAM: {vram:.0f} KB / 2048 KB (2 MB EDRAM)")
+        self.var_budget_vram.set(f"Estimated Active VRAM: {vram:.0f} KB / {vram_cap} KB ({'4 MB Slim/3000 eDRAM' if vram_cap == 4096 else '2 MB PSP-1000 VRAM'})")
 
     def _pick_dir(self, var: tk.StringVar):
         d = filedialog.askdirectory(initialdir=var.get() or str(Path.home()))

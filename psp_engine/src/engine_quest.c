@@ -1202,10 +1202,11 @@ void quest_on_named_kill(EngineState *s, const char *enemy_name) {
         fnv_faction_add_rep(&s->player_stats, FNV_FAC_POWDERGANGERS, 0, 28);
         if (!s->quests[2].completed && !s->quests[2].failed) {
             int gk = s->zone_kills[ZONE_GOODSPRINGS];
+            if (gk < 0) gk = 0;
             if (gk < 3) {
                 s->quests[2].stage = (uint16_t)(25 + gk * 25);
                 snprintf(s->quests[2].objectives[4].text, sizeof(s->quests[2].objectives[4].text),
-                         "Defeat Joe Cobb's Powder Gangers (%d/3)", gk);
+                         "Defeat Joe Cobb's Powder Gangers (%u/3)", (unsigned)gk & 3u);
             } else {
                 s->quests[2].stage = 100;
                 s->quests[2].completed = 1;
@@ -1223,10 +1224,11 @@ void quest_on_named_kill(EngineState *s, const char *enemy_name) {
         fnv_faction_add_rep(&s->player_stats, FNV_FAC_POWDERGANGERS, 0, 20);
         if (!s->quests[4].completed) {
             int pk = s->zone_kills[ZONE_PRIMM];
+            if (pk < 0) pk = 0;
             if (pk < 3) {
                 s->quests[4].stage = (uint16_t)(10 + pk * 25);
                 snprintf(s->quests[4].objectives[0].text, sizeof(s->quests[4].objectives[0].text),
-                         "Clear escaped Convicts in Primm (%d/3)", pk);
+                         "Clear escaped Convicts in Primm (%u/3)", (unsigned)pk & 3u);
             } else {
                 s->quests[4].objectives[0].status = 2;
                 s->quests[4].stage = 75;
@@ -1291,8 +1293,9 @@ void quest_on_looted_crate(EngineState *s) {
     s->player_stats.caps += 25;
     s->star_caps++;
     if (s->quest_count > 18 && !s->quests[18].completed) {
+        unsigned sc = (s->star_caps < 0) ? 0u : (s->star_caps > 5 ? 5u : (unsigned)s->star_caps);
         snprintf(s->quests[18].objectives[0].text, sizeof(s->quests[18].objectives[0].text),
-                 "Collect Sunset Star Bottle Caps (%d/5)", s->star_caps > 5 ? 5 : s->star_caps);
+                 "Collect Sunset Star Bottle Caps (%u/5)", sc & 7u);
         if (s->star_caps >= 5) {
             quest_on_story2_beat(s, STORY2_LEGEND_STAR_DONE);
             return;

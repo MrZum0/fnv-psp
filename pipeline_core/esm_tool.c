@@ -144,6 +144,10 @@ typedef struct IndexBuilder {
     uint32_t              qlog_count, qlog_cap;
     FnvPspStoryNoteEntry *notes;
     uint32_t              note_count, note_cap;
+    FnvPspMapMarker      *markers;
+    uint32_t              marker_count, marker_cap;
+    FnvPspTeleportDoor   *doors;
+    uint32_t              door_rec_count, door_rec_cap;
     FnvPspLandCell       *lands;
     uint32_t              land_count, land_cap;
     uint32_t              current_world_id;
@@ -196,6 +200,14 @@ static void ib_add_qlog(IndexBuilder *ib, const FnvPspQuestLogEntry *ql) {
 static void ib_add_note(IndexBuilder *ib, const FnvPspStoryNoteEntry *nt) {
     IB_GROW(ib->notes, ib->note_count, ib->note_cap, 8192u, FnvPspStoryNoteEntry);
     ib->notes[ib->note_count++] = *nt;
+}
+static void ib_add_marker(IndexBuilder *ib, const FnvPspMapMarker *mk) {
+    IB_GROW(ib->markers, ib->marker_count, ib->marker_cap, 4096u, FnvPspMapMarker);
+    ib->markers[ib->marker_count++] = *mk;
+}
+static void ib_add_door(IndexBuilder *ib, const FnvPspTeleportDoor *dr) {
+    IB_GROW(ib->doors, ib->door_rec_count, ib->door_rec_cap, 32768u, FnvPspTeleportDoor);
+    ib->doors[ib->door_rec_count++] = *dr;
 }
 static void ib_add_land(IndexBuilder *ib, const FnvPspLandCell *lc) {
     IB_GROW(ib->lands, ib->land_count, ib->land_cap, 4096u, FnvPspLandCell);
@@ -295,7 +307,11 @@ static void parse_ref_subrecords(IndexBuilder *ib, const char type[4], uint32_t 
     else if (memcmp(type, "ACRE", 4) == 0) cr.kind = FNVPSP_REF_KIND_CREA;
     else cr.kind = FNVPSP_REF_KIND_STATIC;
 
-    int has_name = 0, has_data = 0;
+    int has_name = 0, has_data = 0, is_xmrk = 0, has_xtel = 0;
+    uint32_t marker_full_id = UINT32_MAX;
+    uint16_t marker_type = 0, marker_flags = 0;
+    float xtel_pos[3] = { 0.0f, 0.0f, 0.0f };
+    float xtel_yaw = 0.0f;
     size_t pos = 0;
     while (pos + 6 <= len) {
         const char *st = (const char *)(buf + pos);
@@ -316,16 +332,59 @@ static void parse_ref_subrecords(IndexBuilder *ib, const char type[4], uint32_t 
             has_data = 1;
         } else if (memcmp(st, "XSCL", 4) == 0 && slen == 4) {
             cr.scale = rd_f32(sd);
+        } else if (memcmp(st, "XMRK", 4) == 0) {
+            is_xmrk = 1;
+        } else if (memcmp(st, "FULL", 4) == 0 && slen > 0) {
+            marker_full_id = strpool_add(&ib->strings, (const char *)sd, strnlen((const char *)sd, slen));
+        } else if (memcmp(st, "TNAM", 4) == 0 && slen >= 2) {
+            marker_type = rd_u16(sd);
+        } else if (memcmp(st, "FNAM", 4) == 0 && slen >= 1) {
+            marker_flags = (uint16_t)sd[0];
         } else if (memcmp(st, "XTEL", 4) == 0 && slen >= 4) {
             cr.dest_form_id = rd_u32(sd);
             cr.kind = FNVPSP_REF_KIND_DOOR;
+            has_xtel = 1;
+            if (slen >= 28) {
+                xtel_pos[0] = rd_f32(sd + 4);
+                xtel_pos[1] = rd_f32(sd + 8);
+                xtel_pos[2] = rd_f32(sd + 12);
+                xtel_yaw    = rd_f32(sd + 24);
+            }
         }
         pos += slen;
+    }
+    if (is_xmrk && has_data && marker_full_id != UINT32_MAX &&
+        isfinite(cr.pos[0]) && isfinite(cr.pos[1]) && isfinite(cr.pos[2])) {
+        FnvPspMapMarker mk;
+        memset(&mk, 0, sizeof(mk));
+        mk.ref_form_id = ref_form_id;
+        mk.world_form_id = ib->current_world_id;
+        mk.name_str_id = marker_full_id;
+        mk.pos[0] = cr.pos[0]; mk.pos[1] = cr.pos[1]; mk.pos[2] = cr.pos[2];
+        mk.grid_x = (int16_t)floorf(cr.pos[0] / 4096.0f);
+        mk.grid_y = (int16_t)floorf(cr.pos[1] / 4096.0f);
+        mk.marker_type = marker_type;
+        mk.flags = marker_flags;
+        ib_add_marker(ib, &mk);
     }
     if (has_name && has_data &&
         isfinite(cr.pos[0]) && isfinite(cr.pos[1]) && isfinite(cr.pos[2]) &&
         isfinite(cr.rot[0]) && isfinite(cr.rot[1]) && isfinite(cr.rot[2]) &&
         isfinite(cr.scale) && cr.scale > 0.0f) {
+        if (has_xtel && cr.dest_form_id != 0u) {
+            FnvPspTeleportDoor dr;
+            memset(&dr, 0, sizeof(dr));
+            dr.src_ref_form_id = ref_form_id;
+            dr.src_cell_form_id = cr.cell_form_id;
+            dr.dst_ref_form_id = cr.dest_form_id;
+            dr.dst_name_str_id = UINT32_MAX;
+            dr.src_pos[0] = cr.pos[0]; dr.src_pos[1] = cr.pos[1]; dr.src_pos[2] = cr.pos[2];
+            dr.dst_pos[0] = isfinite(xtel_pos[0]) ? xtel_pos[0] : 0.0f;
+            dr.dst_pos[1] = isfinite(xtel_pos[1]) ? xtel_pos[1] : 0.0f;
+            dr.dst_pos[2] = isfinite(xtel_pos[2]) ? xtel_pos[2] : 0.0f;
+            dr.dst_yaw    = isfinite(xtel_yaw) ? xtel_yaw : 0.0f;
+            ib_add_door(ib, &dr);
+        }
         if (cr.kind == FNVPSP_REF_KIND_DOOR) ib->door_count++;
         ib_add_ref(ib, &cr);
     }
@@ -656,6 +715,28 @@ static int cmp_asset_map_by_form(const void *a, const void *b) {
     return (ma->form_id > mb->form_id) ? 1 : 0;
 }
 
+typedef struct RefCellPair { uint32_t ref_id; uint32_t cell_id; } RefCellPair;
+typedef struct CellMetaPair { uint32_t cell_id; uint32_t name_id; uint32_t is_int; } CellMetaPair;
+
+static int cmp_ref_pair(const void *a, const void *b) {
+    uint32_t x = ((const RefCellPair *)a)->ref_id;
+    uint32_t y = ((const RefCellPair *)b)->ref_id;
+    return (x < y) ? -1 : (x > y ? 1 : 0);
+}
+static int cmp_cell_meta(const void *a, const void *b) {
+    uint32_t x = ((const CellMetaPair *)a)->cell_id;
+    uint32_t y = ((const CellMetaPair *)b)->cell_id;
+    return (x < y) ? -1 : (x > y ? 1 : 0);
+}
+static int cmp_door_by_src_cell(const void *a, const void *b) {
+    const FnvPspTeleportDoor *da = (const FnvPspTeleportDoor *)a;
+    const FnvPspTeleportDoor *db = (const FnvPspTeleportDoor *)b;
+    if (da->src_cell_form_id < db->src_cell_form_id) return -1;
+    if (da->src_cell_form_id > db->src_cell_form_id) return 1;
+    if (da->src_ref_form_id < db->src_ref_form_id) return -1;
+    return (da->src_ref_form_id > db->src_ref_form_id) ? 1 : 0;
+}
+
 int esm_build_index(const char * const *esm_paths,
                     size_t esm_count,
                     const char *out_dir,
@@ -794,6 +875,70 @@ int esm_build_index(const char * const *esm_paths,
         }
     }
 
+    if (ib.marker_count > 0) {
+        snprintf(p, sizeof(p), "%s/world_markers.pmrk", out_dir);
+        FILE *fp_mk = fopen(p, "wb");
+        if (fp_mk) {
+            FnvPspPmrkHeader mh = { FNVPSP_MAGIC_PMRK, FNVPSP_FMT_VERSION, ib.marker_count, 0 };
+            fwrite(&mh, 1, sizeof(mh), fp_mk);
+            fwrite(ib.markers, sizeof(FnvPspMapMarker), ib.marker_count, fp_mk);
+            fclose(fp_mk);
+            stats->map_markers = ib.marker_count;
+            fnv_emit_log("Exported %u retail ESM XMRK Map Markers -> world_markers.pmrk", ib.marker_count);
+        }
+    }
+
+    if (ib.door_rec_count > 0) {
+        /* Resolve every XTEL door's dst_ref_form_id -> dst_cell_form_id & destination CELL FULL name! */
+        RefCellPair *rmap = (ib.ref_count > 0) ? (RefCellPair *)malloc(ib.ref_count * sizeof(RefCellPair)) : NULL;
+        CellMetaPair *cmap = (ib.cell_count > 0) ? (CellMetaPair *)malloc(ib.cell_count * sizeof(CellMetaPair)) : NULL;
+        if (rmap) {
+            for (uint32_t i = 0; i < ib.ref_count; i++) {
+                rmap[i].ref_id = ib.refs[i].ref_form_id;
+                rmap[i].cell_id = ib.refs[i].cell_form_id;
+            }
+            qsort(rmap, ib.ref_count, sizeof(RefCellPair), cmp_ref_pair);
+        }
+        if (cmap) {
+            for (uint32_t i = 0; i < ib.cell_count; i++) {
+                cmap[i].cell_id = ib.cells[i].form_id;
+                cmap[i].name_id = (ib.cells[i].name_str_id != UINT32_MAX) ? ib.cells[i].name_str_id : ib.cells[i].edid_str_id;
+                cmap[i].is_int  = (ib.cells[i].flags & FNVPSP_CELL_FLAG_INTERIOR) ? 1u : 0u;
+            }
+            qsort(cmap, ib.cell_count, sizeof(CellMetaPair), cmp_cell_meta);
+        }
+        for (uint32_t i = 0; i < ib.door_rec_count; i++) {
+            FnvPspTeleportDoor *dr = &ib.doors[i];
+            if (rmap && ib.ref_count > 0) {
+                RefCellPair key = { dr->dst_ref_form_id, 0 };
+                RefCellPair *hit = (RefCellPair *)bsearch(&key, rmap, ib.ref_count, sizeof(RefCellPair), cmp_ref_pair);
+                if (hit) dr->dst_cell_form_id = hit->cell_id;
+            }
+            if (cmap && ib.cell_count > 0 && dr->dst_cell_form_id != 0u) {
+                CellMetaPair ckey = { dr->dst_cell_form_id, 0, 0 };
+                CellMetaPair *chit = (CellMetaPair *)bsearch(&ckey, cmap, ib.cell_count, sizeof(CellMetaPair), cmp_cell_meta);
+                if (chit) {
+                    dr->dst_name_str_id = chit->name_id;
+                    dr->dst_is_interior = chit->is_int;
+                }
+            }
+        }
+        free(rmap);
+        free(cmap);
+        qsort(ib.doors, ib.door_rec_count, sizeof(FnvPspTeleportDoor), cmp_door_by_src_cell);
+
+        snprintf(p, sizeof(p), "%s/world_doors.pdr", out_dir);
+        FILE *fp_dr = fopen(p, "wb");
+        if (fp_dr) {
+            FnvPspPdrHeader dh2 = { FNVPSP_MAGIC_PDR, FNVPSP_FMT_VERSION, ib.door_rec_count, 0 };
+            fwrite(&dh2, 1, sizeof(dh2), fp_dr);
+            fwrite(ib.doors, sizeof(FnvPspTeleportDoor), ib.door_rec_count, fp_dr);
+            fclose(fp_dr);
+            stats->teleport_doors = ib.door_rec_count;
+            fnv_emit_log("Exported %u retail ESM XTEL teleport doors -> world_doors.pdr", ib.door_rec_count);
+        }
+    }
+
     if (ib.land_count > 0) {
         snprintf(p, sizeof(p), "%s/mojave_land.plnd", out_dir);
         FILE *fp_lnd = fopen(p, "wb");
@@ -810,6 +955,7 @@ int esm_build_index(const char * const *esm_paths,
     free(ib.strings.blob); free(ib.strings.offsets);
     free(ib.plugins); free(ib.cells); free(ib.entities);
     free(ib.refs); free(ib.asset_map);
-    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.notes); free(ib.lands);
+    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.notes);
+    free(ib.markers); free(ib.doors); free(ib.lands);
     return rc;
 }

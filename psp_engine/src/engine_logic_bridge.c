@@ -28,30 +28,98 @@ int fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk) {
 
 const char *fnv_perk_name(FnvPerkId perk) {
     switch (perk) {
-        case FNV_PERK_TOUGHNESS:     return "TOUGHNESS";
-        case FNV_PERK_ACTION_BOY:    return "ACTION BOY";
-        case FNV_PERK_BLOODY_MESS:   return "BLOODY MESS";
-        case FNV_PERK_SWIFT_LEARNER: return "SWIFT LEARNER";
-        case FNV_PERK_COMMANDO:      return "COMMANDO";
-        case FNV_PERK_RAPID_RELOAD:  return "RAPID RELOAD";
-        case FNV_PERK_EDUCATED:      return "EDUCATED";
-        case FNV_PERK_CONFIRMED:     return "CONFIRMED BACH.";
-        default:                     return "PERK";
+        case FNV_PERK_TOUGHNESS:            return "TOUGHNESS";
+        case FNV_PERK_ACTION_BOY:           return "ACTION BOY";
+        case FNV_PERK_BLOODY_MESS:          return "BLOODY MESS";
+        case FNV_PERK_SWIFT_LEARNER:        return "SWIFT LEARNER";
+        case FNV_PERK_COMMANDO:             return "COMMANDO";
+        case FNV_PERK_RAPID_RELOAD:         return "RAPID RELOAD";
+        case FNV_PERK_EDUCATED:             return "EDUCATED";
+        case FNV_PERK_CONFIRMED:            return "CONFIRMED BACH.";
+        case FNV_PERK_JURY_RIGGING:         return "JURY RIGGING";
+        case FNV_PERK_GRIM_REAPERS_SPRINT:  return "GRIM REAPER";
+        case FNV_PERK_BETTER_CRITICALS:     return "BETTER CRITS";
+        case FNV_PERK_ADAMANTIUM_SKELETON:  return "ADAMANTIUM SKEL";
+        case FNV_PERK_CHEMIST:              return "CHEMIST";
+        case FNV_PERK_RAD_CHILD:            return "RAD CHILD";
+        case FNV_PERK_SILENT_RUNNING:       return "SILENT RUNNING";
+        case FNV_PERK_POWER_ARMOR_TRAINING: return "POWER ARMOR TRN";
+        default:                            return "PERK";
     }
 }
 
 const char *fnv_perk_desc(FnvPerkId perk) {
     switch (perk) {
-        case FNV_PERK_TOUGHNESS:     return "+3 DAMAGE THRESHOLD (DT)";
-        case FNV_PERK_ACTION_BOY:    return "+15 MAX ACTION POINTS";
-        case FNV_PERK_BLOODY_MESS:   return "+5% BONUS DAMAGE WITH ALL WEAPONS";
-        case FNV_PERK_SWIFT_LEARNER: return "+10% BONUS XP GAINED";
-        case FNV_PERK_COMMANDO:      return "+20% V.A.T.S. ACCURACY";
-        case FNV_PERK_RAPID_RELOAD:  return "25% FASTER WEAPON RELOAD";
-        case FNV_PERK_EDUCATED:      return "+2 SKILL POINTS PER LEVEL UP";
-        case FNV_PERK_CONFIRMED:     return "+10% DAMAGE IN COMBAT";
-        default:                     return "";
+        case FNV_PERK_TOUGHNESS:            return "+3 DAMAGE THRESHOLD (DT)";
+        case FNV_PERK_ACTION_BOY:           return "+15 MAX ACTION POINTS";
+        case FNV_PERK_BLOODY_MESS:          return "+5% BONUS DAMAGE WITH ALL WEAPONS";
+        case FNV_PERK_SWIFT_LEARNER:        return "+10% BONUS XP GAINED";
+        case FNV_PERK_COMMANDO:             return "+20% V.A.T.S. ACCURACY";
+        case FNV_PERK_RAPID_RELOAD:         return "25% FASTER WEAPON RELOAD";
+        case FNV_PERK_EDUCATED:             return "+2 SKILL POINTS PER LEVEL UP";
+        case FNV_PERK_CONFIRMED:            return "+10% DAMAGE IN COMBAT";
+        case FNV_PERK_JURY_RIGGING:         return "HALF REPAIR COST + +35% CND RESTORED";
+        case FNV_PERK_GRIM_REAPERS_SPRINT:  return "+20 AP RESTORED ON EVERY V.A.T.S. KILL";
+        case FNV_PERK_BETTER_CRITICALS:     return "+50% CRITICAL HIT DAMAGE";
+        case FNV_PERK_ADAMANTIUM_SKELETON:  return "-50% INCOMING LIMB DAMAGE";
+        case FNV_PERK_CHEMIST:              return "2X STIMPAK & HARDCORE CHEM HEALING";
+        case FNV_PERK_RAD_CHILD:            return "PASSIVE HP REGEN WHEN IRRADIATED";
+        case FNV_PERK_SILENT_RUNNING:       return "FULL MOVE SPEED WHILE CROUCH-SNEAKING";
+        case FNV_PERK_POWER_ARMOR_TRAINING: return "UNLOCKS FULL T-45D POWER ARMOR (+4 DT)";
+        default:                            return "";
     }
+}
+
+const char *fnv_implant_name(FnvImplantId imp) {
+    switch (imp) {
+        case FNV_IMPLANT_STR:       return "STR IMPLANT (+1 STR)";
+        case FNV_IMPLANT_PER:       return "PER IMPLANT (+1 PER)";
+        case FNV_IMPLANT_END:       return "END IMPLANT (+1 END)";
+        case FNV_IMPLANT_CHA:       return "CHA IMPLANT (+1 CHA)";
+        case FNV_IMPLANT_INT:       return "INT IMPLANT (+1 INT)";
+        case FNV_IMPLANT_AGI:       return "AGI IMPLANT (+1 AGI)";
+        case FNV_IMPLANT_LCK:       return "LCK IMPLANT (+1 LCK)";
+        case FNV_IMPLANT_SUBDERMAL: return "SUB-DERMAL ARMOR (+4 DT)";
+        case FNV_IMPLANT_MONOCYTE:  return "MONOCYTE BREEDER (HP REGEN)";
+        default:                    return "CLINIC IMPLANT";
+    }
+}
+
+int32_t fnv_implant_cost(FnvImplantId imp) {
+    if (imp == FNV_IMPLANT_SUBDERMAL) return 8000;
+    if (imp == FNV_IMPLANT_MONOCYTE)  return 12000;
+    return 4000;
+}
+
+int fnv_implant_count_installed(const FnvActorStats *actor) {
+    if (!actor) return 0;
+    int cnt = 0;
+    for (int i = 0; i < FNV_IMPLANT_COUNT; i++) {
+        if (actor->implant_mask & (1u << (unsigned)i)) cnt++;
+    }
+    return cnt;
+}
+
+int fnv_can_install_implant(const FnvActorStats *actor, FnvImplantId imp) {
+    if (!actor || (int)imp < 0 || (int)imp >= FNV_IMPLANT_COUNT) return 0;
+    if (actor->implant_mask & (1u << (unsigned)imp)) return 0;
+    /* Retail FNV rule: max clinic implants equals base Endurance (excl. Endurance implant itself)! */
+    int base_end = (int)actor->special[2] - ((actor->implant_mask & (1u << FNV_IMPLANT_END)) ? 1 : 0);
+    if (base_end < 1) base_end = 1;
+    return (fnv_implant_count_installed(actor) < base_end) ? 1 : 0;
+}
+
+int fnv_install_implant(FnvActorStats *actor, FnvImplantId imp) {
+    if (!fnv_can_install_implant(actor, imp)) return 0;
+    actor->implant_mask |= (uint16_t)(1u << (unsigned)imp);
+    if ((int)imp >= 0 && (int)imp < 7) {
+        if (actor->special[imp] < 10) actor->special[imp]++;
+    }
+    actor->hp_max = fnv_calc_max_hp(actor);
+    if (actor->hp > actor->hp_max) actor->hp = actor->hp_max;
+    actor->ap_max = fnv_calc_max_ap(actor);
+    if (actor->ap > actor->ap_max) actor->ap = actor->ap_max;
+    return 1;
 }
 
 const char *fnv_faction_name(FnvFactionId fac) {
@@ -274,6 +342,8 @@ int32_t fnv_calc_effective_dt(const FnvActorStats *actor) {
         dt += fnv_get_helm(actor->equipped_helm)->dt;
     }
     if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS)) dt += 3;
+    if (actor->implant_mask & (1u << FNV_IMPLANT_SUBDERMAL)) dt += 4;
+    if (actor->equipped_armor == 7 && fnv_has_perk(actor, FNV_PERK_POWER_ARMOR_TRAINING)) dt += 4;
     if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE)) dt -= 2;
     return dt < 0 ? 0 : dt;
 }
@@ -324,7 +394,9 @@ int32_t fnv_award_xp(FnvActorStats *actor, int32_t amount) {
 
 int32_t fnv_calc_stimpak_heal(const FnvActorStats *actor) {
     float med = (float)actor->medicine_skill;
-    return (int32_t)(30.0f + med * 0.6f + 0.5f);
+    float base = 30.0f + med * 0.6f;
+    if (fnv_has_perk(actor, FNV_PERK_CHEMIST)) base *= 1.5f;
+    return (int32_t)(base + 0.5f);
 }
 
 int32_t fnv_calc_radaway_cleanse(const FnvActorStats *actor) {

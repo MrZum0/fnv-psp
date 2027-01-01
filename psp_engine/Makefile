@@ -1,16 +1,18 @@
-# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.20.0)
-# Builds EBOOT.PBP via pspdev + audited no_std Rust MIPS2 core behind EABI32<->O32 trampoline
-# Targets Sony PSP-2000/3000 (333 MHz + 333 MHz Media Engine + VFPU, 64 MB RAM, 2 MB EDRAM)
+# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.21.0)
+# Builds EBOOT.PBP + fnv_edram.prx (4 MiB Slim/3000 eDRAM unlock) via pspdev + audited no_std Rust MIPS2 core
+# Targets Sony PSP-2000/3000 (333 MHz + 333 MHz Media Engine/VME + VFPU, 64 MB RAM, 4 MB EDRAM)
+# Pass ENABLE_ME_MIST=1 after running scripts/setup_mcidclan_me.sh to link mcidclan MIST dual-core ME!
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.20.0)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.21.0)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \
        src/rust_o32_trampoline.o \
        src/fnv_psp_rs_mips.o \
        src/engine_logic_bridge.o \
+       src/engine_me.o \
        src/engine_audio.o \
        src/engine_media.o \
        src/engine_save.o \
@@ -30,7 +32,7 @@ OBJS = src/main.o \
        src/engine_ui.o
 
 INCDIR = src ../common ../fnv_decomp_bridge ../psp_rust_core/include
-CFLAGS = -O2 -G0 -Wall -Wextra -ffunction-sections -fdata-sections -DTARGET_PSP
+CFLAGS = -O2 -G0 -Wall -Wextra -Wdouble-promotion -fsingle-precision-constant -ffunction-sections -fdata-sections -DTARGET_PSP
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
@@ -39,11 +41,20 @@ LDFLAGS =
 LIBDIR =
 LIBS = -lm -lpspgum -lpspgu -lpspmp3 -lpspmpeg -lpspaudio -lpsppower
 
-EXTRA_TARGETS = EBOOT.PBP
+ifeq ($(ENABLE_ME_MIST),1)
+CFLAGS += -DHAVE_MCIDCLAN_MIST
+LIBS += -lme-mist -lme-core
+endif
+
+EXTRA_TARGETS = EBOOT.PBP fnv_edram.prx
 
 PSPDEV ?= $(shell psp-config --pspdev-path 2>/dev/null || echo $(HOME)/pspdev)
 PSPSDK = $(PSPDEV)/psp/sdk
 include $(PSPSDK)/lib/build.mak
+
+fnv_edram.prx: edram_prx/main.c edram_prx/ge_stub.S edram_prx/exports.exp edram_prx/Makefile
+	$(MAKE) -C edram_prx PSPDEV=$(PSPDEV)
+	cp edram_prx/fnv_edram.prx fnv_edram.prx
 
 src/fnv_psp_rs_mips.o: $(RUST_PSP_LIB) ../scripts/prepare_rust_psp_obj.py
 	python3 ../scripts/prepare_rust_psp_obj.py $(RUST_PSP_LIB) $@

@@ -84,6 +84,8 @@ typedef struct PipelineStats {
     uint32_t asset_map_entries;
     uint32_t quest_logs;
     uint32_t story_notes;
+    uint32_t map_markers;
+    uint32_t teleport_doors;
     uint32_t land_cells;
     uint32_t videos_found;
     uint32_t videos_converted;

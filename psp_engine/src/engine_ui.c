@@ -376,7 +376,7 @@ static void draw_title_screen(const EngineState *s, uint32_t acc) {
     hud_rect(22, 34, 2, 62, acc);
     hud_text_shadow(34, 42, 3, acc, "FALLOUT");
     hud_text_shadow(38, 66, 2, 0xFFFFFFFFu, "NEW VEGAS");
-    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.20.0");
+    hud_text_shadow(38, 84, 1, 0xFFD8D0C0u, "MOJAVE EDITION   PSP V0.21.0");
 
     /* Iconic Bottom-Right Fallout: New Vegas Menu Column */
     int mx = 236, my = 158, mw = 224, mh = 76;
@@ -956,9 +956,9 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_text_shadow(12, 18, 1, 0xFFE8E2D8u, buf);
 
         /* Subtle Top-Right Level / Caps / FPS + Live Mojave Day/Night Clock & Light/Hardcore/AutoSave */
-        snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2.0fFPS",
-                 (int)s->player_stats.level, (int)s->player_stats.caps,
-                 s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f);
+        int fps_int = (int)((s->fps_smoothed > 1.0f ? s->fps_smoothed : 30.0f) + 0.5f);
+        snprintf(buf, sizeof(buf), "LVL %d  CAPS %d  %2dFPS",
+                 (int)s->player_stats.level, (int)s->player_stats.caps, fps_int);
         int tr_x = 468 - (int)strlen(buf) * 5;
         if (tr_x < 312) tr_x = 312;
         hud_text_shadow(tr_x, 8, 1, acc, buf);
@@ -991,7 +991,9 @@ void engine_ui_draw_hud(const EngineState *s) {
         uint32_t ccol = pulse ? 0xFF3838FFu : 0xFF2888FFu;
         hud_rect(108, 28, 264, 22, 0xDC1C0606u);
         hud_frame(108, 28, 264, 22, ccol);
-        snprintf(buf, sizeof(buf), "! BOMB COLLAR BEEP: %.1FS !", 10.0f - s->collar_timer);
+        int rem_d = (int)((10.0f - s->collar_timer) * 10.0f + 0.5f);
+        if (rem_d < 0) rem_d = 0;
+        snprintf(buf, sizeof(buf), "! BOMB COLLAR BEEP: %d.%dS !", rem_d / 10, rem_d % 10);
         hud_text_shadow(156, 32, 1, 0xFFFFFFFFu, buf);
         int bw = (int)((s->collar_timer / 10.0f) * 244.0f);
         if (bw > 244) bw = 244;
@@ -999,32 +1001,49 @@ void engine_ui_draw_hud(const EngineState *s) {
         hud_rect(118, 43, bw, 4, ccol);
     }
 
-    /* ReSA-PSP-DX / FNV-NX Live Performance, 6-Plane Rust Culler & Spike Telemetry (L+R+SELECT) */
+    /* v0.21.0 Swimming & Underwater Oxygen (O2) HUD Gauge! */
+    if (s->player_swimming && !modal_open) {
+        int o2_pct = (int)(s->player_o2 + 0.5f);
+        if (o2_pct < 0) o2_pct = 0;
+        if (o2_pct > 100) o2_pct = 100;
+        uint32_t o2_c = (o2_pct < 25) ? 0xFF4048FFu : 0xFFE8C840u;
+        hud_rect(180, 206, 120, 18, 0xC808141Cu);
+        hud_frame(180, 206, 120, 18, o2_c);
+        snprintf(buf, sizeof(buf), "SWIMMING   O2:%3d%%", o2_pct);
+        hud_text(186, 209, 1, 0xFFFFFFFFu, buf);
+        hud_rect(186, 218, (o2_pct * 108) / 100, 3, o2_c);
+    }
+
+    /* ReSA-PSP-DX / FNV-NX / PSP Survival Guide 3-Pipeline Hardware Telemetry (L+R+SELECT) */
     if (s->perf_monitor && !modal_open) {
-        char ast[64], mst[48];
+        char ast[64];
         audio_get_status(ast, sizeof(ast));
-        media_get_status(mst, sizeof(mst));
-        hud_rect(246, 32, 224, 88, 0xD00A0805u);
-        hud_frame(246, 32, 224, 88, acc);
-        snprintf(buf, sizeof(buf), "%.30s", fnv_rs_backend_name());
-        hud_text(252, 37, 1, acc, buf);
-        snprintf(buf, sizeof(buf), "FRM:%2.1f/%2.1fMS CPU:%2.1fMS",
-                 (float)s->perf_frame_us_cur * 0.001f, (float)s->perf_frame_us_max * 0.001f,
-                 (float)s->perf_cpu_us * 0.001f);
-        hud_text(252, 48, 1, 0xFFFFFFFFu, buf);
+        unsigned edram_used_kb  = (unsigned)(engine_gfx_get_vram_used_bytes() / 1024u);
+        unsigned edram_total_kb = (unsigned)(engine_gfx_get_vram_total_bytes() / 1024u);
+        hud_rect(236, 32, 234, 96, 0xD40A0805u);
+        hud_frame(236, 32, 234, 96, acc);
+        snprintf(buf, sizeof(buf), "%s %s", s->cfg_clock_222 ? "222MHz" : "333MHz", me_get_mode_label());
+        hud_text(242, 37, 1, acc, buf);
+        unsigned cur_d = (unsigned)((s->perf_frame_us_cur + 50u) / 100u);
+        unsigned max_d = (unsigned)((s->perf_frame_us_max + 50u) / 100u);
+        unsigned cpu_d = (unsigned)((s->perf_cpu_us + 50u) / 100u);
+        snprintf(buf, sizeof(buf), "FRM:%u.%u/%u.%uMS CPU:%u.%uMS",
+                 cur_d / 10u, cur_d % 10u, max_d / 10u, max_d % 10u,
+                 cpu_d / 10u, cpu_d % 10u);
+        hud_text(242, 48, 1, (s->perf_frame_us_cur > 33333u) ? 0xFF5566FFu : 0xFFFFFFFFu, buf);
         snprintf(buf, sizeof(buf), "6-PL:%u/%u DROP:%u HUB:%d/32",
                  (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
                  (unsigned)s->perf_culled_props, (int)s->stream_plan.primary_hub + 1);
-        hud_text(252, 59, 1, 0xFFD8E4D8u, buf);
-        snprintf(buf, sizeof(buf), "WTH:%.10s FOV:%d ACT:%u",
-                 world_weather_name(s->weather), (int)(s->cfg_fov + 0.5f), (unsigned)s->perf_actors_visible);
-        hud_text(252, 70, 1, 0xFFE2D8C8u, buf);
+        hud_text(242, 59, 1, 0xFFD8E4D8u, buf);
+        snprintf(buf, sizeof(buf), "EDRAM:%u/%uKB  DBL-LIST", edram_used_kb, edram_total_kb);
+        hud_text(242, 70, 1, (edram_total_kb >= 4000u) ? 0xFF55FF88u : 0xFFE2D8C8u, buf);
         snprintf(buf, sizeof(buf), "%.38s", ast);
-        hud_text(252, 81, 1, acc, buf);
-        snprintf(buf, sizeof(buf), "%.22s VRAM:%uKB",
-                 mst, (unsigned)((512u * 272u * 6u + s->manifest.vram_tex_used_bytes) / 1024u));
-        hud_text(252, 92, 1, 0xFFD8D8D8u, buf);
-        hud_text(252, 104, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
+        hud_text(242, 81, 1, acc, buf);
+        snprintf(buf, sizeof(buf), "MRK:%u DRS:%u ME-JOBS:%u",
+                 (unsigned)s->retail_marker_count, (unsigned)s->retail_door_count,
+                 (unsigned)me_get_jobs_completed());
+        hud_text(242, 92, 1, 0xFFD8D8D8u, buf);
+        hud_text(242, 104, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
     }
 
     /* Right-aligned Faction Disguise Badge (NEVER clips past x=480!) + Non-overlapping Top-Left Chip */
@@ -1339,12 +1358,13 @@ void engine_ui_draw_hud(const EngineState *s) {
         } else if (s->pipboy_tab == 1) {
             const FnvArmorDef *ar = fnv_get_armor(s->player_stats.equipped_armor);
             const FnvHelmDef  *hl = fnv_get_helm(s->player_stats.equipped_helm);
-            snprintf(buf, sizeof(buf), "WPN: %.14s (%.0f%%) MOD:%c%c%c WG:%.0f/%.0f",
-                     s->weapon.name, s->weapon.condition,
+            snprintf(buf, sizeof(buf), "WPN: %.14s (%d%%) MOD:%c%c%c WG:%d/%d",
+                     s->weapon.name, (int)(s->weapon.condition + 0.5f),
                      (s->weapon.mod_mask & FNV_WMOD_SCOPE) ? 'S' : '-',
                      (s->weapon.mod_mask & FNV_WMOD_EXTMAG) ? 'E' : '-',
                      (s->weapon.mod_mask & FNV_WMOD_BARREL) ? 'B' : '-',
-                     s->inventory.carry_weight, s->inventory.max_carry_weight);
+                     (int)(s->inventory.carry_weight + 0.5f),
+                     (int)(s->inventory.max_carry_weight + 0.5f));
             hud_text(44, 54, 1, acc, buf);
             snprintf(buf, sizeof(buf), "ARM: %.18s (DT+%d)  HLM: %.14s",
                      ar->name, (int)ar->dt, hl->name);
@@ -1352,9 +1372,11 @@ void engine_ui_draw_hud(const EngineState *s) {
             hud_rect(42, 78, 396, 1, dim);
             int max_show = s->inventory.count < 7 ? s->inventory.count : 7;
             for (int ii = 0; ii < max_show; ii++) {
-                snprintf(buf, sizeof(buf), "%-22.22s X%2d  (%.1f LB)",
+                int w10 = (int)(s->inventory.items[ii].weight * (float)s->inventory.items[ii].quantity * 10.0f + 0.5f);
+                if (w10 < 0) w10 = 0;
+                snprintf(buf, sizeof(buf), "%-22.22s X%2d  (%d.%d LB)",
                          s->inventory.items[ii].name, (int)s->inventory.items[ii].quantity,
-                         s->inventory.items[ii].weight * s->inventory.items[ii].quantity);
+                         w10 / 10, w10 % 10);
                 hud_text(44, 84 + ii * 13, 1, 0xFFE8E2D8u, buf);
             }
             hud_text(42, 180, 1, acc, "[UP]STIM [DN]WPN [TRI]MOD [L]ARM [CR]HLM [RLD]REP");
@@ -1587,27 +1609,28 @@ void engine_ui_draw_hud(const EngineState *s) {
                                 ((s->cfg_detail_dist == 2) ? "FAR" : "NORMAL");
             const char *diff_s = (s->player_stats.difficulty == 2) ? "VERY HARD" :
                                  (s->player_stats.difficulty == 1 ? "HARD" : "NORMAL");
-            hud_rect(86, 10, 308, 252, 0xF00B0906u);
-            hud_brackets(86, 10, 308, 252, 10, acc);
-            hud_text(162, 17, 1, acc, "PAUSED  (FNV_PSP.CFG)");
-            char opt2[48], opt6[48], opt7[48], opt8[48], opt9[48], opt10[48], opt11[48], opt12[48];
+            hud_rect(86, 8, 308, 256, 0xF00B0906u);
+            hud_brackets(86, 8, 308, 256, 10, acc);
+            hud_text(154, 14, 1, acc, "PAUSED  (FNV_PSP.CFG)");
+            char opt2[48], opt6[48], opt7[48], opt8[48], opt9[48], opt10[48], opt11[48], opt12[48], opt13[48];
             snprintf(opt2,  sizeof(opt2),  "PIP-BOY LIGHT: %s", s->flashlight_on ? "ON" : "OFF");
             snprintf(opt6,  sizeof(opt6),  "GRAPHICS: %s", gfx_s);
             snprintf(opt7,  sizeof(opt7),  "DETAIL DIST: %s", det_s);
             snprintf(opt8,  sizeof(opt8),  "CAMERA FOV: %d DEG", (int)(s->cfg_fov + 0.5f));
             snprintf(opt9,  sizeof(opt9),  "WEATHER: %s", world_weather_name(s->weather));
             snprintf(opt10, sizeof(opt10), "PERF MONITOR: %s", s->perf_monitor ? "ON" : "OFF");
-            snprintf(opt11, sizeof(opt11), "DIFFICULTY: %s", diff_s);
-            snprintf(opt12, sizeof(opt12), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
-            const char *opts[14] = {
+            snprintf(opt11, sizeof(opt11), "CPU CLOCK: %s", s->cfg_clock_222 ? "222 MHZ (TEST)" : "333 MHZ (MAX)");
+            snprintf(opt12, sizeof(opt12), "DIFFICULTY: %s", diff_s);
+            snprintf(opt13, sizeof(opt13), "HARDCORE MODE: %s", s->player_stats.hardcore ? "ON" : "OFF");
+            const char *opts[15] = {
                 "RESUME GAME", "WAIT (PASS TIME)", opt2, "COMPANION WHEEL",
                 "SAVE GAME (4 SLOTS)", "LOAD GAME (4 SLOTS)",
-                opt6, opt7, opt8, opt9, opt10, opt11, opt12, "SAVE & MAIN TITLE"
+                opt6, opt7, opt8, opt9, opt10, opt11, opt12, opt13, "SAVE & MAIN TITLE"
             };
-            for (int i = 0; i < 14; i++) {
-                int py = 32 + i * 16;
+            for (int i = 0; i < 15; i++) {
+                int py = 28 + i * 15;
                 int sel = (i == s->pause_cursor);
-                if (sel) hud_rect(94, py - 3, 292, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
+                if (sel) hud_rect(94, py - 2, 292, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
                 snprintf(buf, sizeof(buf), "%c %s", sel ? '>' : ' ', opts[i]);
                 hud_text(100, py, 1, sel ? 0xFFFFFFFFu : acc, buf);
             }

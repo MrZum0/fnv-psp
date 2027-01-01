@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 APP_NAME="FNV PSP Builder.app"
 APP_PATH="$DIST/$APP_NAME"
-VERSION="0.20.0"
+VERSION="0.21.0"
 BASENAME="FNV-PSP-Builder-${VERSION}-arm64"
 ZIP_PATH="$DIST/${BASENAME}.zip"
 DMG_PATH="$DIST/${BASENAME}.dmg"
@@ -15,9 +15,12 @@ SUMS_PATH="$DIST/SHA256SUMS.txt"
 echo "=== Building fresh macOS installer, pipeline, and PSP EBOOT.PBP ==="
 "$ROOT/scripts/build_app.sh"
 
-echo "=== Exporting standalone EBOOT.PBP ==="
+echo "=== Exporting standalone EBOOT.PBP + fnv_edram.prx ==="
 if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
     cp "$ROOT/psp_engine/EBOOT.PBP" "$DIST/EBOOT.PBP"
+fi
+if [ -f "$ROOT/psp_engine/fnv_edram.prx" ]; then
+    cp "$ROOT/psp_engine/fnv_edram.prx" "$DIST/fnv_edram.prx"
 fi
 
 echo "=== Exporting .zip archive (ditto preserves bundle signature & perms) ==="
@@ -47,6 +50,7 @@ codesign --verify --deep --strict "$APP_PATH"
                   "${BASENAME}.dmg" \
                   "${BASENAME}.zip" \
                   "EBOOT.PBP" \
+                  "fnv_edram.prx" \
                   "FNV_PSP_Controls_Guide.pdf" > "$SUMS_PATH"
 )
 

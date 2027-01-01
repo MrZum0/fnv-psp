@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.20.0"
+VERSION="0.21.0"
 ARCH="$(uname -m)"
 PKG_NAME="FNV-PSP-Builder-${VERSION}-Linux-${ARCH}"
 STAGE="$ROOT/dist/${PKG_NAME}"
@@ -36,6 +36,11 @@ if [ -f "$ROOT/psp_engine/EBOOT.PBP" ]; then
     cp "$ROOT/psp_engine/EBOOT.PBP" "$STAGE/EBOOT.PBP"
 elif [ -f "$ROOT/dist/EBOOT.PBP" ]; then
     cp "$ROOT/dist/EBOOT.PBP" "$STAGE/EBOOT.PBP"
+fi
+if [ -f "$ROOT/psp_engine/fnv_edram.prx" ]; then
+    cp "$ROOT/psp_engine/fnv_edram.prx" "$STAGE/fnv_edram.prx"
+elif [ -f "$ROOT/dist/fnv_edram.prx" ]; then
+    cp "$ROOT/dist/fnv_edram.prx" "$STAGE/fnv_edram.prx"
 fi
 
 cat > "$STAGE/FNV-PSP-Builder.sh" << 'EOF'

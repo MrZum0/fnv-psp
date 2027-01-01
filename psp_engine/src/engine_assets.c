@@ -4,6 +4,9 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#ifdef TARGET_PSP
+#include <pspkernel.h>
+#endif
 
 /*
  * Streaming Asset, Retail Catalog & On-Disk Index Populator (v0.7.0):
@@ -778,6 +781,22 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
                 anim_vfpu_skin_mesh(v, m->skin_weights, m->rest_verts, mh.vertex_count, bms);
             }
         }
+    } else if (!m->is_sliver && mh.index_count >= 3u && mh.index_count <= 4096u) {
+        /* PSP Survival Guide ("Remove Work, Don't Bookkeep"): pre-expand static .pmdl meshes into a
+         * flat non-indexed GU_TRIANGLES stream so Sony PSP GE renders with ZERO GU_INDEX_16BIT stalls! */
+        size_t fb = (size_t)mh.index_count * sizeof(FnvPspVertex);
+        FnvPspVertex *fv = (FnvPspVertex *)malloc(fb);
+        if (fv) {
+            for (uint32_t k = 0; k < mh.index_count; k++) {
+                uint16_t vi = idx[k];
+                fv[k] = v[(vi < mh.vertex_count) ? vi : 0u];
+            }
+#ifdef TARGET_PSP
+            sceKernelDcacheWritebackRange(fv, (int)((fb + 63u) & ~63u));
+#endif
+            m->flat_verts = fv;
+            m->flat_vert_count = mh.index_count;
+        }
     }
 
     if (mh.texture_name[0]) {
@@ -1323,7 +1342,7 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
         world_mojave_zone_anchor(s->current_zone, &anchor_x, &anchor_z);
     }
 
-    double cx = 0.0, cy = 0.0;
+    float cx = 0.0f, cy = 0.0f;
     float max_abs = 0.0f;
     for (int i = 0; i < match_n; i++) {
         /* v0.16.0 Cross-port fix (from Vita FNV gxm_renderer.cpp):
@@ -1335,8 +1354,8 @@ int assets_populate_cell_from_pref(EngineState *s, uint32_t cell_form_id) {
         if (ay > max_abs) max_abs = ay;
     }
     float unit_scale = (max_abs > 120.0f) ? (1.0f / 64.0f) : 1.0f;
-    float ox = (max_abs > 120.0f) ? (float)(cx / match_n) : 0.0f;
-    float oy = (max_abs > 120.0f) ? (float)(cy / match_n) : 0.0f;
+    float ox = (max_abs > 120.0f) ? (cx / (float)match_n) : 0.0f;
+    float oy = (max_abs > 120.0f) ? (cy / (float)match_n) : 0.0f;
 
     int bound = 0;
     int extra_statics = 0;

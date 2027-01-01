@@ -9,11 +9,19 @@
 #include <psputility_avmodules.h>
 #include <stdio.h>
 
-PSP_MODULE_INFO("FNV_PSP", 0, 0, 20);
+PSP_MODULE_INFO("FNV_PSP", 0, 0, 21);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048); /* Leave 2 MB headroom for PSP Media Engine AV PRX modules (62 MB user heap!) */
 
 static volatile int g_exit_requested = 0;
+
+void engine_apply_cpu_clock(int mhz_222) {
+    if (mhz_222) {
+        scePowerSetClockFrequency(222, 222, 111);
+    } else {
+        scePowerSetClockFrequency(333, 333, 166);
+    }
+}
 
 static int exit_callback(int arg1, int arg2, void *common) {
     (void)arg1; (void)arg2; (void)common;
@@ -34,12 +42,16 @@ static void setup_callbacks(void) {
     if (thid >= 0) sceKernelStartThread(thid, 0, 0);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     setup_callbacks();
-    /* Lock PSP-2000/3000 to full 333 MHz CPU / 166 MHz bus for smooth 30 FPS */
-    scePowerSetClockFrequency(333, 333, 166);
+    /* Lock PSP-2000/3000 to full 333 MHz CPU / 166 MHz bus (toggleable to 222 MHz in Pause Menu!) */
+    engine_apply_cpu_clock(0);
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+
+    /* v0.21.0: Unlock full 4 MiB Slim/3000 eDRAM (`fnv_edram.prx`) & init mcidclan MIST ME BEFORE
+     * loading Sony AV modules (per mcidclan/psp-media-engine-mist README & oot-PSP dvemgr order!) */
+    me_init((argc > 0 && argv) ? argv[0] : NULL);
 
     /* Load Sony PSP 333 MHz Media Engine AV PRX modules using official PSPSDK 3.xx+/6.xx API
      * (with 2.xx sceUtilityLoadAvModule fallback for maximum PSP-2000/3000 & PPSSPP compatibility!) */
@@ -56,8 +68,9 @@ int main(void) {
     static EngineState g_state;
     engine_init_defaults(&g_state);
     engine_audio_init();
-    engine_gfx_init(); /* Init GU & VRAM texture cache before loading .ptex assets */
+    engine_gfx_init(); /* Init GU & dynamic 4MB/2MB eDRAM texture cache before loading .ptex assets */
     engine_resolve_and_load_assets(&g_state);
+    engine_apply_cpu_clock(g_state.cfg_clock_222);
 
     const uint64_t target_us = 33333ull; /* 30 FPS target frame pacing */
     uint64_t prev_us = sceKernelGetSystemTimeWide();
@@ -96,6 +109,7 @@ int main(void) {
     sceUtilityUnloadModule(PSP_MODULE_AV_MPEGBASE);
     sceUtilityUnloadModule(PSP_MODULE_AV_MP3);
     sceUtilityUnloadModule(PSP_MODULE_AV_AVCODEC);
+    me_shutdown();
     sceKernelExitGame();
     return 0;
 }
