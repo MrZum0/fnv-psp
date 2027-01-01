@@ -123,7 +123,10 @@ static void parse_base_model(EsmParseCtx *ctx, uint32_t fid, uint16_t kind,
             if (dlen >= sizeof(dir_buf)) dlen = sizeof(dir_buf) - 1u;
             memcpy(dir_buf, b.modl, dlen); dir_buf[dlen] = '\0';
             char norm_nf[128]; bsa_normalize_path(nifz_first, norm_nf, sizeof(norm_nf));
-            snprintf(b.modl, sizeof(b.modl), "%s/%s", dir_buf, norm_nf);
+            char joined[320];
+            snprintf(joined, sizeof(joined), "%s/%s", dir_buf, norm_nf);
+            memcpy(b.modl, joined, sizeof(b.modl) - 1u);
+            b.modl[sizeof(b.modl) - 1u] = '\0';
         }
     }
     GROW_ARR(ctx->db->bases, ctx->db->base_count, ctx->db->base_cap, EsmModelBase);
@@ -669,12 +672,12 @@ int esm_load_order(EsmDatabase *db, const char *data_dir) {
             if (mb) {
                 if (mb->modl[0]) rf->model_id = fnv2_hash_str_ci(mb->modl);
                 if (!(rf->flags & FNV2_REFF_HAS_XTEL) && rf->kind == FNV2_REF_STATIC) rf->kind = mb->ref_kind;
-                if (!rf->label[0] && mb->name[0]) snprintf(rf->label, sizeof(rf->label), "%s", mb->name);
+                if (!rf->label[0] && mb->name[0]) snprintf(rf->label, sizeof(rf->label), "%.23s", mb->name);
             }
             const Fnv2NpcRec *npc = esm_find_npc(db, rf->base_form_id);
             if (npc) {
                 rf->kind = FNV2_REF_NPC;
-                if (!rf->label[0]) snprintf(rf->label, sizeof(rf->label), "%s", npc->name);
+                if (!rf->label[0]) snprintf(rf->label, sizeof(rf->label), "%.23s", npc->name);
                 const EsmItemDef *arm = npc->armor_form_id ? esm_find_item(db, npc->armor_form_id) : NULL;
                 if (arm) {
                     if (arm->rec.model_id) rf->model_id = arm->rec.model_id;

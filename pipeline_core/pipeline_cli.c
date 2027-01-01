@@ -154,7 +154,7 @@ int pipeline_build_retail(const PipelineOpts *opts) {
     }
     printf("[LOG] Parsed %u cells, %u items, %u NPCs\n", db.cell_count, db.item_count, db.npc_count);
 
-    char data_dir[600], packs_dir[640], p[640];
+    char data_dir[600], packs_dir[640], p[768];
     snprintf(data_dir, sizeof(data_dir), "%s/data", opts->output_dir);
     snprintf(packs_dir, sizeof(packs_dir), "%s/data/packs", opts->output_dir);
     if (pipeline_mkdir_p(packs_dir) != 0) {

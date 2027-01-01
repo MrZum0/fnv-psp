@@ -167,8 +167,10 @@ static int pvpk_stream_append(PvpkStream *s, uint32_t unique_key, uint32_t ventr
 typedef struct SortEntryPair { Fnv2PackEntry e; uint32_t vidx; } SortEntryPair;
 static int sep_cmp(const void *a, const void *b) {
     const SortEntryPair *sa = (const SortEntryPair *)a, *sb = (const SortEntryPair *)b;
-    if (sa->e.kind < sb->e.kind) return -1; if (sa->e.kind > sb->e.kind) return 1;
-    if (sa->e.key < sb->e.key) return -1;   if (sa->e.key > sb->e.key) return 1;
+    if (sa->e.kind < sb->e.kind) return -1;
+    if (sa->e.kind > sb->e.kind) return 1;
+    if (sa->e.key < sb->e.key) return -1;
+    if (sa->e.key > sb->e.key) return 1;
     return 0;
 }
 
@@ -360,10 +362,10 @@ static void stage_bik_cutscenes(const PipelineOpts *opts, int have_ffmpeg) {
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (!has_ext_ci(ent->d_name, ".bik")) continue;
-        char stem[128]; snprintf(stem, sizeof(stem), "%s", ent->d_name);
+        char stem[260]; snprintf(stem, sizeof(stem), "%.255s", ent->d_name);
         char *dot = strrchr(stem, '.'); if (dot) *dot = '\0';
-        char in_p[768], mps_p[768], mp3_p[768];
-        snprintf(in_p, sizeof(in_p), "%s/%s", vdir, ent->d_name);
+        char in_p[1024], mps_p[1024], mp3_p[1024];
+        snprintf(in_p, sizeof(in_p), "%s/%.255s", vdir, ent->d_name);
         snprintf(mps_p, sizeof(mps_p), "%s/%s.mps", mdir, stem);
         snprintf(mp3_p, sizeof(mp3_p), "%s/%s.mp3", mdir, stem);
         const char *const av_vid[] = {
@@ -454,7 +456,7 @@ int pipeline_stage_audio_video(const PipelineOpts *opts, const BsaPool *bsa,
     };
     PvpkStream streams[5];
     for (int pi = 0; pi < 5; pi++) {
-        char vp[640];
+        char vp[768];
         snprintf(vp, sizeof(vp), "%s/%s", packs_dir, kVoicePackNames[pi]);
         if (pvpk_stream_open(&streams[pi], vp, (uint16_t)pi) != 0) {
             for (int k = 0; k < pi; k++) {

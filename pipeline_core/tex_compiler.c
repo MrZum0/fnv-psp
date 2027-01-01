@@ -257,11 +257,15 @@ int tex_compile_dds_to_ptex(const uint8_t *dds_bytes, uint32_t dds_sz,
 static float sample_quad_weight(const uint8_t weights[289], float qu, float qv) {
     float fx = qu * 16.0f, fy = qv * 16.0f;
     int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
-    if (x0 < 0) x0 = 0; if (x0 > 15) x0 = 15;
-    if (y0 < 0) y0 = 0; if (y0 > 15) y0 = 15;
+    if (x0 < 0) x0 = 0;
+    if (x0 > 15) x0 = 15;
+    if (y0 < 0) y0 = 0;
+    if (y0 > 15) y0 = 15;
     float tx = fx - (float)x0, ty = fy - (float)y0;
-    if (tx < 0.0f) tx = 0.0f; if (tx > 1.0f) tx = 1.0f;
-    if (ty < 0.0f) ty = 0.0f; if (ty > 1.0f) ty = 1.0f;
+    if (tx < 0.0f) tx = 0.0f;
+    if (tx > 1.0f) tx = 1.0f;
+    if (ty < 0.0f) ty = 0.0f;
+    if (ty > 1.0f) ty = 1.0f;
     float w00 = (float)weights[y0 * 17 + x0] / 255.0f;
     float w10 = (float)weights[y0 * 17 + x0 + 1] / 255.0f;
     float w01 = (float)weights[(y0 + 1) * 17 + x0] / 255.0f;

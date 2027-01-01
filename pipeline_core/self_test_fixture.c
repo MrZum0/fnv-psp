@@ -307,13 +307,13 @@ int pipeline_build_self_test(const PipelineOpts *opts) {
     c_ext.refs = ext_refs; c_ext.ref_count = 3u;
     if (serialize_pcel_blob(&c_ext, &blob, &bsz) == 0) { pack_builder_add(pb, FNV2_KIND_CELL, FNV2_FORM_CELL_GOODSPRINGS, blob, bsz); free(blob); }
 
-    char ppak_p[640];
+    char ppak_p[704];
     snprintf(ppak_p, sizeof(ppak_p), "%s/world_core.ppak", packs_dir);
     if (pack_builder_write(pb, ppak_p) != 0) { pack_builder_free(pb); return -1; }
     pack_builder_free(pb);
 
     /* Write catalog.pitm, story.psto, world_markers.pmrk, voice_index.pvox + voices_base.pvpk, world_index.pidx */
-    char p[640];
+    char p[704];
     snprintf(p, sizeof(p), "%s/catalog.pitm", data_dir);
     {
         Fnv2CatalogHeader ch; memset(&ch, 0, sizeof(ch));

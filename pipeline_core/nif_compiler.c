@@ -237,7 +237,8 @@ static void parse_skin_weights(const NifBlockMeta *blks, uint32_t nblks,
             out_w[i].b0 = 0; out_w[i].b1 = 0; out_w[i].w0 = 255; out_w[i].w1 = 0;
         } else {
             int q0 = (int)((w0f[i] / sum) * 255.0f + 0.5f);
-            if (q0 < 0) q0 = 0; if (q0 > 255) q0 = 255;
+            if (q0 < 0) q0 = 0;
+            if (q0 > 255) q0 = 255;
             out_w[i].b0 = b0i[i]; out_w[i].b1 = b1i[i];
             out_w[i].w0 = (uint8_t)q0; out_w[i].w1 = (uint8_t)(255 - q0);
         }
@@ -525,8 +526,12 @@ int nif_compile_to_pmdl(const uint8_t *nif_bytes, uint32_t nif_sz,
                 uint8_t ca = (uint8_t)(fminf(fmaxf(f32le(cptr + vi * 16u + 12u), 0.0f), 1.0f) * 255.0f);
                 gv->color = ((uint32_t)ca << 24) | ((uint32_t)cb << 16) | ((uint32_t)cg << 8) | cr;
             } else { gv->color = 0xFFFFFFFFu; }
-            if (ex < bmin[0]) bmin[0] = ex; if (ey < bmin[1]) bmin[1] = ey; if (ez < bmin[2]) bmin[2] = ez;
-            if (ex > bmax[0]) bmax[0] = ex; if (ey > bmax[1]) bmax[1] = ey; if (ez > bmax[2]) bmax[2] = ez;
+            if (ex < bmin[0]) bmin[0] = ex;
+            if (ey < bmin[1]) bmin[1] = ey;
+            if (ez < bmin[2]) bmin[2] = ez;
+            if (ex > bmax[0]) bmax[0] = ex;
+            if (ey > bmax[1]) bmax[1] = ey;
+            if (ez > bmax[2]) bmax[2] = ez;
         }
 
         uint32_t added_idx = 0;
