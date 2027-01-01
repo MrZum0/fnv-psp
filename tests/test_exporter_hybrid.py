@@ -2,6 +2,7 @@
 """TDD Verification for Hybrid <1.8GB UMD ISO/CSO/ZSO Exporter (`scripts/psp_image_export.py`)."""
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -9,8 +10,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPORTER = ROOT / "scripts" / "psp_image_export.py"
-EBOOT = ROOT / "psp_engine" / "EBOOT.PBP"
-EDRAM = ROOT / "psp_engine" / "fnv_edram.prx"
+EBOOT_CANDIDATES = [
+    ROOT / "psp_engine" / "EBOOT.PBP",
+    ROOT / "dist" / "EBOOT.PBP",
+]
+EDRAM_CANDIDATES = [
+    ROOT / "psp_engine" / "fnv_edram.prx",
+    ROOT / "dist" / "fnv_edram.prx",
+]
+
+
+def make_synthetic_pbp(dest: Path) -> None:
+    """Create a minimal valid PBP (PARAM.SFO + ELF stub) when PSPSDK isn't installed (e.g. Linux CI branch push)."""
+    # Minimal PARAM.SFO with TITLE="FNV PSP v2 Test"
+    k = b"TITLE\x00\x00\x00"
+    v = b"FNV PSP v2 Test\x00"
+    sfo = (
+        struct.pack("<4sIIII", b"\x00PSF", 0x101, 20 + 16, 20 + 16 + len(k), 1)
+        + struct.pack("<HHIII", 0, 0x204, len(v), len(v), 0)
+        + k
+        + v
+    )
+    elf = b"\x7fELF" + b"\x00" * (260 * 1024)
+    hdr_sz = 40
+    o0 = hdr_sz
+    o1 = o0 + len(sfo)
+    offs = [o0, o1, o1, o1, o1, o1, o1, o1 + len(elf)]
+    dest.write_bytes(struct.pack("<4sI8I", b"\x00PBP", 0x10000, *offs) + sfo + elf)
 
 
 def run_cmd(cmd):
@@ -21,16 +47,20 @@ def run_cmd(cmd):
 
 
 def main():
-    assert EBOOT.is_file(), "Build psp_engine/EBOOT.PBP first"
+    eboot = next((p for p in EBOOT_CANDIDATES if p.is_file()), None)
+    edram = next((p for p in EDRAM_CANDIDATES if p.is_file()), None)
     with tempfile.TemporaryDirectory(prefix="fnv2_hybrid_test_") as td:
         tmp = Path(td)
+        if eboot is None:
+            eboot = tmp / "SYNTH_EBOOT.PBP"
+            make_synthetic_pbp(eboot)
         # 1. Stage a realistic v2 folder with core world_core.ppak + large voice/DLC packs
         game_dir = tmp / "FNVPSP"
         packs_dir = game_dir / "data" / "packs"
         packs_dir.mkdir(parents=True)
-        shutil.copy(EBOOT, game_dir / "EBOOT.PBP")
-        if EDRAM.is_file():
-            shutil.copy(EDRAM, game_dir / "fnv_edram.prx")
+        shutil.copy(eboot, game_dir / "EBOOT.PBP")
+        if edram is not None:
+            shutil.copy(edram, game_dir / "fnv_edram.prx")
         (game_dir / "fnv_psp.cfg").write_text("edram_4mb_prx=0\n")
         # Small core pack (~64 KB)
         (packs_dir / "world_core.ppak").write_bytes(b"PPAK" + b"\x00" * (64 * 1024 - 4))
@@ -68,7 +98,7 @@ def main():
         oversized_dir = tmp / "FNVPSP_OVERSIZE"
         opacks = oversized_dir / "data" / "packs"
         opacks.mkdir(parents=True)
-        shutil.copy(EBOOT, oversized_dir / "EBOOT.PBP")
+        shutil.copy(eboot, oversized_dir / "EBOOT.PBP")
         (opacks / "world_core.ppak").write_bytes(b"PPAK" + os.urandom(1500 * 1024))
         bad_iso = tmp / "oversize.iso"
         res = subprocess.run([
