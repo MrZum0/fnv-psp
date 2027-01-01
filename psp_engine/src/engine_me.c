@@ -169,13 +169,16 @@ uint32_t me_unlock_4mb_edram(const char *eboot_path) {
         g_edram_bytes = FNV_EDRAM_4MB;
         return g_edram_bytes;
     }
-    /* Load our MIT kernel PRX next to EBOOT.PBP (unlocks 4 MiB on PSP-2000/3000/Go/Street!) */
-    const char *candidates[4] = {
+    /* Load our MIT kernel PRX next to EBOOT.PBP (unlocks 4 MiB on PSP-2000/3000/Go/Street!)
+     * Verify file presence via sceIoGetstat first so missing PRX never spams kernel loader. */
+    const char *candidates[5] = {
         "fnv_edram.prx",
         "ms0:/PSP/GAME/FNVPSP/fnv_edram.prx",
         "ef0:/PSP/GAME/FNVPSP/fnv_edram.prx",
+        "disc0:/PSP_GAME/SYSDIR/fnv_edram.prx",
         "disc0:/PSP_GAME/USRDIR/fnv_edram.prx"
     };
+    SceIoStat st;
     char rel_buf[256];
     if (eboot_path && eboot_path[0]) {
         const char *sl = strrchr(eboot_path, '/');
@@ -183,11 +186,15 @@ uint32_t me_unlock_4mb_edram(const char *eboot_path) {
             size_t pre = (size_t)(sl - eboot_path) + 1u;
             memcpy(rel_buf, eboot_path, pre);
             snprintf(rel_buf + pre, sizeof(rel_buf) - pre, "fnv_edram.prx");
-            g_edram_prx_uid = pspSdkLoadStartModule(rel_buf, PSP_MEMORY_PARTITION_KERNEL);
+            if (sceIoGetstat(rel_buf, &st) >= 0) {
+                g_edram_prx_uid = pspSdkLoadStartModule(rel_buf, PSP_MEMORY_PARTITION_KERNEL);
+            }
         }
     }
-    for (int i = 0; i < 4 && g_edram_prx_uid < 0; i++) {
-        g_edram_prx_uid = pspSdkLoadStartModule(candidates[i], PSP_MEMORY_PARTITION_KERNEL);
+    for (int i = 0; i < 5 && g_edram_prx_uid < 0; i++) {
+        if (sceIoGetstat(candidates[i], &st) >= 0) {
+            g_edram_prx_uid = pspSdkLoadStartModule(candidates[i], PSP_MEMORY_PARTITION_KERNEL);
+        }
     }
     reported = (uint32_t)sceGeEdramGetSize();
     if (reported >= FNV_EDRAM_4MB) {

@@ -13,11 +13,10 @@
  * no-ops and EBOOT.PBP automatically falls back to 2 MiB eDRAM + 64 MB Main RAM overflow.
  */
 
-PSP_MODULE_INFO("fnv_edram", 0x1006, 1, 0);
+PSP_MODULE_INFO("fnv_edram", 0x1000, 1, 1);
 PSP_NO_CREATE_MAIN_THREAD();
 
-extern int sceGeEdramSetSizeDriver(int size);
-extern int sceGeEdramSetSizeUser(int size);
+extern int sceGeEdramSetSize(int size);
 
 #define FNV_SLIM_EDRAM_BYTES 0x00400000
 
@@ -25,10 +24,7 @@ int module_start(SceSize args, void *argp) {
     (void)args;
     (void)argp;
     int k1 = pspSdkSetK1(0);
-    int res = sceGeEdramSetSizeUser(FNV_SLIM_EDRAM_BYTES);
-    if (res < 0) {
-        (void)sceGeEdramSetSizeDriver(FNV_SLIM_EDRAM_BYTES);
-    }
+    (void)sceGeEdramSetSize(FNV_SLIM_EDRAM_BYTES);
     pspSdkSetK1(k1);
     return 0;
 }

@@ -1,6 +1,7 @@
-# Fallout: New Vegas PSP — 4 MiB eDRAM Kernel PRX Makefile (v0.21.0)
+# Fallout: New Vegas PSP — 4 MiB eDRAM Kernel PRX Makefile (v0.21.1)
 TARGET = fnv_edram
-OBJS = main.o ge_stub.o
+OBJS = main.o ge_stub.o exports.o
+EXTRA_CLEAN = exports.c
 
 BUILD_PRX = 1
 PRX_EXPORTS = exports.exp

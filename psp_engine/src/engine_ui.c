@@ -1035,7 +1035,7 @@ void engine_ui_draw_hud(const EngineState *s) {
                  (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
                  (unsigned)s->perf_culled_props, (int)s->stream_plan.primary_hub + 1);
         hud_text(242, 59, 1, 0xFFD8E4D8u, buf);
-        snprintf(buf, sizeof(buf), "EDRAM:%u/%uKB  DBL-LIST", edram_used_kb, edram_total_kb);
+        snprintf(buf, sizeof(buf), "EDRAM:%u/%uKB  DBL-BUF", edram_used_kb, edram_total_kb);
         hud_text(242, 70, 1, (edram_total_kb >= 4000u) ? 0xFF55FF88u : 0xFFE2D8C8u, buf);
         snprintf(buf, sizeof(buf), "%.38s", ast);
         hud_text(242, 81, 1, acc, buf);

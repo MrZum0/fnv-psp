@@ -9,6 +9,7 @@ release/
 *.elf
 *.PBP
 *.prx
+psp_engine/edram_prx/exports.c
 PARAM.SFO
 pipeline_core/fnv-pipeline
 macos_app/Resources/AppIcon.iconset/

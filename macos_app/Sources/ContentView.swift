@@ -14,7 +14,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.21.0")
+                    Text("FNV PSP Builder v0.21.1")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
                     Text("Apple Silicon • PSP-2000/3000 (4 MB eDRAM)")
@@ -456,10 +456,10 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.21.0)",
+            SectionCard("Current Implementation Status (v0.21.1)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
-                roadmapRow("4 MiB eDRAM Kernel Unlock, Dual-Core Media Engine (ME/MIST/VME) & PSP Survival Guide Architecture", "Working (v0.21.0)", .green,
-                           "Integrates PSP homebrew community optimizations from TheMrIron2's PSP Survival Guide & mcidclan's me-core/MIST/VME/edram-0x400000: ships companion kernel module fnv_edram.prx unlocking the full 4 MiB hardware eDRAM on PSP-2000/3000 (raising VRAM pool to 384 slots w/ automatic 2 MiB fallback on PSP-1000/PPSSPP); adds 3-pipeline Media Engine bridge (engine_me.c + optional ENABLE_ME_MIST=1 via setup_mcidclan_me.sh, initialized BEFORE sceUtilityLoadModule(AV) for safe sleep/wake + sceMp3/sceMpeg coexistence) offloading 16x8 texture swizzling, 6-plane AABB frustum clipping & VME Q15 audio mixing; Double-Buffered GE Display Lists (GU_SEND + sceGuSendList), non-indexed flat .pmdl fast-path (zero GU_INDEX_16BIT stalls), Allegrex VFPU math & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant, and 333/222 MHz CPU test toggle + 3-Pipeline Perf Monitor!")
+                roadmapRow("4 MiB eDRAM Kernel Unlock, Dual-Core Media Engine (ME/MIST/VME) & PSP Survival Guide Architecture", "Working (v0.21.1)", .green,
+                           "Integrates PSP homebrew community optimizations from TheMrIron2's PSP Survival Guide & mcidclan's me-core/MIST/VME/edram-0x400000 (v0.21.1 fixes v0.21.0 black screen on PSP/PPSSPP by switching to alternating double-buffered GU_DIRECT display lists with init DCache invalidate, compiling exports.o into fnv_edram.prx syslib exports, removing unmapped NID 0x5BAA5439, and guarding PRX loading with sceIoGetstat): unlocks full 4 MiB hardware eDRAM on PSP-2000/3000 (384 texture slots w/ automatic 2 MiB fallback on PSP-1000/PPSSPP); adds 3-pipeline Media Engine bridge (engine_me.c + optional ENABLE_ME_MIST=1 via setup_mcidclan_me.sh), non-indexed flat .pmdl fast-path, Allegrex VFPU math & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant, and 333/222 MHz CPU test toggle + 3-Pipeline Perf Monitor!")
                 roadmapRow("1:1 Retail ESM XMRK Map Markers, Enterable XTEL Interiors, Swimming, Radiant AI, 16 Perks & Clinic Implants", "Working (v0.21.0)", .green,
                            "Massive 1:1 retail Fallout: New Vegas parity leap: esm_tool.c now extracts all ~187+ retail XMRK Map Markers (world_markers.pmrk -> up to 192 fast-travel hubs!) and full 28-byte XTEL Teleport Doors (world_doors.pdr -> dynamic streaming of ANY retail ESM interior cell + return door via engine_enter_retail_interior()); adds Swimming physics & HUD O2 Breath Meter across Lake Mead, Virgin River, Colorado River & Goodsprings Source; 24-hour Radiant AI NPC schedules (day patrols vs. evening home rest); New Vegas Medical Clinic + Dr. Usanagi with all 9 canonical Endurance-capped Implants (7 S.P.E.C.I.A.L. + Sub-Dermal Armor +4 DT + Monocyte Breeder HP regen); doubles Perks from 8 to 16 (+Jury Rigging, Grim Reaper's Sprint, Better Criticals, Adamantium Skeleton, Chemist, Rad Child, Silent Running & Power Armor Training gate!) + Save v10!")
                 roadmapRow("Complete Original Base + All 5 DLC Music, 6 Radio Stations, Real DJs & ALL ~65,000+ Voice Lines", "Working (v0.20.0)", .green,

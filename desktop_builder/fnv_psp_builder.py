@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.21.0"
+VERSION = "0.21.1"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -452,7 +452,10 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.21.0 (4 MiB eDRAM, DUAL-CORE ME/MIST/VME & 1:1 WORLD/RPG SYSTEMS) ===\n"
+            "=== IMPLEMENTED IN v0.21.1 (4 MiB eDRAM, DUAL-CORE ME/MIST/VME & 1:1 WORLD/RPG SYSTEMS) ===\n"
+            "  * v0.21.1 Hotfix: Fixed v0.21.0 black screen on PSP/PPSSPP (switched to alternating GU_DIRECT\n"
+            "    double-buffered display lists w/ init DCache invalidate, compiled exports.o into fnv_edram.prx\n"
+            "    syslib exports, removed unmapped NID 0x5BAA5439 & added sceIoGetstat guard before PRX load).\n"
             "  * PSP Hardware Breakthroughs (TheMrIron2 PSP Survival Guide + mcidclan ME/MIST/VME/eDRAM):\n"
             "    - 4 MiB Hardware eDRAM Unlock (`fnv_edram.prx`): Companion kernel PRX automatically copied\n"
             "      beside EBOOT.PBP calls sceGeEdramSetSize(0x400000) on PSP-2000/3000 (doubling VRAM from\n"

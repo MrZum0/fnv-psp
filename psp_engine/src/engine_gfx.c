@@ -24,12 +24,9 @@
 #define EXT_FOG_FAR   82.0f
 #define EXT_CULL_DIST 88.0f
 
-/* PSP Survival Guide / PSPSDK Double-Buffered GE Display Lists (CPU overlaps Frame N+1 while GE draws Frame N!) */
+/* Alternating Double-Buffered GU_DIRECT Display Lists (streamed live to GE via stall pointer; zero cache/context hazards!) */
 static unsigned int __attribute__((aligned(64))) g_gu_list[2][131072];
-static PspGeContext __attribute__((aligned(64))) g_gu_ctx;
 static int          g_gu_buf_idx = 0;
-static int          g_gu_in_flight = 0;
-static void        *g_gu_fbp[2] = { (void *)0, (void *)(BUF_WIDTH * SCR_HEIGHT * 2) };
 static uint32_t     g_vram_total = 2u * 1024u * 1024u;
 
 typedef struct VramTexSlot {
@@ -3461,10 +3458,10 @@ void engine_gfx_init(void) {
     g_vram_total = me_get_edram_bytes();
     if (g_vram_total < 2u * 1024u * 1024u) g_vram_total = 2u * 1024u * 1024u;
     g_gu_buf_idx = 0;
-    g_gu_in_flight = 0;
-    g_gu_fbp[0] = fbp0;
-    g_gu_fbp[1] = fbp1;
     engine_gfx_reset_tex_cache();
+
+    /* Flush any crt0 dirty .bss lines covering g_gu_list before uncached GU writes begin! */
+    sceKernelDcacheWritebackInvalidateAll();
 
     sceGuInit();
     sceGuStart(GU_DIRECT, g_gu_list[0]);
@@ -3501,31 +3498,22 @@ void engine_gfx_init(void) {
 }
 
 void engine_gfx_shutdown(void) {
-    if (g_gu_in_flight) {
-        sceGuSync(0, 0);
-        g_gu_in_flight = 0;
-    }
+    sceGuSync(0, 0);
     sceGuTerm();
 }
 
-/* PSP Survival Guide Double-Buffered GE Display List Submit (asynchronous CPU/GPU overlap!) */
+/* Alternating Double-Buffered GU_DIRECT Display List Submit:
+ * Uses uncached list alias + live GE stall-pointer streaming (overlaps CPU & GE within every frame
+ * without GU_SEND context/cache-writeback black-screen hazards on real PSP or PPSSPP!). */
 static void gfx_begin_frame_list(void) {
-    sceGuStart(GU_SEND, g_gu_list[g_gu_buf_idx]);
-    sceGuDrawBufferList(GU_PSM_5650, g_gu_fbp[g_gu_buf_idx], BUF_WIDTH);
+    sceGuStart(GU_DIRECT, g_gu_list[g_gu_buf_idx]);
 }
 
 static void gfx_submit_frame_list(void) {
-    int list_bytes = sceGuFinish();
-    if (list_bytes > 0) {
-        sceKernelDcacheWritebackRange(g_gu_list[g_gu_buf_idx], (list_bytes + 63) & ~63);
-    }
-    if (g_gu_in_flight) {
-        sceGuSync(0, 0);
-        sceDisplayWaitVblankStart();
-        sceGuSwapBuffers();
-    }
-    sceGuSendList(GU_TAIL, g_gu_list[g_gu_buf_idx], &g_gu_ctx);
-    g_gu_in_flight = 1;
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
     g_gu_buf_idx ^= 1;
 }
 

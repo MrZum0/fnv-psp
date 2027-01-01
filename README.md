@@ -1,6 +1,6 @@
 # Fallout: New Vegas PSP (`fnv-psp`)
 
-> **⚠️ Work In Progress (`v0.21.0` Alpha)**
+> **⚠️ Work In Progress (`v0.21.1` Alpha)**
 >
 > **Thanks to everyone who's been taking a look at this project, as you can tell, it is very early days but I do intend to stick with this project. That said, the completed port will definitely take significant time, between AI token limitations and my own time being taken up by university, I don't think this project will be completed before March/April, at the earliest. But rest assured, I will stick with the project and go as far as I can with the hardware, hopefully some full implementation of the game, its story, world, DLC, etc.**
 >
@@ -30,7 +30,8 @@ A cross-platform **macOS (Apple Silicon) / Windows (x64) / Linux (x64) builder G
 - **Release Scope:** Base game (`22380`) + all 5 major DLCs (`DeadMoney` `72730`, `HonestHearts` `72740`, `OldWorldBlues` `72750`, `LonesomeRoad` `72760`, `GunRunnersArsenal` `72840`) + optional pre-order packs
 - **Controls:** Strictly **Third-Person Only** (no first-person mode, no ADS zoom), **R-Trigger = Fire**, **L-Trigger = V.A.T.S.**, Analog Nub = Move — full illustrated guide in [`docs/FNV_PSP_Controls_Guide.pdf`](docs/FNV_PSP_Controls_Guide.pdf)
 
-## What's New & Working (`v0.21.0`)
+## What's New & Working (`v0.21.1`)
+- **Hotfix (`v0.21.1` — Black-Screen Fix on PSP & PPSSPP):** Fixed `v0.21.0` black screen caused by `GU_SEND` context/cache writeback hazards (switched to rock-solid alternating double-buffered `GU_DIRECT` display lists with startup DCache invalidate) and fixed `fnv_edram.prx` linking (`exports.o` added so `syslib` properly exports `module_start`/`module_stop`/`module_info`, removed unmapped NID `0x5BAA5439`, kept only verified `sceGe_driver` NID `0xD8633888`, and added `sceIoGetstat` guard + `disc0:/PSP_GAME/SYSDIR/fnv_edram.prx` path).
 - **4 MiB Hardware eDRAM Unlock on PSP-2000/3000 (`psp_engine/edram_prx/fnv_edram.prx`, `engine_me.c`, `engine_gfx.c`, `profile_tool.c`):**
   - Ships companion kernel PRX **`fnv_edram.prx`** automatically staged alongside `EBOOT.PBP` (in Memory Stick folders and `.ISO`/`.CSO`/`.ZSO` disc images), invoking `sceGeEdramSetSize(0x00400000)` on Slim/3000 hardware (Tachyon > `0x4FFFFF`) to unlock the **full 4 MiB eDRAM** — doubling VRAM capacity and raising the pinned/streaming texture cache from 256 to **384 slots** with automatic **2 MiB safe fallback** on PSP-1000 & PPSSPP!
 - **3-Pipeline Dual-Core Media Engine (`ME` + `MIST` + `VME`) & PSP Survival Guide Optimization Pass (`engine_me.c`, `psp_vfpu_math.h`, `engine_gfx.c`, `engine_assets.c`, `main.c`, `scripts/setup_mcidclan_me.sh`):**

@@ -1,11 +1,11 @@
-# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.21.0)
+# Fallout: New Vegas PSP Hybrid Engine Makefile (v0.21.1)
 # Builds EBOOT.PBP + fnv_edram.prx (4 MiB Slim/3000 eDRAM unlock) via pspdev + audited no_std Rust MIPS2 core
 # Targets Sony PSP-2000/3000 (333 MHz + 333 MHz Media Engine/VME + VFPU, 64 MB RAM, 4 MB EDRAM)
 # Pass ENABLE_ME_MIST=1 after running scripts/setup_mcidclan_me.sh to link mcidclan MIST dual-core ME!
 
 TARGET = fnv_psp
 PSP_LARGE_MEMORY = 1
-PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.21.0)
+PSP_EBOOT_TITLE = Fallout: New Vegas PSP (v0.21.1)
 PSP_EBOOT_ICON = assets/ICON0.PNG
 
 OBJS = src/main.o \
@@ -53,7 +53,7 @@ PSPSDK = $(PSPDEV)/psp/sdk
 include $(PSPSDK)/lib/build.mak
 
 fnv_edram.prx: edram_prx/main.c edram_prx/ge_stub.S edram_prx/exports.exp edram_prx/Makefile
-	$(MAKE) -C edram_prx PSPDEV=$(PSPDEV)
+	$(MAKE) -C edram_prx PSPDEV=$(PSPDEV) clean all
 	cp edram_prx/fnv_edram.prx fnv_edram.prx
 
 src/fnv_psp_rs_mips.o: $(RUST_PSP_LIB) ../scripts/prepare_rust_psp_obj.py
