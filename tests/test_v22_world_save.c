@@ -357,18 +357,18 @@ int main(void) {
     assert(s2.cell_stack_depth == 0 && s2.in_interior == 0 && s2.active_world_form_id == 0x000DA726u);
     assert(fabsf(s2.player_pos.x - (-970.0f)) < 0.1f && fabsf(s2.player_pos.z - 670.0f) < 0.1f);
 
-    /* 3. Review Focus #4: Reject Save v10 cleanly AND clamp corrupt out-of-range counts in Save v11! */
-    const char *sv10 = "/tmp/fnv22_world_test/saves/v10.fnvsav";
+    /* 3. Review Focus #4: Reject Save v11 cleanly AND clamp corrupt out-of-range counts in Save v12! */
+    const char *sv11_old = "/tmp/fnv22_world_test/saves/v11_old.fnvsav";
     {
-        FILE *fp = fopen(sv10, "wb"); assert(fp != NULL);
+        FILE *fp = fopen(sv11_old, "wb"); assert(fp != NULL);
         uint32_t hdr[16]; memset(hdr, 0, sizeof(hdr));
-        hdr[0] = FNVPSP_MAGIC_SAVE; hdr[1] = 10u; /* Save v10! */
+        hdr[0] = FNVPSP_MAGIC_SAVE; hdr[1] = 11u; /* Save v11 rejected by v12! */
         assert(fwrite(hdr, sizeof(hdr), 1, fp) == 1);
         fclose(fp);
     }
     s2.vats.last_banner[0] = '\0';
-    assert(load_game_slot(&s2, sv10) != 0);
-    assert(strstr(s2.vats.last_banner, "V10") != NULL || strstr(s2.vats.last_banner, "INCOMPATIBLE") != NULL);
+    assert(load_game_slot(&s2, sv11_old) != 0);
+    assert(strstr(s2.vats.last_banner, "V11") != NULL || strstr(s2.vats.last_banner, "INCOMPATIBLE") != NULL);
 
     /* Corrupt v11 counts -> safe clamp on load (no OOB crash!) */
     const char *sv11_corrupt = "/tmp/fnv22_world_test/saves/v11_corrupt.fnvsav";
@@ -410,6 +410,6 @@ int main(void) {
 
     engine_free_assets(&s);
     engine_free_assets(&s2);
-    printf("ALL V22 WORLD, XTEL, OBB COLLISION & SAVE V11 TESTS PASSED\n");
+    printf("ALL V22 WORLD, XTEL, OBB COLLISION & SAVE V12 TESTS PASSED\n");
     return 0;
 }

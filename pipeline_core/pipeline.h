@@ -55,8 +55,15 @@ typedef struct PipelineOptions {
     int      enable_audio_transcode; /* 1 = run ffmpeg when available */
 } PipelineOptions;
 
+typedef struct PipelineWorldMapEntry {
+    char     edid[32];
+    uint32_t form_id;
+} PipelineWorldMapEntry;
+
 typedef struct PipelineStats {
     uint32_t dlc_mask;
+    PipelineWorldMapEntry world_map[32];
+    uint32_t world_map_count;
     uint32_t bsa_count;
     uint32_t bsa_entries_total;
     uint32_t bsa_entries_extracted;
@@ -87,6 +94,11 @@ typedef struct PipelineStats {
     uint32_t map_markers;
     uint32_t teleport_doors;
     uint32_t land_cells;
+    uint32_t lights_indexed;
+    uint32_t loot_containers;
+    uint32_t loot_items;
+    uint32_t ctda_conditions;
+    uint32_t lod_meshes;
     uint32_t videos_found;
     uint32_t videos_converted;
     uint32_t anim_baked;

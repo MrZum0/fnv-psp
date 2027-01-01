@@ -1,4 +1,5 @@
 #include "engine_types.h"
+#include "psp_vfpu_math.h"
 #include <ctype.h>
 #include <string.h>
 
@@ -91,6 +92,121 @@ int gfx_should_draw_interior_room_shell(const EngineState *s) {
     return (s && s->in_interior && !s->retail_interior_loaded) ? 1 : 0;
 }
 
+static uint32_t gfx_scale_abgr(uint32_t abgr, float k) {
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.5f) k = 1.5f;
+    int r = (int)((float)(abgr & 0xFFu) * k + 0.5f);
+    int g = (int)((float)((abgr >> 8) & 0xFFu) * k + 0.5f);
+    int b = (int)((float)((abgr >> 16) & 0xFFu) * k + 0.5f);
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return (abgr & 0xFF000000u) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+}
+
+/*
+ * Deterministic 4-Light Hardware Slot Selector (GU_LIGHT1..3 alongside sun/interior GU_LIGHT0):
+ *  - Slot 0 (GU_LIGHT1): Pip-Boy wrist flashlight if active, else nearest retail LIGH
+ *  - Slot 2 (GU_LIGHT3): Gunfire muzzle flash or blast flash if active, else nearest retail LIGH
+ *  - Slot 1 (GU_LIGHT2): Nearest remaining active retail LIGH within radius + 18m (with flicker/pulse)
+ */
+int gfx_select_active_lights(const EngineState *s, GfxActiveLight out_lights[3]) {
+    if (!out_lights) return 0;
+    memset(out_lights, 0, 3u * sizeof(GfxActiveLight));
+    if (!s) return 0;
+
+    if (s->flashlight_on) {
+        float sy = 0.0f, cy = 1.0f;
+        fnv_vfpu_sincosf(s->cam_yaw, &sy, &cy);
+        out_lights[0].pos = (Vec3){
+            s->player_pos.x + sy * 0.8f,
+            s->player_pos.y + 1.35f,
+            s->player_pos.z - cy * 0.8f
+        };
+        out_lights[0].radius_m = 16.0f;
+        out_lights[0].color_abgr = 0xFF78D4FFu;
+        out_lights[0].kind = 1u;
+    }
+
+    if (s->muzzle_flash_timer > 0.0f) {
+        float sy = 0.0f, cy = 1.0f;
+        fnv_vfpu_sincosf(s->player_yaw, &sy, &cy);
+        out_lights[2].pos = (Vec3){
+            s->player_pos.x + sy * 0.7f,
+            s->player_pos.y + 1.35f,
+            s->player_pos.z - cy * 0.7f
+        };
+        out_lights[2].radius_m = 10.0f;
+        out_lights[2].color_abgr = 0xFF40B8FFu;
+        out_lights[2].kind = 2u;
+    } else if (s->blast_flash_timer > 0.0f) {
+        out_lights[2].pos = s->blast_flash_pos;
+        out_lights[2].radius_m = 18.0f;
+        out_lights[2].color_abgr = 0xFF38A4FFu;
+        out_lights[2].kind = 2u;
+    }
+
+    uint8_t used[MAX_CELL_LIGHTS];
+    memset(used, 0, sizeof(used));
+    int n_cells = s->cell_light_count;
+    if (n_cells > MAX_CELL_LIGHTS) n_cells = MAX_CELL_LIGHTS;
+
+    for (int slot = 0; slot < 3; slot++) {
+        if (out_lights[slot].kind != 0u) continue;
+        int best_i = -1;
+        float best_d2 = 1e18f;
+        for (int i = 0; i < n_cells; i++) {
+            if (used[i]) continue;
+            const FnvPspPointLight *pl = &s->cell_lights[i];
+            if ((pl->flags & FNVPSP_LIGHT_NEGATIVE) != 0u || pl->radius_m < 1.0f) continue;
+            float dv[3] = {
+                pl->pos[0] - s->player_pos.x,
+                pl->pos[1] - (s->player_pos.y + 1.1f),
+                pl->pos[2] - s->player_pos.z
+            };
+            float d2 = fnv_vfpu_dot3(dv, dv);
+            float max_r = pl->radius_m + 18.0f;
+            if (d2 > max_r * max_r) continue;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_i = i;
+            }
+        }
+        if (best_i >= 0) {
+            used[best_i] = 1u;
+            const FnvPspPointLight *pl = &s->cell_lights[best_i];
+            float k = (pl->fade_q8 > 0u) ? ((float)pl->fade_q8 / 256.0f) : 1.0f;
+            if (pl->flags & FNVPSP_LIGHT_FLICKER) {
+                float w = fnv_vfpu_sinf(s->time_sec * 11.3f + (float)best_i * 1.7f) * 0.16f +
+                          fnv_vfpu_sinf(s->time_sec * 23.7f + (float)best_i * 0.9f) * 0.08f;
+                k *= (0.88f + w);
+            } else if (pl->flags & FNVPSP_LIGHT_PULSE) {
+                k *= (0.82f + 0.18f * fnv_vfpu_sinf(s->time_sec * 3.1f + (float)best_i));
+            }
+            out_lights[slot].pos = (Vec3){ pl->pos[0], pl->pos[1], pl->pos[2] };
+            out_lights[slot].radius_m = pl->radius_m;
+            out_lights[slot].color_abgr = gfx_scale_abgr(pl->color_abgr, k);
+            out_lights[slot].kind = 3u;
+        }
+    }
+
+    int active = 0;
+    for (int i = 0; i < 3; i++) {
+        if (out_lights[i].kind != 0u) active++;
+    }
+    return active;
+}
+
+int gfx_should_draw_lod_chunk(const EngineState *s, const FnvPspLodEntry *e) {
+    if (!s || !e || s->in_interior || !e->model_path[0]) return 0;
+    float dx = e->center_x_m - s->cam_eye.x;
+    float dz = e->center_z_m - s->cam_eye.z;
+    float d = fnv_vfpu_sqrtf(dx * dx + dz * dz);
+    float min_d = (e->min_dist_m > 10.0f) ? e->min_dist_m : 160.0f;
+    float max_d = (e->max_dist_m > min_d) ? e->max_dist_m : 3600.0f;
+    return (d >= min_d && d <= max_d) ? 1 : 0;
+}
+
 #ifdef TARGET_PSP
 
 #include "psp_vfpu_math.h"
@@ -146,8 +262,9 @@ static uint32_t    g_lru_tick = 1;
 uint32_t engine_gfx_get_vram_used_bytes(void) { return g_vram_cursor; }
 uint32_t engine_gfx_get_vram_total_bytes(void) { return g_vram_total; }
 
-typedef struct ColorVert { uint32_t color; float x, y, z; } ColorVert;
-typedef struct TexVert   { float u, v; uint32_t color; float x, y, z; } TexVert;
+typedef struct ColorVert   { uint32_t color; float x, y, z; } ColorVert;
+typedef struct TexVert     { float u, v; uint32_t color; float x, y, z; } TexVert;
+typedef struct TexNormVert { float u, v; uint32_t color; int8_t nx, ny, nz, pad; float x, y, z; } TexNormVert;
 
 /* Cached 2.5m fine-tessellation terrain height & road ring (eliminates guard-band holes + 95% terrain CPU!) */
 #define TCACHE_TILES 44
@@ -1584,6 +1701,53 @@ static void gfx_preset_ranges(uint8_t preset, float *fog_near, float *fog_far, f
     }
 }
 
+/* Ring-2 Retail Distant Landscape LOD Streaming Renderer (meshes/landscape/lod .pmdl) */
+static void draw_distant_retail_lods(const EngineState *s, uint32_t fog_c) {
+    if (!s || s->in_interior || s->lod_chunk_count <= 0) return;
+    sceGumMatrixMode(GU_PROJECTION);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
+    float fov = (s->cfg_fov >= 50.0f && s->cfg_fov <= 90.0f) ? s->cfg_fov : 62.0f;
+    sceGumPerspective(fov, 480.0f / 272.0f, 8.0f, 3800.0f);
+    sceGumMatrixMode(GU_MODEL);
+    sceGuFog(180.0f, 3200.0f, fog_c);
+    sceGuEnable(GU_LIGHTING);
+    sceGuColor(0xFFFFFFFFu);
+
+    int drawn = 0;
+    for (int i = 0; i < s->lod_chunk_count && drawn < 12; i++) {
+        const FnvPspLodEntry *le = &s->lod_chunks[i];
+        if (!gfx_should_draw_lod_chunk(s, le)) continue;
+        /* Strictly read-only: LOD models are preloaded outside sceGuStart() in assets_load_lod_entries_disk() */
+        int mslot = s->lod_model_slots[i];
+        if (mslot < 0 || mslot >= s->model_count) continue;
+        const LoadedModel *m = &s->models[mslot];
+        if (!m->loaded || !m->verts || !m->indices || strcmp(m->rel_path, le->model_path) != 0) continue;
+        sceGumLoadIdentity();
+        ScePspFVector3 sc = { FNV_GB_UNIT_SCALE, FNV_GB_UNIT_SCALE, FNV_GB_UNIT_SCALE };
+        sceGumScale(&sc);
+        int tslot = (m->tex_slot >= 0) ? m->tex_slot : s->ground_tex_slot;
+        bind_tex_slot_ex(tslot, 0);
+        if (m->flat_verts && m->flat_vert_count >= 3u) {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                            (int)m->flat_vert_count, 0, m->flat_verts);
+        } else {
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
+                            (int)m->hdr.index_count, m->indices, m->verts);
+        }
+        drawn++;
+    }
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGumMatrixMode(GU_PROJECTION);
+    sceGumPopMatrix();
+    sceGumMatrixMode(GU_MODEL);
+}
+
 /* Ring-2 Sculpted & Textured Multi-Part Distant Mojave Mega-Landmark Skyline LOD Renderer! */
 static void draw_distant_horizon_landmarks(const EngineState *s, uint32_t fog_c) {
     if (s->in_interior || !s->open_world_active || s->stream_plan.landmark_count == 0) return;
@@ -1733,8 +1897,20 @@ static void draw_pmdl_character(const EngineState *s, const ActorEntity *actor,
     uint32_t vc = m->hdr.vertex_count;
     Vec3 l_wrist_local = { cx - span_y * 0.19f, min_y + span_y * 0.54f, cz };
     Vec3 r_wrist_local = { cx + span_y * 0.19f, min_y + span_y * 0.58f, cz - span_y * 0.14f };
+    int use_hw_skin = 0;
 
-    if (!is_robo && !is_crea && m->skin_weights && vc <= 4096u && (is_courier || (is_moving && d2 < 1024.0f))) {
+    if (!is_robo && !is_crea && m->hw_skin_verts && vc <= 4096u &&
+        (is_courier || (is_moving && d2 < 1024.0f))) {
+        /* v0.23.0 PSP GE Hardware 8-Bone Vertex Skinning (ZERO CPU vertex loop / ZERO copy!) */
+        float bms[FNVPSP_SKIN_BONES][16];
+        anim_build_humanoid_bones(m, pose, has_gun, bms, &l_wrist_local, &r_wrist_local);
+        for (unsigned b = 0; b < FNVPSP_SKIN_BONES; b++) {
+            sceGuBoneMatrix(b, (const ScePspFMatrix4 *)bms[b]);
+        }
+        use_hw_skin = 1;
+        ((EngineState *)s)->perf_hw_skinned_draws++;
+    } else if (!is_robo && !is_crea && m->skin_weights && vc <= 4096u &&
+               (is_courier || (is_moving && d2 < 1024.0f))) {
         float bms[FNVPSP_SKIN_BONES][16];
         anim_build_humanoid_bones(m, pose, has_gun, bms, &l_wrist_local, &r_wrist_local);
         if (is_moving || !m->rest_verts) {
@@ -1757,6 +1933,18 @@ static void draw_pmdl_character(const EngineState *s, const ActorEntity *actor,
     sceGumScale(&sc);
     sceGumTranslate(&pivot);
 
+    int use_spec = (is_robo || (is_courier && fnv_get_armor(s->player_stats.equipped_armor)->dt >= 14));
+    if (use_spec) {
+        sceGuSpecular(12.0f);
+        sceGuLightColor(0, GU_SPECULAR, 0xFFE8EEF4u);
+    }
+    int vtype = use_hw_skin
+        ? (GU_WEIGHT_8BIT | GU_WEIGHTS(8) | GU_TEXTURE_32BITF | GU_COLOR_8888 |
+           GU_NORMAL_8BIT | GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D)
+        : (GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+           GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D);
+    const void *vptr = use_hw_skin ? (const void *)m->hw_skin_verts : (const void *)draw_v;
+
     sceGuEnable(GU_LIGHTING);
     sceGuColor(tint_abgr);
     if (m->submesh_count > 0) {
@@ -1770,19 +1958,16 @@ static void draw_pmdl_character(const EngineState *s, const ActorEntity *actor,
             if (dbl) sceGuDisable(GU_CULL_FACE);
             else     sceGuEnable(GU_CULL_FACE);
             bind_tex_slot_ex(slot, use_alpha);
-            sceGumDrawArray(GU_TRIANGLES,
-                            GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                            GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                            (int)sm->idx_count, m->indices + sm->first_idx, draw_v);
+            sceGumDrawArray(GU_TRIANGLES, vtype, (int)sm->idx_count, m->indices + sm->first_idx, vptr);
         }
     } else {
         int slot = gfx_resolve_char_submesh_tex(s, actor, is_courier, m, 0);
         if (slot < 0) slot = is_robo ? s->metal_tex_slot : s->char_tex_slot;
         bind_tex_slot_ex(slot, m->has_alpha ? 1 : 0);
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
-                        GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D,
-                        (int)m->hdr.index_count, m->indices, draw_v);
+        sceGumDrawArray(GU_TRIANGLES, vtype, (int)m->hdr.index_count, m->indices, vptr);
+    }
+    if (use_spec) {
+        sceGuLightColor(0, GU_SPECULAR, 0x00000000u);
     }
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
@@ -2473,7 +2658,8 @@ static void draw_desert_ground(const EngineState *s) {
                     if (!sphere_in_frustum(s, ctr, cell_m * 0.85f, 165.0f)) continue;
                     int slot = (s->land_tile_slots[idx] >= 0) ? s->land_tile_slots[idx] : s->ground_tex_slot;
                     bind_tex_slot(slot);
-                    TexVert *cv = (TexVert *)sceGuGetMemory((size_t)(N * N * 6) * sizeof(TexVert));
+                    sceGuEnable(GU_LIGHTING);
+                    TexNormVert *cv = (TexNormVert *)sceGuGetMemory((size_t)(N * N * 6) * sizeof(TexNormVert));
                     int vi = 0;
                     for (int rz = 0; rz < N; rz++) {
                         float z0 = z_north + (float)rz * step_m;
@@ -2489,17 +2675,25 @@ static void draw_desert_ground(const EngineState *s) {
                             float y01 = world_terrain_height(s, x0, z1);
                             float y11 = world_terrain_height(s, x1, z1);
                             float y10 = world_terrain_height(s, x1, z0);
-                            cv[vi++] = (TexVert){ u0, v0, c_land, x0, y00, z0 };
-                            cv[vi++] = (TexVert){ u0, v1, c_land, x0, y01, z1 };
-                            cv[vi++] = (TexVert){ u1, v1, c_land, x1, y11, z1 };
-                            cv[vi++] = (TexVert){ u0, v0, c_land, x0, y00, z0 };
-                            cv[vi++] = (TexVert){ u1, v1, c_land, x1, y11, z1 };
-                            cv[vi++] = (TexVert){ u1, v0, c_land, x1, y10, z0 };
+                            float nx_f = -(y10 - y00) / step_m;
+                            float nz_f = -(y01 - y00) / step_m;
+                            float inv_l = fnv_vfpu_rsqrtf(nx_f * nx_f + 1.0f + nz_f * nz_f);
+                            int8_t nx_b = (int8_t)(nx_f * inv_l * 127.0f);
+                            int8_t ny_b = (int8_t)(inv_l * 127.0f);
+                            int8_t nz_b = (int8_t)(nz_f * inv_l * 127.0f);
+                            cv[vi++] = (TexNormVert){ u0, v0, c_land, nx_b, ny_b, nz_b, 0, x0, y00, z0 };
+                            cv[vi++] = (TexNormVert){ u0, v1, c_land, nx_b, ny_b, nz_b, 0, x0, y01, z1 };
+                            cv[vi++] = (TexNormVert){ u1, v1, c_land, nx_b, ny_b, nz_b, 0, x1, y11, z1 };
+                            cv[vi++] = (TexNormVert){ u0, v0, c_land, nx_b, ny_b, nz_b, 0, x0, y00, z0 };
+                            cv[vi++] = (TexNormVert){ u1, v1, c_land, nx_b, ny_b, nz_b, 0, x1, y11, z1 };
+                            cv[vi++] = (TexNormVert){ u1, v0, c_land, nx_b, ny_b, nz_b, 0, x1, y10, z0 };
                         }
                     }
                     sceGumDrawArray(GU_TRIANGLES,
-                                    GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                                    GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                                    GU_VERTEX_32BITF | GU_TRANSFORM_3D,
                                     vi, 0, cv);
+                    sceGuDisable(GU_LIGHTING);
                 }
             }
             sceGuDisable(GU_TEXTURE_2D);
@@ -3019,7 +3213,7 @@ static void draw_industrial_building(const EngineState *s, const WorldProp *p) {
  * ============================================================================
  */
 
-/* Shimmering Turquoise Water Plane (Goodsprings Source, Zion Virgin River, Lake Mead, Colorado River!) */
+/* Shimmering Specular-Lit Turquoise Water Plane (Lake Mead, Zion Virgin River, Colorado River!) */
 static void draw_water_plane(const EngineState *s, const WorldProp *p) {
     float w = p->scale.x, d = p->scale.z;
     MojaveDayLight wdl;
@@ -3028,8 +3222,32 @@ static void draw_water_plane(const EngineState *s, const WorldProp *p) {
     uint32_t foam_c = mul_color(0xFFE6D48Cu, wdl.world_shade);
     /* Sandy/rocky river shore bed rim */
     draw_sub_tex_box(p->pos, p->yaw, 0.0f, 0.00f, 0.0f, w + 0.85f, 0.06f, d + 0.85f, mul_color(0xFF9EA8B4u, wdl.world_shade), s->rock_tex_slot, 3.0f);
-    /* Shimmering turquoise water surface */
-    draw_sub_box(p->pos, p->yaw, 0.0f, 0.06f, 0.0f, w, 0.08f, d, deep_c);
+    /* v0.23.0 Lit TexNormVert water surface with GU_SPECULAR sunlight/moonlight gleam! */
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadIdentity();
+    ScePspFVector3 wt = { p->pos.x, p->pos.y + 0.14f, p->pos.z };
+    sceGumTranslate(&wt);
+    sceGumRotateY(-p->yaw);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuEnable(GU_LIGHTING);
+    sceGuSpecular(16.0f);
+    sceGuLightColor(0, GU_SPECULAR, 0xFFE6F0F8u);
+    float hw = w * 0.5f, hd = d * 0.5f;
+    float rip = fnv_vfpu_sinf(s->time_sec * 1.9f) * 14.0f;
+    int8_t wnx = (int8_t)rip;
+    TexNormVert *wv = (TexNormVert *)sceGuGetMemory(6u * sizeof(TexNormVert));
+    wv[0] = (TexNormVert){ 0.0f, 0.0f, deep_c, wnx, 125, 0, 0, -hw, 0.0f, -hd };
+    wv[1] = (TexNormVert){ 0.0f, 1.0f, deep_c, wnx, 125, 0, 0, -hw, 0.0f,  hd };
+    wv[2] = (TexNormVert){ 1.0f, 1.0f, deep_c, wnx, 125, 0, 0,  hw, 0.0f,  hd };
+    wv[3] = (TexNormVert){ 0.0f, 0.0f, deep_c, wnx, 125, 0, 0, -hw, 0.0f, -hd };
+    wv[4] = (TexNormVert){ 1.0f, 1.0f, deep_c, wnx, 125, 0, 0,  hw, 0.0f,  hd };
+    wv[5] = (TexNormVert){ 1.0f, 0.0f, deep_c, wnx, 125, 0, 0,  hw, 0.0f, -hd };
+    sceGumDrawArray(GU_TRIANGLES,
+                    GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
+                    GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                    6, 0, wv);
+    sceGuLightColor(0, GU_SPECULAR, 0x00000000u);
+    sceGuDisable(GU_LIGHTING);
     /* Animated sunlit water ripples drifting across surface */
     for (int ri = -2; ri <= 2; ri++) {
         float drift = fmodf(s->time_sec * 0.65f + (float)(ri + 2) * 0.9f, d * 0.78f) - d * 0.39f;
@@ -3723,8 +3941,12 @@ void engine_gfx_init(void) {
 
     ScePspFVector3 sun_dir = { 0.45f, 0.78f, 0.42f };
     sceGuAmbient(0xFFA8A098u);
-    sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &sun_dir);
+    sceGuColorMaterial(GU_AMBIENT | GU_DIFFUSE);
+    sceGuModelColor(0x00000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFE8EEF4u);
+    sceGuSpecular(12.0f);
+    sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE_AND_SPECULAR, &sun_dir);
     sceGuLightColor(0, GU_DIFFUSE, 0xFFFCEFE2u);
+    sceGuLightColor(0, GU_SPECULAR, 0x00000000u);
     sceGuEnable(GU_LIGHT0);
     sceGuDisable(GU_LIGHTING);
 
@@ -4079,34 +4301,41 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGumStoreMatrix(&m_view);
     gumMultMatrix(&m_vp, &m_proj, &m_view);
 
-    /* Dynamic 24-Hour Day/Night Directional Sun/Moon Light + Pip-Boy 3000 Wrist Flashlight (GU_LIGHT1)! */
+    /* v0.23.0 All 4 PSP GE Hardware Lights (GU_LIGHT0 Sun/Interior + GU_LIGHT1..3 Flashlight/Muzzle/Retail LIGH)! */
+    ((EngineState *)s)->perf_hw_skinned_draws = 0u;
     {
         MojaveDayLight dl;
         eval_mojave_daylight(s, &dl);
         float sun_ang = ((s->game_hour - 6.0f) / 12.0f) * 3.1415926f;
-        ScePspFVector3 ldir = { cosf(sun_ang), 0.35f + 0.65f * dl.sun_elev, 0.42f };
+        float sun_s = 0.0f, sun_c = 1.0f;
+        fnv_vfpu_sincosf(sun_ang, &sun_s, &sun_c);
+        ScePspFVector3 ldir = { sun_c, 0.35f + 0.65f * dl.sun_elev, 0.42f + 0.05f * sun_s };
         if (s->in_interior) {
             sceGuAmbient(s->flashlight_on ? 0xFFC2BCB4u : 0xFFA49C94u);
             ScePspFVector3 idir = { 0.25f, 0.90f, 0.35f };
-            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &idir);
+            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE_AND_SPECULAR, &idir);
             sceGuLightColor(0, GU_DIFFUSE, 0xFFFCEFE2u);
         } else {
             sceGuAmbient(s->flashlight_on ? lerp_abgr(dl.ambient, 0xFFC0C8D4u, 0.42f) : dl.ambient);
-            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE, &ldir);
+            sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE_AND_SPECULAR, &ldir);
             sceGuLightColor(0, GU_DIFFUSE, dl.sun_col);
         }
-        if (s->flashlight_on) {
-            ScePspFVector3 fpos = {
-                s->player_pos.x + sinf(s->cam_yaw) * 0.8f,
-                s->player_pos.y + 1.35f,
-                s->player_pos.z - cosf(s->cam_yaw) * 0.8f
-            };
-            sceGuLight(1, GU_POINTLIGHT, GU_DIFFUSE, &fpos);
-            sceGuLightColor(1, GU_DIFFUSE, 0xFF78D4FFu);
-            sceGuLightAtt(1, 0.45f, 0.12f, 0.03f);
-            sceGuEnable(GU_LIGHT1);
-        } else {
-            sceGuDisable(GU_LIGHT1);
+        sceGuLightColor(0, GU_SPECULAR, 0x00000000u);
+
+        GfxActiveLight dyn[3];
+        gfx_select_active_lights(s, dyn);
+        static const int kGuLightIds[3] = { GU_LIGHT1, GU_LIGHT2, GU_LIGHT3 };
+        for (int li = 0; li < 3; li++) {
+            if (dyn[li].kind != 0u) {
+                ScePspFVector3 lpos = { dyn[li].pos.x, dyn[li].pos.y, dyn[li].pos.z };
+                float r = (dyn[li].radius_m > 1.5f) ? dyn[li].radius_m : 1.5f;
+                sceGuLight(li + 1, GU_POINTLIGHT, GU_DIFFUSE, &lpos);
+                sceGuLightColor(li + 1, GU_DIFFUSE, dyn[li].color_abgr);
+                sceGuLightAtt(li + 1, 0.35f, 0.9f / r, 1.8f / (r * r));
+                sceGuEnable(kGuLightIds[li]);
+            } else {
+                sceGuDisable(kGuLightIds[li]);
+            }
         }
     }
 
@@ -4117,7 +4346,8 @@ void engine_gfx_render_frame(const EngineState *s) {
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
 
-    /* Ring-2 Distant Mojave Mega-Landmark Skyline LODs (Lucky 38, HELIOS, Hoover Dam, Dinky!) */
+    /* v0.23.0 Ring-2 Retail Distant Landscape LOD Meshes (160m..3600m) + Mojave Mega-Landmarks! */
+    draw_distant_retail_lods(s, fog_c);
     draw_distant_horizon_landmarks(s, fog_c);
     sceGuFog(fog_near, fog_far, fog_c);
 
@@ -4242,15 +4472,32 @@ void engine_gfx_render_frame(const EngineState *s) {
         }
     }
 
-    /* Render Courier 6 (100% solid opaque! Retail VFPU 2-bone LBS .pmdl + exact human sizing + Pip-Boy 3000!) */
+    /* Render Active Proximity Landmines on ground (blinking armed LED) */
+    for (int mi = 0; mi < MAX_MINES; mi++) {
+        const PlacedMine *pm = &s->mines[mi];
+        if (!pm->active) continue;
+        uint32_t body_c = (pm->kind == MINE_PULSE) ? 0xFFA87848u :
+                          ((pm->kind == MINE_BOTTLECAP) ? 0xFF5A7E9Cu : 0xFF425A48u);
+        draw_box_local(pm->pos, (Vec3){ 0.34f, 0.09f, 0.34f }, 0.0f, 0.0f, body_c);
+        int blink = pm->armed && ((((int)(s->time_sec * 4.0f)) & 1) != 0);
+        uint32_t led_c = blink ? 0xFF3838FFu : (pm->armed ? 0xFF308830u : 0xFF38C8FFu);
+        draw_box_local((Vec3){ pm->pos.x, pm->pos.y + 0.09f, pm->pos.z },
+                       (Vec3){ 0.08f, 0.04f, 0.08f }, 0.0f, 0.0f, led_c);
+    }
+
+    /* Render Courier 6 (solid opaque OR translucent Stealth Boy optical cloak when active!) */
     const FnvArmorDef *p_arm = fnv_get_armor(s->player_stats.equipped_armor);
+    int stealth_cloak = chem_is_active(s, CHEM_STEALTH_BOY);
+    if (stealth_cloak) sceGuEnable(GU_BLEND);
+    uint32_t courier_tint = stealth_cloak ? 0x55E0D4BCu : p_arm->tint_abgr;
     if (s->player_model_idx >= 0 && s->player_model_idx < s->model_count &&
         s->models[s->player_model_idx].loaded && !s->models[s->player_model_idx].is_sliver) {
         draw_pmdl_character(s, NULL, s->player_pos, s->player_yaw, &s->player_pose,
-                            &s->models[s->player_model_idx], p_arm->tint_abgr, 1, "COURIER");
+                            &s->models[s->player_model_idx], courier_tint, 1, "COURIER");
     } else {
         draw_courier_armor_rig(s);
     }
+    if (stealth_cloak) sceGuDisable(GU_BLEND);
 
     /* Render Active Recruited Companions following Courier 6 across Mojave & Interiors (v0.14.0)! */
     for (int ci = 0; ci < MAX_COMPANIONS; ci++) {

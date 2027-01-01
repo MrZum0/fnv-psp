@@ -723,6 +723,8 @@ void engine_update_grenades(EngineState *s, float dt) {
         if (g->fuse_timer <= 0.0f) {
             g->exploding = 1;
             g->blast_timer = 0.32f;
+            s->blast_flash_timer = 0.22f;
+            s->blast_flash_pos = g->pos;
             detonate_at(s, g->pos, g->base_dmg);
         }
     }
@@ -734,6 +736,8 @@ void engine_update_grenades(EngineState *s, float dt) {
         e->planted_bomb_timer -= dt;
         if (e->planted_bomb_timer <= 0.0f) {
             e->planted_bomb_timer = 0.0f;
+            s->blast_flash_timer = 0.22f;
+            s->blast_flash_pos = e->pos;
             detonate_at(s, e->pos, 160);
             crime_apply_karma(s, -50, "SHADY SANDS SHUFFLE");
         }

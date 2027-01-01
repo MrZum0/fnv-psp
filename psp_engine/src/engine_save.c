@@ -1,4 +1,5 @@
 #include "engine_types.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -12,7 +13,7 @@
  *  - Works identically from Folder, .ISO, .CSO, and .ZSO boots!
  */
 
-#define FNV_SAVE_VERSION 11u
+#define FNV_SAVE_VERSION 12u
 
 typedef struct FnvSaveHeader {
     uint32_t magic;
@@ -76,6 +77,11 @@ typedef struct FnvSaveSnapshot {
     uint8_t         pad_v10;
     float           cfg_fov;
     float           player_o2;
+    ActiveChemEffect active_chems[CHEM_COUNT];
+    uint32_t        chem_addiction_mask;
+    float           fixer_timer;
+    float           sim_time_scale;
+    PlacedMine      mines[MAX_MINES];
     WorldMemory     world_mem;
     char          active_world[40];
     FnvActorStats player_stats;
@@ -228,6 +234,11 @@ int save_write_slot(const EngineState *s, const char *save_path) {
     snap.cfg_clock_222 = s->cfg_clock_222;
     snap.cfg_fov = s->cfg_fov;
     snap.player_o2 = s->player_o2;
+    memcpy(snap.active_chems, s->active_chems, sizeof(snap.active_chems));
+    snap.chem_addiction_mask = s->chem_addiction_mask;
+    snap.fixer_timer = s->fixer_timer;
+    snap.sim_time_scale = (s->sim_time_scale > 0.05f && s->sim_time_scale <= 2.0f) ? s->sim_time_scale : 1.0f;
+    memcpy(snap.mines, s->mines, sizeof(snap.mines));
     snap.world_mem = s->world_mem;
     snprintf(snap.active_world, sizeof(snap.active_world), "%.39s", s->manifest.active_world);
     snap.player_stats = s->player_stats;
@@ -287,6 +298,50 @@ int save_read_slot(EngineState *s, const char *save_path) {
     memcpy(s->casino_winnings, snap.casino_winnings, sizeof(snap.casino_winnings));
     memcpy(s->casino_banned, snap.casino_banned, sizeof(snap.casino_banned));
     memcpy(s->companions, snap.companions, sizeof(snap.companions));
+    for (int ci = 0; ci < MAX_COMPANIONS; ci++) {
+        if (s->companions[ci].gear_count < 0) s->companions[ci].gear_count = 0;
+        if (s->companions[ci].gear_count > MAX_COMP_ITEMS) s->companions[ci].gear_count = MAX_COMP_ITEMS;
+    }
+    memcpy(s->active_chems, snap.active_chems, sizeof(snap.active_chems));
+    for (int ci = 0; ci < CHEM_COUNT; ci++) {
+        ActiveChemEffect *ef = &s->active_chems[ci];
+        if (!ef->active || !isfinite(ef->remaining_sec) || !isfinite(ef->duration_sec) ||
+            ef->remaining_sec <= 0.0f) {
+            memset(ef, 0, sizeof(*ef));
+        } else {
+            ef->chem_id = (uint8_t)ci;
+            ef->active = 1u;
+            if (ef->duration_sec < 1.0f) ef->duration_sec = 1.0f;
+            if (ef->duration_sec > 600.0f) ef->duration_sec = 600.0f;
+            if (ef->remaining_sec > ef->duration_sec) ef->remaining_sec = ef->duration_sec;
+        }
+    }
+    s->chem_addiction_mask = snap.chem_addiction_mask & ((1u << CHEM_COUNT) - 1u);
+    s->fixer_timer = (isfinite(snap.fixer_timer) && snap.fixer_timer >= 0.0f && snap.fixer_timer <= 600.0f)
+                     ? snap.fixer_timer : 0.0f;
+    /* Recompute sim_time_scale strictly from sanitized chems so NaN never locks slow-mo! */
+    if (s->active_chems[CHEM_TURBO].active && s->active_chems[CHEM_TURBO].remaining_sec > 0.0f) {
+        s->sim_time_scale = 0.35f;
+    } else if (s->active_chems[CHEM_JET].active && s->active_chems[CHEM_JET].remaining_sec > 0.0f) {
+        s->sim_time_scale = 0.55f;
+    } else {
+        s->sim_time_scale = 1.0f;
+    }
+    memcpy(s->mines, snap.mines, sizeof(snap.mines));
+    for (int mi = 0; mi < MAX_MINES; mi++) {
+        PlacedMine *m = &s->mines[mi];
+        if (!m->active || m->kind >= MINE_KIND_COUNT ||
+            !isfinite(m->pos.x) || !isfinite(m->pos.y) || !isfinite(m->pos.z) ||
+            !isfinite(m->arm_timer)) {
+            memset(m, 0, sizeof(*m));
+        } else {
+            m->active = 1;
+            m->armed = m->armed ? 1u : 0u;
+            if (m->arm_timer < 0.0f) m->arm_timer = 0.0f;
+            if (m->arm_timer > 10.0f) m->arm_timer = 10.0f;
+            if (m->base_dmg < 10 || m->base_dmg > 500) m->base_dmg = 90;
+        }
+    }
     s->playtime_sec = (float)snap.hdr.playtime_sec;
     memcpy(s->zone_kills, snap.zone_kills, sizeof(snap.zone_kills));
     /* Restore 24h solar clock, weather, Hardcore SLP & persistent world memory BEFORE streaming! */
@@ -457,7 +512,7 @@ int cfg_save_runtime(const EngineState *s) {
     mkdir_p_parent(p);
     FILE *fp = fopen(p, "w");
     if (!fp) return -1;
-    fprintf(fp, "# Fallout: New Vegas PSP v0.21.0 Runtime Settings\n");
+    fprintf(fp, "# Fallout: New Vegas PSP v0.23.0 Runtime Settings\n");
     fprintf(fp, "fov=%.1f\n", (double)(s->cfg_fov >= 50.0f ? s->cfg_fov : 62.0f));
     fprintf(fp, "gfx_preset=%u\n", (unsigned)s->gfx_preset);
     fprintf(fp, "detail_dist=%u\n", (unsigned)s->cfg_detail_dist);

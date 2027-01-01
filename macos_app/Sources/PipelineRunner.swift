@@ -69,7 +69,7 @@ final class PipelineRunner: ObservableObject {
             PipelineStage(id: "bsa",      title: "Extract BSA v104 Archives"),
             PipelineStage(id: "textures", title: "Downscale & Swizzle DDS → .ptex"),
             PipelineStage(id: "meshes",   title: "Decimate Gamebryo NIF → .pmdl"),
-            PipelineStage(id: "world",    title: "Index Cells, NPCs & Quests → .pidx"),
+            PipelineStage(id: "world",    title: "Index Cells, Lights, Loot, CTDA & LODs → v3"),
             PipelineStage(id: "audio",    title: "Optimize Audio Streams"),
             PipelineStage(id: "package",  title: "Pack 480×272 UI, Controls & EBOOT.PBP"),
             PipelineStage(id: "export",   title: "Export Format(s): Folder / ISO / CSO / ZSO")

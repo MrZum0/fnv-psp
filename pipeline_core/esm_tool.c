@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pipeline.h"
+#include "../fnv_decomp_bridge/fnv_decomp_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -204,6 +205,29 @@ typedef struct LandSplatRec {
     uint8_t  atxt_count[4];
 } LandSplatRec;
 
+typedef struct LighDefRec {
+    uint32_t form_id;
+    uint32_t load_seq;
+    float    radius_m;
+    uint32_t color_abgr;
+    uint16_t flags;
+    uint16_t fade_q8;
+    uint8_t  skip_place; /* 1 if radius==0, negative, or off-by-default */
+} LighDefRec;
+
+typedef struct LootItemRec {
+    FnvPspLootItemDef def;
+    uint32_t          load_seq;
+} LootItemRec;
+
+typedef struct LootContRec {
+    uint32_t form_id;
+    uint32_t load_seq;
+    uint32_t first_entry;
+    uint32_t entry_count;
+    uint32_t flags;
+} LootContRec;
+
 typedef struct IndexBuilder {
     StringPool            strings;
     FnvPspPidxPlugin     *plugins;
@@ -223,6 +247,16 @@ typedef struct IndexBuilder {
     uint32_t              line_count, line_cap;
     FnvPspQuestLogEntry  *qlogs;
     uint32_t              qlog_count, qlog_cap;
+    FnvPspCtdaCond       *ctdas;
+    uint32_t              ctda_count, ctda_cap;
+    LighDefRec           *ligh_defs;
+    uint32_t              ligh_def_count, ligh_def_cap;
+    LootItemRec          *loot_items;
+    uint32_t              loot_item_count, loot_item_cap;
+    LootContRec          *loot_conts;
+    uint32_t              loot_cont_count, loot_cont_cap;
+    FnvPspLootEntry      *loot_entries;
+    uint32_t              loot_entry_count, loot_entry_cap;
     FnvPspStoryNoteEntry *notes;
     uint32_t              note_count, note_cap;
     FnvPspMapMarker      *markers;
@@ -291,6 +325,138 @@ static void ib_add_line(IndexBuilder *ib, const FnvPspDlgLine *l) {
 static void ib_add_qlog(IndexBuilder *ib, const FnvPspQuestLogEntry *ql) {
     IB_GROW(ib->qlogs, ib->qlog_count, ib->qlog_cap, 60000u, FnvPspQuestLogEntry);
     ib->qlogs[ib->qlog_count++] = *ql;
+}
+static void ib_add_ctda(IndexBuilder *ib, const FnvPspCtdaCond *c) {
+    IB_GROW(ib->ctdas, ib->ctda_count, ib->ctda_cap, 250000u, FnvPspCtdaCond);
+    ib->ctdas[ib->ctda_count++] = *c;
+}
+static void ib_add_ligh_def(IndexBuilder *ib, const LighDefRec *ld) {
+    IB_GROW(ib->ligh_defs, ib->ligh_def_count, ib->ligh_def_cap, 16384u, LighDefRec);
+    LighDefRec copy = *ld;
+    copy.load_seq = ib->ligh_def_count;
+    ib->ligh_defs[ib->ligh_def_count++] = copy;
+}
+static void ib_add_loot_item(IndexBuilder *ib, const FnvPspLootItemDef *def) {
+    IB_GROW(ib->loot_items, ib->loot_item_count, ib->loot_item_cap, 65536u, LootItemRec);
+    LootItemRec rec;
+    rec.def = *def;
+    rec.load_seq = ib->loot_item_count;
+    ib->loot_items[ib->loot_item_count++] = rec;
+}
+static void ib_add_loot_entry(IndexBuilder *ib, const FnvPspLootEntry *e) {
+    IB_GROW(ib->loot_entries, ib->loot_entry_count, ib->loot_entry_cap, 250000u, FnvPspLootEntry);
+    ib->loot_entries[ib->loot_entry_count++] = *e;
+}
+static void ib_add_loot_cont(IndexBuilder *ib, const LootContRec *c) {
+    IB_GROW(ib->loot_conts, ib->loot_cont_count, ib->loot_cont_cap, 65536u, LootContRec);
+    LootContRec copy = *c;
+    copy.load_seq = ib->loot_cont_count;
+    ib->loot_conts[ib->loot_cont_count++] = copy;
+}
+
+static int ci_contains(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+static uint8_t classify_chem_id(const char *name, const char *edid) {
+    const char *s1 = name ? name : "";
+    const char *s2 = edid ? edid : "";
+    if (ci_contains(s1, "stealth boy") || ci_contains(s2, "stealthboy")) return (uint8_t)CHEM_STEALTH_BOY;
+    if (ci_contains(s1, "fixer")       || ci_contains(s2, "fixer"))      return (uint8_t)CHEM_FIXER;
+    if (ci_contains(s1, "turbo")       || ci_contains(s2, "turbo"))      return (uint8_t)CHEM_TURBO;
+    if (ci_contains(s1, "psycho")      || ci_contains(s2, "psycho"))     return (uint8_t)CHEM_PSYCHO;
+    if (ci_contains(s1, "buffout")     || ci_contains(s2, "buffout"))    return (uint8_t)CHEM_BUFFOUT;
+    if (ci_contains(s1, "med-x")       || ci_contains(s2, "medx"))       return (uint8_t)CHEM_MEDX;
+    if (ci_contains(s1, "mentat")      || ci_contains(s2, "mentat"))     return (uint8_t)CHEM_MENTATS;
+    if (ci_contains(s1, "hydra")       || ci_contains(s2, "hydra"))      return (uint8_t)CHEM_HYDRA;
+    if (strcasecmp(s1, "Jet") == 0 || ci_contains(s1, "ultrajet") || ci_contains(s1, "rocket") ||
+        ci_contains(s2, "chemjet") || ci_contains(s2, "nvjet")) {
+        return (uint8_t)CHEM_JET;
+    }
+    return 0xFFu;
+}
+
+static uint8_t classify_mine_id(const char *name, const char *edid, uint32_t anim_type) {
+    const char *s1 = name ? name : "";
+    const char *s2 = edid ? edid : "";
+    int is_mine = (anim_type == 11u || anim_type == 12u ||
+                   ci_contains(s1, "mine") || ci_contains(s2, "mine"));
+    if (!is_mine || ci_contains(s1, "miner") || ci_contains(s1, "mineral")) return 0xFFu;
+    if (ci_contains(s1, "bottlecap") || ci_contains(s2, "bottlecap")) return (uint8_t)MINE_BOTTLECAP;
+    if (ci_contains(s1, "pulse") || ci_contains(s1, "plasma") || ci_contains(s2, "pulse")) return (uint8_t)MINE_PULSE;
+    return (uint8_t)MINE_FRAG;
+}
+
+static uint8_t classify_armor_archetype(const char *name, const char *edid, int32_t dt) {
+    const char *s1 = name ? name : "";
+    const char *s2 = edid ? edid : "";
+    if (ci_contains(s1, "elite riot") || ci_contains(s2, "eliteriot")) return 23u;
+    if (ci_contains(s1, "riot gear")  || ci_contains(s2, "riotgear"))  return 22u;
+    if (ci_contains(s1, "t-51")       || ci_contains(s2, "t51"))       return 13u;
+    if (ci_contains(s1, "brotherhood") && ci_contains(s1, "t-45"))     return 18u;
+    if (ci_contains(s1, "t-45")       || ci_contains(s1, "power armor")) return 7u;
+    if (ci_contains(s1, "ranger patrol") || ci_contains(s2, "rangerpatrol")) return 14u;
+    if (ci_contains(s1, "ranger")     || ci_contains(s2, "ncrranger")) return 6u;
+    if (ci_contains(s1, "centurion")  || ci_contains(s1, "legion"))    return 15u;
+    if (ci_contains(s1, "van graff"))                                  return 17u;
+    if (ci_contains(s1, "sierra madre"))                               return 19u;
+    if (ci_contains(s1, "vault 34"))                                   return 12u;
+    if (ci_contains(s1, "vault 21")   || ci_contains(s1, "vault"))     return 0u;
+    if (ci_contains(s1, "stealth suit"))                               return 10u;
+    if (ci_contains(s1, "assassin"))                                   return 8u;
+    if (ci_contains(s1, "joshua"))                                     return 9u;
+    if (ci_contains(s1, "ulysses"))                                    return 11u;
+    if (ci_contains(s1, "combat armor"))                               return 5u;
+    if (ci_contains(s1, "metal armor"))                                return 4u;
+    if (ci_contains(s1, "ncr")        || ci_contains(s1, "trooper"))   return 3u;
+    if (ci_contains(s1, "powder"))                                     return 2u;
+    if (ci_contains(s1, "khan"))                                       return 16u;
+    if (ci_contains(s1, "white leg"))                                  return 20u;
+    if (ci_contains(s1, "marked"))                                     return 21u;
+    if (ci_contains(s1, "benny"))                                      return 26u;
+    if (ci_contains(s1, "vera"))                                       return 27u;
+    if (ci_contains(s1, "doctor"))                                     return 25u;
+    if (ci_contains(s1, "merc"))                                       return 24u;
+    if (ci_contains(s1, "leather"))                                    return 1u;
+    if (dt >= 22) return 7u;
+    if (dt >= 17) return 5u;
+    if (dt >= 12) return 4u;
+    if (dt >= 9)  return 3u;
+    if (dt >= 5)  return 1u;
+    return 0u;
+}
+
+static void classify_weapon_fields(const char *name, uint32_t anim_type,
+                                   uint8_t *out_class, uint8_t *out_ammo_kind) {
+    const char *s = name ? name : "";
+    if (anim_type == 0u || ci_contains(s, "fist") || ci_contains(s, "knuckle") || ci_contains(s, "glove")) {
+        *out_class = (uint8_t)FNV_WCLASS_UNARMED; *out_ammo_kind = 7u; return;
+    }
+    if (anim_type == 1u || anim_type == 2u || ci_contains(s, "knife") || ci_contains(s, "machete") ||
+        ci_contains(s, "sledge") || ci_contains(s, "bat") || ci_contains(s, "blade") || ci_contains(s, "cleaver")) {
+        *out_class = (uint8_t)FNV_WCLASS_MELEE; *out_ammo_kind = 7u; return;
+    }
+    if (anim_type >= 9u || ci_contains(s, "grenade") || ci_contains(s, "mine") ||
+        ci_contains(s, "dynamite") || ci_contains(s, "missile") || ci_contains(s, "fat man")) {
+        *out_class = (uint8_t)FNV_WCLASS_EXPLOSIVE; *out_ammo_kind = 6u; return;
+    }
+    if (anim_type == 4u || anim_type == 7u || ci_contains(s, "laser") || ci_contains(s, "plasma") ||
+        ci_contains(s, "gauss") || ci_contains(s, "tesla") || ci_contains(s, "recharger")) {
+        *out_class = (uint8_t)FNV_WCLASS_ENERGY; *out_ammo_kind = 3u; return;
+    }
+    *out_class = (uint8_t)FNV_WCLASS_GUN;
+    if (ci_contains(s, "shotgun")) *out_ammo_kind = 2u;
+    else if (ci_contains(s, "sniper") || ci_contains(s, ".308") || ci_contains(s, "hunting")) *out_ammo_kind = 4u;
+    else if (ci_contains(s, ".45") || ci_contains(s, ".357") || ci_contains(s, ".44")) *out_ammo_kind = 5u;
+    else if (ci_contains(s, "rifle") || ci_contains(s, "carbine") || ci_contains(s, "5.56")) *out_ammo_kind = 1u;
+    else *out_ammo_kind = 0u;
 }
 static void ib_add_note(IndexBuilder *ib, const FnvPspStoryNoteEntry *nt) {
     IB_GROW(ib->notes, ib->note_count, ib->note_cap, 8192u, FnvPspStoryNoteEntry);
@@ -637,6 +803,31 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
     int32_t metric_a = 0, metric_b = 0;
     uint16_t cur_qstage = 0;
     uint8_t skill_id = 0, skill_req = 0;
+    FnvPspCtdaCond info_ctdas[16];
+    uint32_t info_ctda_cnt = 0;
+
+    /* v0.23.0 LIGH / CONT / LVLI / Loot item parsing state */
+    int has_ligh_data = 0;
+    LighDefRec ligh_rec;
+    memset(&ligh_rec, 0, sizeof(ligh_rec));
+    ligh_rec.form_id = form_id;
+    ligh_rec.fade_q8 = 256u;
+
+    int32_t  item_value = 0;
+    float    item_weight = 0.0f;
+    int32_t  item_power = 0;
+    uint16_t weap_clip = 0;
+    uint16_t weap_ap = 22u;
+    uint16_t weap_fire_ms = 320u;
+    uint8_t  weap_crit = 5u;
+    uint32_t weap_anim = 3u;
+    float    weap_range_m = 32.0f;
+    uint32_t weap_ammo_fid = 0u;
+    uint8_t  lvli_chance_none = 0u;
+    uint8_t  lvli_flags = 0u;
+    FnvPspLootEntry *cont_entries = NULL;
+    uint32_t cont_entry_cnt = 0;
+    uint32_t cont_entry_cap = 0;
 
     int is_armo = (memcmp(type, "ARMO", 4) == 0 || memcmp(type, "ARMA", 4) == 0);
     int is_crea = (memcmp(type, "CREA", 4) == 0);
@@ -645,6 +836,13 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
     int is_hair = (memcmp(type, "HAIR", 4) == 0);
     int is_txst = (memcmp(type, "TXST", 4) == 0);
     int is_ltex = (memcmp(type, "LTEX", 4) == 0);
+    int is_ligh = (memcmp(type, "LIGH", 4) == 0);
+    int is_lvli = (memcmp(type, "LVLI", 4) == 0);
+    int is_cont = (memcmp(type, "CONT", 4) == 0);
+    int is_weap = (memcmp(type, "WEAP", 4) == 0);
+    int is_alch = (memcmp(type, "ALCH", 4) == 0);
+    int is_ammo = (memcmp(type, "AMMO", 4) == 0);
+    int is_misc = (memcmp(type, "MISC", 4) == 0 || memcmp(type, "KEYM", 4) == 0 || memcmp(type, "BOOK", 4) == 0);
 
     size_t pos = 0;
     uint32_t pending_xxxx_len = 0;
@@ -723,9 +921,124 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             } else if (memcmp(st, "DATA", 4) == 0 && slen >= 1) {
                 cell_flags = (sd[0] & 0x01u) ? FNVPSP_CELL_FLAG_INTERIOR : 0;
             }
-        } else if (memcmp(type, "WEAP", 4) == 0 && memcmp(st, "DATA", 4) == 0 && slen >= 14) {
-            metric_a = (int32_t)rd_u16(sd + 12);
-            metric_b = (int32_t)rd_u32(sd);
+        } else if (is_ligh && memcmp(st, "DATA", 4) == 0 && slen >= 16) {
+            uint32_t rad_gu = rd_u32(sd + 4);
+            uint8_t r = sd[8], g = sd[9], b = sd[10];
+            uint32_t lf = rd_u32(sd + 12);
+            float rad_m = (float)rad_gu / 70.0f;
+            if (rad_gu == 0u || (lf & (0x0004u | 0x0020u)) != 0u) {
+                ligh_rec.skip_place = 1u;
+            } else {
+                if (rad_m < 1.5f) rad_m = 1.5f;
+                if (rad_m > 36.0f) rad_m = 36.0f;
+            }
+            ligh_rec.radius_m = rad_m;
+            ligh_rec.color_abgr = 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+            uint16_t pf = 0u;
+            if (lf & (0x0008u | 0x0040u)) pf |= FNVPSP_LIGHT_FLICKER;
+            if (lf & (0x0080u | 0x0100u)) pf |= FNVPSP_LIGHT_PULSE;
+            if (lf & 0x0004u)             pf |= FNVPSP_LIGHT_NEGATIVE;
+            if ((int)r > (int)b + 35 && r > 140u) pf |= FNVPSP_LIGHT_FIRE;
+            ligh_rec.flags = pf;
+            has_ligh_data = 1;
+        } else if (is_ligh && memcmp(st, "FNAM", 4) == 0 && slen >= 4) {
+            float fade = rd_f32(sd);
+            if (isfinite(fade)) {
+                if (fade < 0.2f) fade = 0.2f;
+                if (fade > 4.0f) fade = 4.0f;
+                ligh_rec.fade_q8 = (uint16_t)(fade * 256.0f + 0.5f);
+            }
+        } else if (is_cont && memcmp(st, "CNTO", 4) == 0 && slen >= 8) {
+            uint32_t cfid = rd_u32(sd);
+            int32_t ccnt = rd_i32(sd + 4);
+            if (cfid != 0u && ccnt > 0) {
+                if (cont_entry_cnt == cont_entry_cap) {
+                    uint32_t nc = cont_entry_cap ? cont_entry_cap * 2u : 32u;
+                    FnvPspLootEntry *ne = (FnvPspLootEntry *)realloc(cont_entries, nc * sizeof(FnvPspLootEntry));
+                    if (ne) { cont_entries = ne; cont_entry_cap = nc; }
+                }
+                if (cont_entry_cnt < cont_entry_cap) {
+                    FnvPspLootEntry le = { cfid, 1u, (uint16_t)(ccnt > 65535 ? 65535 : ccnt), 0u };
+                    cont_entries[cont_entry_cnt++] = le;
+                }
+            }
+        } else if (is_lvli && memcmp(st, "LVLD", 4) == 0 && slen >= 1) {
+            lvli_chance_none = sd[0];
+        } else if (is_lvli && memcmp(st, "LVLF", 4) == 0 && slen >= 1) {
+            lvli_flags = sd[0];
+        } else if (is_lvli && memcmp(st, "LVLO", 4) == 0 && slen >= 10) {
+            uint16_t mlvl = rd_u16(sd);
+            uint32_t lfid = rd_u32(sd + 4);
+            uint16_t lcnt = rd_u16(sd + 8);
+            if (lfid != 0u) {
+                if (cont_entry_cnt == cont_entry_cap) {
+                    uint32_t nc = cont_entry_cap ? cont_entry_cap * 2u : 32u;
+                    FnvPspLootEntry *ne = (FnvPspLootEntry *)realloc(cont_entries, nc * sizeof(FnvPspLootEntry));
+                    if (ne) { cont_entries = ne; cont_entry_cap = nc; }
+                }
+                if (cont_entry_cnt < cont_entry_cap) {
+                    FnvPspLootEntry le = { lfid, mlvl > 0 ? mlvl : 1u, lcnt > 0 ? lcnt : 1u, 0u };
+                    cont_entries[cont_entry_cnt++] = le;
+                }
+            }
+        } else if (is_weap && memcmp(st, "DATA", 4) == 0 && slen >= 14) {
+            item_value = rd_i32(sd);
+            if (slen >= 12) {
+                float w = rd_f32(sd + 8);
+                if (isfinite(w) && w >= 0.0f && w < 200.0f) item_weight = w;
+            }
+            item_power = (int32_t)rd_u16(sd + 12);
+            if (slen >= 15 && sd[14] > 0) weap_clip = (uint16_t)sd[14];
+            metric_a = item_power;
+            metric_b = item_value;
+        } else if (is_weap && memcmp(st, "DNAM", 4) == 0 && slen >= 4) {
+            weap_anim = rd_u32(sd);
+            if (slen >= 16) {
+                float rng = rd_f32(sd + 12) / 70.0f;
+                if (isfinite(rng) && rng >= 2.5f && rng <= 80.0f) weap_range_m = rng;
+            }
+            if (slen >= 24) {
+                float fr = rd_f32(sd + 20);
+                if (isfinite(fr) && fr > 0.25f && fr < 20.0f) {
+                    int ms = (int)(1000.0f / fr + 0.5f);
+                    if (ms < 100) ms = 100;
+                    if (ms > 1400) ms = 1400;
+                    weap_fire_ms = (uint16_t)ms;
+                }
+            }
+            if (slen >= 52) {
+                float ap = rd_f32(sd + 48);
+                if (isfinite(ap) && ap >= 8.0f && ap <= 65.0f) weap_ap = (uint16_t)(ap + 0.5f);
+            }
+        } else if (is_weap && memcmp(st, "NAM0", 4) == 0 && slen == 4) {
+            weap_ammo_fid = rd_u32(sd);
+        } else if (is_weap && memcmp(st, "CRDT", 4) == 0 && slen >= 8) {
+            float cm = rd_f32(sd + 4);
+            if (isfinite(cm) && cm > 0.0f) {
+                int cb = (int)(cm * 5.0f + 0.5f);
+                if (cb > 50) cb = 50;
+                weap_crit = (uint8_t)cb;
+            }
+        } else if (is_armo && memcmp(st, "DATA", 4) == 0 && slen >= 12) {
+            item_value = rd_i32(sd);
+            float w = rd_f32(sd + 8);
+            if (isfinite(w) && w >= 0.0f && w < 200.0f) item_weight = w;
+        } else if (is_armo && memcmp(st, "DNAM", 4) == 0 && slen >= 8) {
+            float dt = rd_f32(sd + 4);
+            if (isfinite(dt) && dt >= 0.0f && dt < 100.0f) item_power = (int32_t)(dt + 0.5f);
+            else item_power = (int32_t)(rd_u16(sd) / 100u);
+        } else if (is_alch && memcmp(st, "DATA", 4) == 0 && slen >= 4) {
+            float w = rd_f32(sd);
+            if (isfinite(w) && w >= 0.0f && w < 100.0f) item_weight = w;
+        } else if (is_alch && memcmp(st, "ENIT", 4) == 0 && slen >= 4) {
+            item_value = rd_i32(sd);
+        } else if (is_ammo && memcmp(st, "DATA", 4) == 0 && slen >= 12) {
+            item_value = rd_i32(sd + 8);
+            item_power = 1;
+        } else if (is_misc && memcmp(st, "DATA", 4) == 0 && slen >= 8) {
+            item_value = rd_i32(sd);
+            float w = rd_f32(sd + 4);
+            if (isfinite(w) && w >= 0.0f && w < 200.0f) item_weight = w;
         } else if ((is_npc || is_crea) && memcmp(st, "ACBS", 4) == 0 && slen >= 12) {
             uint32_t acbs_flags = rd_u32(sd);
             if (acbs_flags & 0x01u) npc_flags |= 1u; /* Female */
@@ -767,16 +1080,31 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             } else if (memcmp(st, "ANAM", 4) == 0 && slen == 4) {
                 speaker_form_id = rd_u32(sd);
             } else if (memcmp(st, "CTDA", 4) == 0 && slen >= 16) {
-                /* FNV CTDA: op(u8), pad[3], value(f32), func(u16), pad[2], param1(i32) */
+                /* FNV CTDA: op(u8), pad[3], value(f32), func(u16), pad[2], param1(i32), param2(i32) */
+                uint8_t type_b = sd[0];
+                uint8_t comp_op = (uint8_t)((type_b >> 5) & 0x07u);
+                if (comp_op > 5u) comp_op = 0u;
+                if (type_b & 0x01u) comp_op |= FNVPSP_CTDA_FLAG_OR;
                 float val = rd_f32(sd + 4);
                 uint16_t func = rd_u16(sd + 8);
                 int32_t p1 = rd_i32(sd + 12);
+                int32_t p2 = (slen >= 20u) ? rd_i32(sd + 16) : 0;
+                if (info_ctda_cnt < 16u && isfinite(val)) {
+                    FnvPspCtdaCond cc;
+                    cc.comp_op = comp_op;
+                    cc.pad = 0u;
+                    cc.func_id = func;
+                    cc.comp_val = val;
+                    cc.param1 = p1;
+                    cc.param2 = p2;
+                    info_ctdas[info_ctda_cnt++] = cc;
+                }
                 /* 72 = GetIsID (speaker NPC/CREA FormID) */
                 if (func == 72u && speaker_form_id == 0u && p1 != 0) {
                     speaker_form_id = (uint32_t)p1;
                 }
-                /* 14 = GetActorValue, 449 = GetPermActorValue */
-                if ((func == 14u || func == 449u) && val > 0.0f && val <= 100.0f) {
+                /* 14 = GetActorValue, 494 = GetPermActorValue (canonical FNV opcode; 449 is HasPerk!) */
+                if ((func == 14u || func == 494u) && val > 0.0f && val <= 100.0f) {
                     uint8_t sid = av_to_skill_id(p1);
                     if (sid > 0) { skill_id = sid; skill_req = (uint8_t)(val + 0.5f); }
                 }
@@ -828,6 +1156,7 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             snprintf(tr.dds_path, sizeof(tr.dds_path), "%s", tx00_dds);
             ib_add_txst(ib, &tr);
         }
+        free(cont_entries);
         return;
     }
     if (is_ltex) {
@@ -835,11 +1164,13 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             LtexRec lr = { form_id, 0u, ltex_txst_id };
             ib_add_ltex(ib, &lr);
         }
+        free(cont_entries);
         return;
     }
     if (is_race) {
         RaceRec rr = { form_id, 0u, modl_id, UINT32_MAX };
         ib_add_race(ib, &rr);
+        free(cont_entries);
         return;
     }
     if (is_hair) {
@@ -847,12 +1178,105 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             HairRec hr = { form_id, 0u, modl_id };
             ib_add_hair(ib, &hr);
         }
+        free(cont_entries);
         return;
     }
+
+    if (is_ligh && has_ligh_data) {
+        ib_add_ligh_def(ib, &ligh_rec);
+    }
+    if (is_lvli || (is_cont && cont_entry_cnt > 0u)) {
+        uint32_t start_e = ib->loot_entry_count;
+        for (uint32_t ei = 0; ei < cont_entry_cnt; ei++) {
+            ib_add_loot_entry(ib, &cont_entries[ei]);
+        }
+        uint32_t added = ib->loot_entry_count - start_e;
+        if (added > 0u || is_lvli) {
+            LootContRec lc;
+            memset(&lc, 0, sizeof(lc));
+            lc.form_id = form_id;
+            lc.first_entry = start_e;
+            lc.entry_count = added;
+            if (is_lvli) {
+                lc.flags |= FNVPSP_LOOT_FLAG_IS_LVLI;
+                if (lvli_flags & 0x01u) lc.flags |= FNVPSP_LOOT_FLAG_CALC_ALL_LVLS;
+                if (lvli_flags & 0x02u) lc.flags |= FNVPSP_LOOT_FLAG_CALC_EACH_ITEM;
+                lc.flags |= ((uint32_t)lvli_chance_none << 8);
+            }
+            ib_add_loot_cont(ib, &lc);
+        }
+    }
+    free(cont_entries);
+    cont_entries = NULL;
+    if (is_weap || is_armo || is_alch || is_ammo || is_misc) {
+        const char *disp = (full_id != UINT32_MAX && full_id < ib->strings.count)
+                           ? (ib->strings.blob + ib->strings.offsets[full_id])
+                           : ((edid_id != UINT32_MAX && edid_id < ib->strings.count)
+                              ? (ib->strings.blob + ib->strings.offsets[edid_id]) : NULL);
+        const char *ed = (edid_id != UINT32_MAX && edid_id < ib->strings.count)
+                         ? (ib->strings.blob + ib->strings.offsets[edid_id]) : "";
+        if (disp && disp[0]) {
+            FnvPspLootItemDef def;
+            memset(&def, 0, sizeof(def));
+            def.form_id = form_id;
+            def.chem_id = 0xFFu;
+            def.mine_id = 0xFFu;
+            snprintf(def.name, sizeof(def.name), "%.27s", disp);
+            def.value = item_value > 0 ? item_value : 5;
+            def.weight_q8 = (uint16_t)((item_weight >= 0.0f && item_weight <= 250.0f)
+                                       ? (item_weight * 256.0f + 0.5f) : 0.0f);
+            if (is_weap) {
+                def.item_kind = (uint8_t)FNV_ITEM_WEAPON;
+                def.mine_id = classify_mine_id(disp, ed, weap_anim);
+                classify_weapon_fields(disp, weap_anim, &def.weapon_class, &def.ammo_kind);
+                def.crit_bonus = weap_crit;
+                def.clip_size = weap_clip > 0 ? weap_clip : 8u;
+                def.ap_cost = weap_ap;
+                def.fire_ms = weap_fire_ms;
+                def.stat_power = item_power > 0 ? item_power : 12;
+                def.range_m = weap_range_m;
+                def.ammo_form_id = weap_ammo_fid;
+            } else if (is_armo) {
+                def.item_kind = (uint8_t)FNV_ITEM_ARMOR;
+                def.stat_power = item_power > 0 ? item_power : 4;
+                def.weapon_class = classify_armor_archetype(disp, ed, def.stat_power);
+            } else if (is_alch) {
+                def.item_kind = (uint8_t)FNV_ITEM_AID;
+                def.chem_id = classify_chem_id(disp, ed);
+                def.stat_power = item_power > 0 ? item_power : 25;
+            } else if (is_ammo) {
+                def.item_kind = (uint8_t)FNV_ITEM_AMMO;
+                def.stat_power = 1;
+            } else {
+                def.item_kind = (uint8_t)FNV_ITEM_MISC;
+                def.stat_power = 0;
+            }
+            ib_add_loot_item(ib, &def);
+        }
+    }
+    if (is_lvli) return;
 
     if (memcmp(type, "WRLD", 4) == 0) {
         ib->current_world_id = form_id;
         ib->stats->worldspaces++;
+        if (edid_id != UINT32_MAX && edid_id < ib->strings.count) {
+            const char *wed = ib->strings.blob + ib->strings.offsets[edid_id];
+            if (wed && wed[0]) {
+                int updated = 0;
+                for (uint32_t wi = 0; wi < ib->stats->world_map_count; wi++) {
+                    if (strcasecmp(ib->stats->world_map[wi].edid, wed) == 0) {
+                        ib->stats->world_map[wi].form_id = form_id;
+                        updated = 1;
+                        break;
+                    }
+                }
+                if (!updated && ib->stats->world_map_count < 32u) {
+                    PipelineWorldMapEntry *we = &ib->stats->world_map[ib->stats->world_map_count++];
+                    snprintf(we->edid, sizeof(we->edid), "%.31s", wed);
+                    we->form_id = form_id;
+                }
+            }
+        }
         FnvPspPidxEntity e = { form_id, { 'W','R','L','D' }, edid_id, full_id, rec_flags, 0, 0 };
         ib_add_entity(ib, &e);
     } else if (memcmp(type, "CELL", 4) == 0) {
@@ -893,6 +1317,12 @@ static void parse_subrecords(IndexBuilder *ib, const char type[4], uint32_t form
             ln.prompt_str_id = rnam_id;
             ln.skill_id = skill_id;
             ln.skill_req = skill_req;
+            ln.first_cond = ib->ctda_count;
+            uint32_t before_c = ib->ctda_count;
+            for (uint32_t ci = 0; ci < info_ctda_cnt; ci++) {
+                ib_add_ctda(ib, &info_ctdas[ci]);
+            }
+            ln.cond_count = (uint16_t)(ib->ctda_count - before_c);
             ib_add_line(ib, &ln);
             if (ib->current_topic_idx >= 0 && (uint32_t)ib->current_topic_idx < ib->topic_count) {
                 ib->topics[ib->current_topic_idx].line_count++;
@@ -974,7 +1404,7 @@ static int is_placed_model_type(const char type[4]) {
     /* Full Bethesda FNV MODEL_TYPES + TXST/LTEX/RACE/HAIR/ARMA set (v0.22.0) */
     static const char *const kTypes[] = {
         "WRLD", "CELL", "TXST", "LTEX", "RACE", "HAIR", "NPC_", "CREA", "WEAP", "ARMO", "ARMA",
-        "STAT", "SCOL", "MSTT", "ACTI", "CONT", "DOOR", "FURN", "TREE", "LIGH", "MISC",
+        "STAT", "SCOL", "MSTT", "ACTI", "CONT", "LVLI", "DOOR", "FURN", "TREE", "LIGH", "MISC",
         "BOOK", "ALCH", "AMMO", "TACT", "KEYM", "FLOR", "QUST", "DIAL", "INFO", "NOTE", "TERM"
     };
     for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++) {
@@ -1181,6 +1611,34 @@ static int cmp_door_by_src_ref(const void *a, const void *b) {
     const FnvPspTeleportDoor *db = (const FnvPspTeleportDoor *)b;
     if (da->src_ref_form_id < db->src_ref_form_id) return -1;
     return (da->src_ref_form_id > db->src_ref_form_id) ? 1 : 0;
+}
+static int cmp_ligh_def_sort(const void *a, const void *b) {
+    const LighDefRec *la = (const LighDefRec *)a, *lb = (const LighDefRec *)b;
+    if (la->form_id != lb->form_id) return (la->form_id < lb->form_id) ? -1 : 1;
+    return (la->load_seq < lb->load_seq) ? -1 : (la->load_seq > lb->load_seq ? 1 : 0);
+}
+static int cmp_ligh_def_by_form(const void *a, const void *b) {
+    uint32_t x = ((const LighDefRec *)a)->form_id;
+    uint32_t y = ((const LighDefRec *)b)->form_id;
+    return (x < y) ? -1 : (x > y ? 1 : 0);
+}
+static int cmp_point_light_sort(const void *a, const void *b) {
+    const FnvPspPointLight *la = (const FnvPspPointLight *)a;
+    const FnvPspPointLight *lb = (const FnvPspPointLight *)b;
+    if (la->world_form_id != lb->world_form_id) return (la->world_form_id < lb->world_form_id) ? -1 : 1;
+    if (la->cell_form_id != lb->cell_form_id)   return (la->cell_form_id < lb->cell_form_id) ? -1 : 1;
+    if (la->ref_form_id != lb->ref_form_id)     return (la->ref_form_id < lb->ref_form_id) ? -1 : 1;
+    return 0;
+}
+static int cmp_loot_item_sort(const void *a, const void *b) {
+    const LootItemRec *ia = (const LootItemRec *)a, *ib = (const LootItemRec *)b;
+    if (ia->def.form_id != ib->def.form_id) return (ia->def.form_id < ib->def.form_id) ? -1 : 1;
+    return (ia->load_seq < ib->load_seq) ? -1 : (ia->load_seq > ib->load_seq ? 1 : 0);
+}
+static int cmp_loot_cont_sort(const void *a, const void *b) {
+    const LootContRec *ca = (const LootContRec *)a, *cb = (const LootContRec *)b;
+    if (ca->form_id != cb->form_id) return (ca->form_id < cb->form_id) ? -1 : 1;
+    return (ca->load_seq < cb->load_seq) ? -1 : (ca->load_seq > cb->load_seq ? 1 : 0);
 }
 
 static const char *strpool_get(const StringPool *sp, uint32_t id) {
@@ -1585,13 +2043,188 @@ int esm_build_index_ex(const char * const *esm_paths,
     snprintf(p, sizeof(p), "%s/dialogue.pdlg", out_dir);
     FILE *fp_dlg = fopen(p, "wb");
     if (fp_dlg) {
-        FnvPspPdlgHeader dh = { FNVPSP_MAGIC_PDLG, FNVPSP_FMT_VERSION, ib.topic_count, ib.line_count, ib.qlog_count, 0 };
+        FnvPspPdlgHeader dh = { FNVPSP_MAGIC_PDLG, FNVPSP_FMT_VERSION,
+                               ib.topic_count, ib.line_count, ib.qlog_count, ib.ctda_count, 0 };
         fwrite(&dh, 1, sizeof(dh), fp_dlg);
         if (ib.topic_count) fwrite(ib.topics, sizeof(FnvPspDlgTopic), ib.topic_count, fp_dlg);
         if (ib.line_count) fwrite(ib.lines, sizeof(FnvPspDlgLine), ib.line_count, fp_dlg);
         if (ib.qlog_count) fwrite(ib.qlogs, sizeof(FnvPspQuestLogEntry), ib.qlog_count, fp_dlg);
+        if (ib.ctda_count) fwrite(ib.ctdas, sizeof(FnvPspCtdaCond), ib.ctda_count, fp_dlg);
         fclose(fp_dlg);
         stats->quest_logs = ib.qlog_count;
+        stats->ctda_conditions = ib.ctda_count;
+    }
+
+    /* v0.23.0: Export retail ESM cell-indexed LIGH point lights -> cell_lights.plgt */
+    if (ib.ligh_def_count > 0u) {
+        if (ib.ligh_def_count > 1u) {
+            qsort(ib.ligh_defs, ib.ligh_def_count, sizeof(LighDefRec), cmp_ligh_def_sort);
+            uint32_t w = 0;
+            for (uint32_t i = 0; i < ib.ligh_def_count; i++) {
+                if (w > 0 && ib.ligh_defs[w - 1].form_id == ib.ligh_defs[i].form_id) ib.ligh_defs[w - 1] = ib.ligh_defs[i];
+                else ib.ligh_defs[w++] = ib.ligh_defs[i];
+            }
+            ib.ligh_def_count = w;
+        }
+        FnvPspPointLight *plights = NULL;
+        uint32_t pl_cnt = 0, pl_cap = 0;
+        for (uint32_t i = 0; i < ib.ref_count; i++) {
+            const FnvPspCellRef *r = &ib.refs[i];
+            if (r->kind == FNVPSP_REF_KIND_NPC || r->kind == FNVPSP_REF_KIND_CREA) continue;
+            LighDefRec lk; memset(&lk, 0, sizeof(lk)); lk.form_id = r->base_form_id;
+            LighDefRec *lh = (LighDefRec *)bsearch(&lk, ib.ligh_defs, ib.ligh_def_count, sizeof(LighDefRec), cmp_ligh_def_by_form);
+            if (!lh || lh->skip_place || lh->radius_m < 1.5f) continue;
+            if (pl_cnt == pl_cap) {
+                uint32_t nc = pl_cap ? pl_cap * 2u : 256u;
+                FnvPspPointLight *nl = (FnvPspPointLight *)realloc(plights, nc * sizeof(FnvPspPointLight));
+                if (!nl) break;
+                plights = nl; pl_cap = nc;
+            }
+            FnvPspPointLight pl;
+            memset(&pl, 0, sizeof(pl));
+            pl.cell_form_id = r->cell_form_id;
+            pl.ref_form_id = r->ref_form_id;
+            if (cmap && cmap_cnt > 0) {
+                CellMetaPair ck = { r->cell_form_id, 0u, 0u, 0u, 0, 0, 0u, 0u };
+                CellMetaPair *ch = (CellMetaPair *)bsearch(&ck, cmap, cmap_cnt, sizeof(CellMetaPair), cmp_cell_meta);
+                if (ch) pl.world_form_id = ch->is_int ? 0u : ch->world_id;
+            }
+            /* Convert Gamebryo Z-up (x, y, z) to metric PSP Y-up (x/70, z/70, -y/70) */
+            pl.pos[0] = r->pos[0] / 70.0f;
+            pl.pos[1] = r->pos[2] / 70.0f;
+            pl.pos[2] = -r->pos[1] / 70.0f;
+            pl.radius_m = lh->radius_m;
+            pl.color_abgr = lh->color_abgr;
+            pl.flags = lh->flags;
+            pl.fade_q8 = lh->fade_q8;
+            plights[pl_cnt++] = pl;
+        }
+        if (pl_cnt > 1u) {
+            qsort(plights, pl_cnt, sizeof(FnvPspPointLight), cmp_point_light_sort);
+            uint32_t w = 0;
+            for (uint32_t i = 0; i < pl_cnt; i++) {
+                if (w > 0 && plights[w - 1].ref_form_id == plights[i].ref_form_id &&
+                    plights[w - 1].cell_form_id == plights[i].cell_form_id) {
+                    plights[w - 1] = plights[i];
+                } else {
+                    plights[w++] = plights[i];
+                }
+            }
+            pl_cnt = w;
+        }
+        if (pl_cnt > 0u) {
+            FnvPspLightSpan *lspans = NULL;
+            uint32_t ls_cnt = 0, ls_cap = 0;
+            for (uint32_t i = 0; i < pl_cnt; ) {
+                uint32_t wid = plights[i].world_form_id;
+                uint32_t cid = plights[i].cell_form_id;
+                uint32_t start = i;
+                while (i < pl_cnt && plights[i].world_form_id == wid && plights[i].cell_form_id == cid) i++;
+                if (ls_cnt == ls_cap) {
+                    uint32_t nc = ls_cap ? ls_cap * 2u : 256u;
+                    FnvPspLightSpan *ns = (FnvPspLightSpan *)realloc(lspans, nc * sizeof(FnvPspLightSpan));
+                    if (!ns) break;
+                    lspans = ns; ls_cap = nc;
+                }
+                FnvPspLightSpan sp;
+                memset(&sp, 0, sizeof(sp));
+                sp.world_form_id = wid;
+                sp.cell_form_id = cid;
+                sp.first_light = start;
+                sp.light_count = i - start;
+                if (cmap && cmap_cnt > 0) {
+                    CellMetaPair ck = { cid, 0u, 0u, 0u, 0, 0, 0u, 0u };
+                    CellMetaPair *ch = (CellMetaPair *)bsearch(&ck, cmap, cmap_cnt, sizeof(CellMetaPair), cmp_cell_meta);
+                    if (ch) { sp.grid_x = ch->gx; sp.grid_y = ch->gy; }
+                }
+                lspans[ls_cnt++] = sp;
+            }
+            snprintf(p, sizeof(p), "%s/cell_lights.plgt", out_dir);
+            FILE *fp_lg = fopen(p, "wb");
+            if (fp_lg) {
+                FnvPspPlgtHeader lh;
+                lh.magic = FNVPSP_MAGIC_PLGT;
+                lh.version = FNVPSP_FMT_VERSION;
+                lh.span_count = ls_cnt;
+                lh.light_count = pl_cnt;
+                lh.span_offset = (uint32_t)sizeof(FnvPspPlgtHeader);
+                lh.lights_offset = (uint32_t)(sizeof(FnvPspPlgtHeader) + (size_t)ls_cnt * sizeof(FnvPspLightSpan));
+                fwrite(&lh, 1, sizeof(lh), fp_lg);
+                fwrite(lspans, sizeof(FnvPspLightSpan), ls_cnt, fp_lg);
+                fwrite(plights, sizeof(FnvPspPointLight), pl_cnt, fp_lg);
+                fclose(fp_lg);
+                stats->lights_indexed = pl_cnt;
+                fnv_emit_log("Exported %u retail ESM LIGH point lights across %u cells -> cell_lights.plgt", pl_cnt, ls_cnt);
+            }
+            free(lspans);
+        }
+        free(plights);
+    }
+
+    /* v0.23.0: Export retail ESM CONT/LVLI/WEAP/ARMO/ALCH/AMMO/MISC loot -> world_loot.plut */
+    if (ib.loot_item_count > 0u || ib.loot_cont_count > 0u) {
+        if (ib.loot_item_count > 1u) {
+            qsort(ib.loot_items, ib.loot_item_count, sizeof(LootItemRec), cmp_loot_item_sort);
+            uint32_t w = 0;
+            for (uint32_t i = 0; i < ib.loot_item_count; i++) {
+                if (w > 0 && ib.loot_items[w - 1].def.form_id == ib.loot_items[i].def.form_id) {
+                    ib.loot_items[w - 1] = ib.loot_items[i];
+                } else {
+                    ib.loot_items[w++] = ib.loot_items[i];
+                }
+            }
+            ib.loot_item_count = w;
+        }
+        if (ib.loot_cont_count > 1u) {
+            qsort(ib.loot_conts, ib.loot_cont_count, sizeof(LootContRec), cmp_loot_cont_sort);
+            uint32_t w = 0;
+            for (uint32_t i = 0; i < ib.loot_cont_count; i++) {
+                if (w > 0 && ib.loot_conts[w - 1].form_id == ib.loot_conts[i].form_id) {
+                    ib.loot_conts[w - 1] = ib.loot_conts[i];
+                } else {
+                    ib.loot_conts[w++] = ib.loot_conts[i];
+                }
+            }
+            ib.loot_cont_count = w;
+        }
+        FnvPspLootItemDef *out_items = ib.loot_item_count
+            ? (FnvPspLootItemDef *)malloc(ib.loot_item_count * sizeof(FnvPspLootItemDef)) : NULL;
+        for (uint32_t i = 0; i < ib.loot_item_count && out_items; i++) out_items[i] = ib.loot_items[i].def;
+
+        FnvPspLootContainer *out_conts = ib.loot_cont_count
+            ? (FnvPspLootContainer *)malloc(ib.loot_cont_count * sizeof(FnvPspLootContainer)) : NULL;
+        uint32_t total_out_entries = 0;
+        for (uint32_t i = 0; i < ib.loot_cont_count; i++) total_out_entries += ib.loot_conts[i].entry_count;
+        FnvPspLootEntry *out_entries = total_out_entries
+            ? (FnvPspLootEntry *)malloc(total_out_entries * sizeof(FnvPspLootEntry)) : NULL;
+        uint32_t ew = 0;
+        for (uint32_t i = 0; i < ib.loot_cont_count && out_conts; i++) {
+            out_conts[i].form_id = ib.loot_conts[i].form_id;
+            out_conts[i].first_entry = ew;
+            out_conts[i].entry_count = ib.loot_conts[i].entry_count;
+            out_conts[i].flags = ib.loot_conts[i].flags;
+            if (out_entries && ib.loot_conts[i].entry_count > 0u) {
+                memcpy(out_entries + ew, ib.loot_entries + ib.loot_conts[i].first_entry,
+                       ib.loot_conts[i].entry_count * sizeof(FnvPspLootEntry));
+                ew += ib.loot_conts[i].entry_count;
+            }
+        }
+        snprintf(p, sizeof(p), "%s/world_loot.plut", out_dir);
+        FILE *fp_lut = fopen(p, "wb");
+        if (fp_lut) {
+            FnvPspPlutHeader uh = { FNVPSP_MAGIC_PLUT, FNVPSP_FMT_VERSION,
+                                    ib.loot_item_count, ib.loot_cont_count, ew, 0u };
+            fwrite(&uh, 1, sizeof(uh), fp_lut);
+            if (ib.loot_item_count && out_items) fwrite(out_items, sizeof(FnvPspLootItemDef), ib.loot_item_count, fp_lut);
+            if (ib.loot_cont_count && out_conts) fwrite(out_conts, sizeof(FnvPspLootContainer), ib.loot_cont_count, fp_lut);
+            if (ew && out_entries) fwrite(out_entries, sizeof(FnvPspLootEntry), ew, fp_lut);
+            fclose(fp_lut);
+            stats->loot_items = ib.loot_item_count;
+            stats->loot_containers = ib.loot_cont_count;
+            fnv_emit_log("Exported %u loot items & %u CONT/LVLI tables -> world_loot.plut",
+                         ib.loot_item_count, ib.loot_cont_count);
+        }
+        free(out_items); free(out_conts); free(out_entries);
     }
 
     if (ib.note_count > 0) {
@@ -1735,7 +2368,8 @@ int esm_build_index_ex(const char * const *esm_paths,
     free(ib.strings.blob); free(ib.strings.offsets);
     free(ib.plugins); free(ib.cells); free(ib.entities);
     free(ib.refs); free(ib.asset_map);
-    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.notes);
+    free(ib.topics); free(ib.lines); free(ib.qlogs); free(ib.ctdas); free(ib.notes);
+    free(ib.ligh_defs); free(ib.loot_items); free(ib.loot_conts); free(ib.loot_entries);
     free(ib.markers); free(ib.doors); free(ib.lands);
     free(ib.land_splats); free(ib.txsts); free(ib.ltexs);
     free(ib.races); free(ib.hairs); free(ib.mod_swaps); free(ib.npc_gears);

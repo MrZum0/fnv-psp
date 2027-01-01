@@ -14,10 +14,10 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.22.0")
+                    Text("FNV PSP Builder v0.23.0")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
-                    Text("Apple Silicon • PSP-2000/3000 (Full Retail Assets)")
+                    Text("Apple Silicon • PSP-2000/3000 (HW-Skin + 4-Light + RPG v3)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(runner.bundledEbootURL != nil ? "EBOOT + PRX + ISO/CSO/ZSO + PDF ✓" : "EBOOT.PBP missing")
@@ -468,8 +468,10 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.22.0)",
+            SectionCard("Current Implementation Status (v0.23.0)",
                         subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("v0.23.0 — PSP Hardware Ceiling Phase 1 & Deep Retail ESM RPG (Format v3 + Save v12)", "Working (v0.23.0)", .green,
+                           "Pushes Sony PSP-2000/3000 silicon to its hardware ceiling while deepening retail ESM RPG simulation (keeping zero-black-screen boot & locked 30 FPS): GE hardware 8-bone vertex skinning (sceGuBoneMatrix + GU_WEIGHT_8BIT), all 4 GE lights (GU_LIGHT0..3) driven by retail ESM LIGH point lights (cell_lights.plgt) + flashlight + muzzle/blast flashes + GU_SPECULAR metal/water highlights, safe-bank Allegrex VFPU (banks 4-7 only), retail distant landscape LODs (lod_index.plod), data-driven CONT/LVLI retail container loot (world_loot.plut), 48 live mechanical perks (uint64_t), 28 armors, 48 weapons, 96 inventory slots, 12 factions, 64 quests, 8 dialogue choices, 8 chems + addiction + Stealth Boy cloak + Fixer + deployable Frag/Pulse/Bottlecap landmines with crouch disarm, enemy 6-limb crippling, real light/noise stealth, companion [L] Trade Gear auto-equip & runtime ESM CTDA condition evaluator (dialogue.pdlg v3)!")
                 roadmapRow("v0.22.0 — Full Retail Assets, Boot-First Zero-Black-Screen Fix, 1:1 Gamebryo World & Retail UI Sprites", "Working (v0.22.0)", .green,
                            "Complete overhaul atop legacy-v0 so the whole game looks and plays like retail Fallout: New Vegas! Permanently fixes v0.21 black screen (removes user-mode pspSdkLoadStartModule, eliminates VFPU bank 0-3 clobbers, draws Frame 0 before asset I/O, opt-in CFW PLUGINS.TXT for fnv_edram.prx); deterministic BSA load order, BGRA8888 DDS & 1-pass baked LAND tiles (land_<world>_<gx>_<gy>.ptex); NIF v34 w/ 16 submeshes, NiStencilProperty double-sided & NiAlphaProperty cutout masks, NiTriStripsData, Havok OBB bounds, 12-bone .kf -> .panm & paired .bik -> .mps+.mp3 cutscenes; true Gamebryo 1/70m WastelandNV + 5 DLC exterior ring streaming, recursive cell_stack[8] XTEL multi-level interiors, TXST Vault 21 & per-species creature/DLC .pmdl binding, retail textures/interface GU_SPRITES HUD/Pip-Boy/Vault-Boy/Loading screens, Hybrid <1.8 GB (1792 MiB) UMD loose-file splitter & Save v11!")
                 roadmapRow("4 MiB eDRAM Kernel Unlock, Dual-Core Media Engine (ME/MIST/VME) & PSP Survival Guide Architecture", "Working (v0.21.1)", .green,
@@ -492,14 +494,14 @@ struct ContentView: View {
                            "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.22.0 → v1.0.0)",
-                        subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.22.0 — Retail FaceGen + .lip Sync, Full Multi-Cell DLC Sub-Worlds, Companion Inventory & 120+ Weapons", "Next (v0.22.0)", .orange,
-                           "Parse retail FaceGen .egm/.tri NPC morphs & .lip dialogue lip-sync; full multi-cell streaming across Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing UI + DLC temporary companions; expand toward ~120+ retail/GRA weapons, 40+ mods & ~88 perks.")
-                roadmapRow("v0.23.0 — Retail Multi-Cell Vaults, Full Side-Quest Catalog (~75+) & Native MIST/VME Binary Release", "Planned (v0.23)", .orange,
-                           "Stream multi-cell Vaults 3/11/19/22/34 & Nellis/Camp McCarran interiors natively; expand side-quest parity toward full retail catalog; ship pre-compiled mcidclan MIST/VME hardware-tested coprocessor modules.")
-                roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
-                           "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")
+            SectionCard("Master Hardware-Ceiling 1:1 Port Roadmap (v0.23.0 → v1.0.0)",
+                        subtitle: "Synchronized trajectory to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
+                roadmapRow("v0.24.0 — FaceGen Morphs, Real-Time Shadows, Env-Map Reflections & Full Vault/Catalog Parity", "Next (v0.24.0)", .orange,
+                           "Parse FaceGen .egm/.tri NPC morphs & .lip dialogue lip-sync; projected/stencil character shadows & GU_ENVIRONMENT_MAP metallic/water reflections; multi-cell Vaults (Vault 3, 11, 19, 22, 34) + multi-cell DLC sub-worlds; expand to ~88 perks, ~120+ retail/GRA weapons & 40+ mods; weighted Hardcore ammo, Well Rested beds & DLC temporary companions (Dean Domino, Christine, Dog/God, Follows-Chalk, Waking Cloud, Divide ED-E).")
+                roadmapRow("v0.25.0 — Clean-Room GECK SCPT Bytecode VM, PACK Radiant AI, NAVM Pathfinding & Dual-Core ME/MIST/VME", "Planned (v0.25.0)", .orange,
+                           "Execute retail SCPT/SCDA script bytecode, trigger boxes (TRIG), PACK AI schedules & NAVM A* pathfinding straight from user ESMs; expand toward ~75+ side quests; ship hardware-validated dual-core Media Engine (mcidclan MIST/VME) async audio/clipping/decompression PRX.")
+                roadmapRow("v1.0.0 — 1:1 fnv_decomp Parity & Physical PSP-2000/3000 30 FPS Certification", "Target (v1.0.0)", .orange,
+                           "Direct MIPS compilation of portable momusdigital/fnv_decomp logic + full Base & 5-DLC quest/script parity certified at locked 30 FPS on real Sony PSP-2000/3000 hardware (both 2 MiB standard eDRAM and optional 4 MiB eDRAM).")
             }
         }
     }

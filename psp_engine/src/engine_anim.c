@@ -439,3 +439,50 @@ void anim_vfpu_skin_mesh(const FnvPspVertex *src, const FnvPspSkinWeight *weight
         dst[i] = v;
     }
 }
+
+/*
+ * Pack 2-bone canonical skin weights into PSP GE 8-bone hardware skinning vertices
+ * (`GU_WEIGHT_8BIT | GU_WEIGHTS(8)`).
+ * CRITICAL PSP GE invariant: GU_WEIGHT_8BIT divides uint8_t by 128.0f (128 == 1.0f!),
+ * so sum(dst[i].weights[0..7]) MUST equal 128u for every vertex!
+ */
+void anim_pack_ge_skin_verts(const FnvPspVertex *src, const FnvPspSkinWeight *weights,
+                             FnvPspHwSkinVertex *dst, uint32_t count) {
+    if (!src || !dst || count == 0u) return;
+    for (uint32_t i = 0; i < count; i++) {
+        FnvPspHwSkinVertex hv;
+        memset(&hv, 0, sizeof(hv));
+        hv.u = src[i].u;
+        hv.v = src[i].v;
+        hv.color = src[i].color;
+        hv.nx = src[i].nx;
+        hv.ny = src[i].ny;
+        hv.nz = src[i].nz;
+        hv.pad = src[i].pad;
+        hv.x = src[i].x;
+        hv.y = src[i].y;
+        hv.z = src[i].z;
+
+        if (!weights) {
+            hv.weights[1] = 128u;
+        } else {
+            uint8_t b0 = (weights[i].b0 < FNVPSP_SKIN_BONES) ? weights[i].b0 : 1u;
+            uint8_t b1 = (weights[i].b1 < FNVPSP_SKIN_BONES) ? weights[i].b1 : b0;
+            uint32_t w0 = (uint32_t)weights[i].w0;
+            uint32_t w1 = (uint32_t)weights[i].w1;
+            if (b0 == b1 || w1 == 0u) {
+                hv.weights[b0] = 128u;
+            } else if (w0 == 0u) {
+                hv.weights[b1] = 128u;
+            } else {
+                uint32_t tot = w0 + w1;
+                uint32_t hw0 = (w0 * 128u + (tot >> 1)) / tot;
+                if (hw0 > 128u) hw0 = 128u;
+                uint32_t hw1 = 128u - hw0;
+                hv.weights[b0] = (uint8_t)hw0;
+                hv.weights[b1] = (uint8_t)hw1;
+            }
+        }
+        dst[i] = hv;
+    }
+}

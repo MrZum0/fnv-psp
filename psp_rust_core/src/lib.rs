@@ -48,10 +48,10 @@ pub extern "C" fn fnv_rs_backend_flags() -> u32 {
 pub extern "C" fn fnv_rs_backend_name() -> *const u8 {
     #[cfg(target_os = "psp")]
     {
-        b"RUST-PSP V0.22.0 GB-METRIC+ME\0".as_ptr()
+        b"RUST-PSP V0.23.0 HW-SKIN+VFPU\0".as_ptr()
     }
     #[cfg(not(target_os = "psp"))]
     {
-        b"RUST-CORE V0.22.0 GB-METRIC+ME\0".as_ptr()
+        b"RUST-CORE V0.23.0 HW-SKIN+VFPU\0".as_ptr()
     }
 }

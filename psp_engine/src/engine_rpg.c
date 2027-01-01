@@ -222,6 +222,11 @@ void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part) {
     int scaled = (int)((float)raw_damage * mult + 0.5f);
     FnvActorStats eff_st = s->player_stats;
     if (companion_has_perk(s, COMP_CASS)) eff_st.dt += 2; /* Cass Whiskey Rose +2 DT! */
+    eff_st.dt += chem_dt_bonus(s);
+    if (eff_st.dt < 0) eff_st.dt = 0;
+    eff_st.dr += chem_dr_bonus(s);
+    if (eff_st.dr < 0.0f) eff_st.dr = 0.0f;
+    if (eff_st.dr > 0.85f) eff_st.dr = 0.85f;
     int dmg = fnv_calc_damage_after_dt_dr(scaled, &eff_st, part, 0);
     s->player_stats.hp -= dmg;
     s->player_hurt_flash = 0.28f;
@@ -243,4 +248,58 @@ void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part) {
         snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "DOC MITCHELL PATCHED YOU UP (-25 CAPS)");
         s->vats.banner_timer = 2.2f;
     }
+}
+
+void rpg_damage_player_explosive(EngineState *s, int raw_damage) {
+    if (!s || raw_damage <= 0) return;
+    /* Hit the Deck! perk grants +25 DT against explosive blasts! */
+    int32_t saved_dt = s->player_stats.dt;
+    if (fnv_has_perk(&s->player_stats, FNV_PERK_HIT_THE_DECK)) {
+        s->player_stats.dt += 25;
+    }
+    rpg_damage_player(s, raw_damage, FNV_PART_TORSO);
+    s->player_stats.dt = saved_dt;
+}
+
+int rpg_use_or_equip_inventory_item(EngineState *s, int inv_idx) {
+    if (!s || inv_idx < 0 || inv_idx >= s->inventory.count) return 0;
+    FnvInventoryItem it = s->inventory.items[inv_idx];
+    if (it.quantity <= 0) return 0;
+
+    if (it.kind == FNV_ITEM_ARMOR) {
+        uint8_t aid = (uint8_t)((it.effect_power >= 0 && it.effect_power < FNV_ARMOR_COUNT) ? it.effect_power : 1);
+        s->player_stats.owned_armor_mask |= (1u << aid);
+        s->player_stats.equipped_armor = aid;
+        snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "EQUIPPED %s (DT %d)",
+                 fnv_get_armor(aid)->name, (int)fnv_calc_effective_dt(&s->player_stats));
+        s->vats.banner_timer = 1.4f;
+        audio_play_sfx(SFX_UI_TICK);
+        return 1;
+    }
+    if (it.kind == FNV_ITEM_AMMO || it.kind == FNV_ITEM_WEAPON) {
+        if (fnv_str_contains_ci(it.name, "BOTTLECAP MINE")) return mine_place(s, MINE_BOTTLECAP);
+        if (fnv_str_contains_ci(it.name, "PULSE MINE"))     return mine_place(s, MINE_PULSE);
+        if (fnv_str_contains_ci(it.name, "FRAG MINE"))      return mine_place(s, MINE_FRAG);
+    }
+    if (it.kind == FNV_ITEM_AID) {
+        if (fnv_str_contains_ci(it.name, "STIMPAK"))   return engine_use_stimpak(s);
+        if (fnv_str_contains_ci(it.name, "RADAWAY"))   return engine_use_radaway(s);
+        if (fnv_str_contains_ci(it.name, "DOCTOR"))    return engine_use_doctors_bag(s);
+        int cid = -1;
+        if (fnv_str_contains_ci(it.name, "STEALTH BOY")) cid = CHEM_STEALTH_BOY;
+        else if (fnv_str_contains_ci(it.name, "FIXER"))  cid = CHEM_FIXER;
+        else if (fnv_str_contains_ci(it.name, "TURBO"))  cid = CHEM_TURBO;
+        else if (fnv_str_contains_ci(it.name, "PSYCHO")) cid = CHEM_PSYCHO;
+        else if (fnv_str_contains_ci(it.name, "BUFFOUT"))cid = CHEM_BUFFOUT;
+        else if (fnv_str_contains_ci(it.name, "MED-X"))  cid = CHEM_MEDX;
+        else if (fnv_str_contains_ci(it.name, "MENTAT")) cid = CHEM_MENTATS;
+        else if (fnv_str_contains_ci(it.name, "HYDRA"))  cid = CHEM_HYDRA;
+        else if (fnv_str_contains_ci(it.name, "JET"))    cid = CHEM_JET;
+        if (cid >= 0) {
+            fnv_inv_consume(&s->inventory, inv_idx, 1);
+            if (s->pipboy_cursor >= s->inventory.count && s->pipboy_cursor > 0) s->pipboy_cursor--;
+            return chem_use(s, (FnvChemId)cid);
+        }
+    }
+    return 0;
 }

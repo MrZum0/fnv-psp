@@ -280,20 +280,159 @@ int companion_wheel_execute(EngineState *s, int slice) {
     return 0;
 }
 
+void companion_recalc_gear(EngineState *s, int comp_id) {
+    if (!s || comp_id < 0 || comp_id >= MAX_COMPANIONS) return;
+    CompanionMember *c = &s->companions[comp_id];
+    int best_dt = 0;
+    int best_dmg = 0;
+    const char *best_wname = kCompDefs[comp_id].weapon;
+
+    for (int i = 0; i < c->gear_count && i < MAX_COMP_ITEMS; i++) {
+        const FnvInventoryItem *it = &c->gear[i];
+        if (it->quantity <= 0) continue;
+        if (it->kind == FNV_ITEM_ARMOR) {
+            uint8_t aid = (uint8_t)((it->effect_power >= 0 && it->effect_power < FNV_ARMOR_COUNT) ? it->effect_power : 1);
+            int adt = (int)fnv_get_armor(aid)->dt;
+            if (adt > best_dt) best_dt = adt;
+        } else if (it->kind == FNV_ITEM_WEAPON) {
+            int wd = (it->effect_power > 0) ? (int)it->effect_power : 25;
+            if (wd > best_dmg) {
+                best_dmg = wd;
+                best_wname = it->name;
+            }
+        }
+    }
+    int base_dt = (int)kCompDefs[comp_id].dt + ((c->loyalty_stage >= 2) ? 4 : 0);
+    int base_dmg = (int)kCompDefs[comp_id].base_dmg + ((c->loyalty_stage >= 2) ? 8 : 0);
+    c->equipped_armor_dt = best_dt;
+    c->equipped_weap_dmg = best_dmg;
+    snprintf(c->equipped_weap_name, sizeof(c->equipped_weap_name), "%.27s", best_wname);
+    c->dt = (best_dt > base_dt) ? best_dt : base_dt;
+    c->base_dmg = (best_dmg > base_dmg) ? best_dmg : base_dmg;
+}
+
+int companion_trade_give(EngineState *s, int comp_id, int inv_idx) {
+    if (!s || comp_id < 0 || comp_id >= MAX_COMPANIONS) return 0;
+    if (inv_idx < 0 || inv_idx >= s->inventory.count) return 0;
+    CompanionMember *c = &s->companions[comp_id];
+    const FnvInventoryItem *src = &s->inventory.items[inv_idx];
+    if (src->quantity <= 0) return 0;
+
+    /* Enforce companion carry weight (~210 lb) */
+    float cur_wt = 0.0f;
+    for (int i = 0; i < c->gear_count && i < MAX_COMP_ITEMS; i++) {
+        cur_wt += c->gear[i].weight * (float)c->gear[i].quantity;
+    }
+    if (cur_wt + src->weight > 210.0f) {
+        snprintf(s->comp_wheel.status_msg, sizeof(s->comp_wheel.status_msg), "COMPANION PACK FULL (>210 LB)!");
+        return 0;
+    }
+
+    int existing = -1;
+    for (int i = 0; i < c->gear_count && i < MAX_COMP_ITEMS; i++) {
+        if (c->gear[i].kind == src->kind && strncmp(c->gear[i].name, src->name, sizeof(c->gear[i].name)) == 0) {
+            existing = i;
+            break;
+        }
+    }
+    if (existing < 0 && c->gear_count >= MAX_COMP_ITEMS) {
+        snprintf(s->comp_wheel.status_msg, sizeof(s->comp_wheel.status_msg), "COMPANION SLOTS FULL (12/12)!");
+        return 0;
+    }
+
+    FnvInventoryItem xfer = *src;
+    xfer.quantity = 1;
+    if (existing >= 0) {
+        c->gear[existing].quantity += 1;
+    } else {
+        c->gear[c->gear_count++] = xfer;
+    }
+    fnv_inv_consume(&s->inventory, inv_idx, 1);
+    companion_recalc_gear(s, comp_id);
+    snprintf(s->comp_wheel.status_msg, sizeof(s->comp_wheel.status_msg),
+             "GAVE %.20s -> DT:%d DMG:%d", xfer.name, (int)c->dt, (int)c->base_dmg);
+    audio_play_sfx(SFX_UI_TICK);
+    return 1;
+}
+
+int companion_trade_take(EngineState *s, int comp_id, int gear_idx) {
+    if (!s || comp_id < 0 || comp_id >= MAX_COMPANIONS) return 0;
+    CompanionMember *c = &s->companions[comp_id];
+    if (gear_idx < 0 || gear_idx >= c->gear_count) return 0;
+
+    FnvInventoryItem it = c->gear[gear_idx];
+    it.quantity = 1;
+    if (fnv_inv_add(&s->inventory, &it) < 0) {
+        snprintf(s->comp_wheel.status_msg, sizeof(s->comp_wheel.status_msg), "COURIER INVENTORY FULL!");
+        return 0;
+    }
+    c->gear[gear_idx].quantity--;
+    if (c->gear[gear_idx].quantity <= 0) {
+        for (int j = gear_idx; j + 1 < c->gear_count; j++) c->gear[j] = c->gear[j + 1];
+        c->gear_count--;
+    }
+    companion_recalc_gear(s, comp_id);
+    snprintf(s->comp_wheel.status_msg, sizeof(s->comp_wheel.status_msg),
+             "TOOK %.20s <- DT:%d DMG:%d", it.name, (int)c->dt, (int)c->base_dmg);
+    audio_play_sfx(SFX_UI_TICK);
+    return 1;
+}
+
 void companion_wheel_update(EngineState *s, const InputState *in) {
     if (!s || !s->comp_wheel.active) return;
+    CompanionWheelState *w = &s->comp_wheel;
+
+    /* [L] trigger (vats_pressed) toggles directly into Trade Gear without altering slices 0..7! */
+    if (in->vats_pressed) {
+        w->trade_mode = 1 - w->trade_mode;
+        w->trade_cursor = 0;
+        snprintf(w->status_msg, sizeof(w->status_msg),
+                 w->trade_mode ? "TRADE GEAR: [L/R] SIDE  [ACT] TRANSFER  [L] BACK" : "COMPANION WHEEL");
+        audio_play_sfx(SFX_UI_TICK);
+        return;
+    }
+
+    if (w->trade_mode) {
+        CompanionMember *c = &s->companions[w->comp_id];
+        int list_n = (w->trade_side == 0) ? s->inventory.count : c->gear_count;
+        if (in->target_next || in->target_prev) {
+            w->trade_side = 1 - w->trade_side;
+            w->trade_cursor = 0;
+            audio_play_sfx(SFX_UI_TICK);
+        }
+        if (in->part_next && list_n > 0) {
+            w->trade_cursor = (w->trade_cursor + 1) % list_n;
+            audio_play_sfx(SFX_UI_TICK);
+        }
+        if (in->part_prev && list_n > 0) {
+            w->trade_cursor = (w->trade_cursor + list_n - 1) % list_n;
+            audio_play_sfx(SFX_UI_TICK);
+        }
+        if (in->interact_pressed || in->fire_pressed) {
+            if (w->trade_side == 0) companion_trade_give(s, w->comp_id, w->trade_cursor);
+            else                    companion_trade_take(s, w->comp_id, w->trade_cursor);
+            int new_n = (w->trade_side == 0) ? s->inventory.count : c->gear_count;
+            if (w->trade_cursor >= new_n && new_n > 0) w->trade_cursor = new_n - 1;
+        }
+        if (in->reload_pressed || in->pause_pressed || in->pipboy_pressed) {
+            w->trade_mode = 0;
+            audio_play_sfx(SFX_UI_TICK);
+        }
+        return;
+    }
+
     if (in->part_next || in->target_next) {
-        s->comp_wheel.slice = (s->comp_wheel.slice + 1) & 7;
+        w->slice = (w->slice + 1) & 7;
         audio_play_sfx(SFX_UI_TICK);
     }
     if (in->part_prev || in->target_prev) {
-        s->comp_wheel.slice = (s->comp_wheel.slice + 7) & 7;
+        w->slice = (w->slice + 7) & 7;
         audio_play_sfx(SFX_UI_TICK);
     }
     if (in->swap_weapon_pressed) {
         /* Switch wheel between active humanoid & non-humanoid companion! */
         for (int k = 1; k < MAX_COMPANIONS; k++) {
-            int nid = (s->comp_wheel.comp_id + k) % MAX_COMPANIONS;
+            int nid = (w->comp_id + k) % MAX_COMPANIONS;
             if (s->companions[nid].recruited) {
                 companion_wheel_open(s, nid);
                 break;
@@ -301,10 +440,10 @@ void companion_wheel_update(EngineState *s, const InputState *in) {
         }
     }
     if (in->interact_pressed || in->fire_pressed) {
-        companion_wheel_execute(s, s->comp_wheel.slice);
+        companion_wheel_execute(s, w->slice);
     }
     if (in->reload_pressed || in->pause_pressed || in->pipboy_pressed) {
-        s->comp_wheel.active = 0;
+        w->active = 0;
         audio_play_sfx(SFX_UI_TICK);
     }
 }

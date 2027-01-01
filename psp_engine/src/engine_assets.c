@@ -6,6 +6,7 @@
 #include <math.h>
 #ifdef TARGET_PSP
 #include <pspkernel.h>
+#include <malloc.h>
 #endif
 
 /*
@@ -317,6 +318,390 @@ int assets_resolve_land_tile_path(const EngineState *s, uint32_t world_form_id, 
     char rel[128];
     snprintf(rel, sizeof(rel), "land_tiles/land_%08x_%d_%d.ptex", (unsigned)world_form_id, gx, gy);
     return assets_resolve_file_path(s, rel, out_path, out_sz);
+}
+
+int assets_load_cell_lights_disk(EngineState *s, uint32_t world_form_id, uint32_t cell_form_id) {
+    if (!s) return 0;
+    s->cell_light_count = 0;
+    char p[512];
+    if (assets_resolve_file_path(s, "cell_lights.plgt", p, sizeof(p)) != 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return 0;
+    FnvPspPlgtHeader hdr;
+    if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        hdr.magic != FNVPSP_MAGIC_PLGT || hdr.version != FNVPSP_FMT_VERSION ||
+        hdr.span_count == 0u || hdr.light_count == 0u) {
+        fclose(fp);
+        return 0;
+    }
+    uint32_t lo = 0u, hi = hdr.span_count;
+    FnvPspLightSpan hit;
+    int found = 0;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        long off = (long)hdr.span_offset + (long)mid * (long)sizeof(FnvPspLightSpan);
+        if (fseek(fp, off, SEEK_SET) != 0 || fread(&hit, 1, sizeof(hit), fp) != sizeof(hit)) break;
+        if (hit.world_form_id == world_form_id && hit.cell_form_id == cell_form_id) { found = 1; break; }
+        if (hit.world_form_id < world_form_id ||
+            (hit.world_form_id == world_form_id && hit.cell_form_id < cell_form_id)) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    if (!found || hit.light_count == 0u || hit.first_light >= hdr.light_count) {
+        fclose(fp);
+        return 0;
+    }
+    uint32_t avail = hdr.light_count - hit.first_light;
+    uint32_t take = hit.light_count;
+    if (take > avail) take = avail;
+    if (take > MAX_CELL_LIGHTS) take = MAX_CELL_LIGHTS;
+    long loff = (long)hdr.lights_offset + (long)hit.first_light * (long)sizeof(FnvPspPointLight);
+    if (fseek(fp, loff, SEEK_SET) == 0) {
+        size_t got = fread(s->cell_lights, sizeof(FnvPspPointLight), take, fp);
+        s->cell_light_count = (int)got;
+    }
+    fclose(fp);
+    return s->cell_light_count;
+}
+
+int assets_load_exterior_lights_disk(EngineState *s, uint32_t world_form_id, int gx, int gy) {
+    if (!s) return 0;
+    s->cell_light_count = 0;
+    if (world_form_id == 0u) return 0;
+    char p[512];
+    if (assets_resolve_file_path(s, "cell_lights.plgt", p, sizeof(p)) != 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return 0;
+    FnvPspPlgtHeader hdr;
+    if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        hdr.magic != FNVPSP_MAGIC_PLGT || hdr.version != FNVPSP_FMT_VERSION ||
+        hdr.span_count == 0u || hdr.light_count == 0u) {
+        fclose(fp);
+        return 0;
+    }
+    if (fseek(fp, (long)hdr.span_offset, SEEK_SET) != 0) { fclose(fp); return 0; }
+    for (uint32_t si = 0; si < hdr.span_count && s->cell_light_count < MAX_CELL_LIGHTS; si++) {
+        FnvPspLightSpan sp;
+        if (fread(&sp, 1, sizeof(sp), fp) != sizeof(sp)) break;
+        if (sp.world_form_id < world_form_id) continue;
+        if (sp.world_form_id > world_form_id) break;
+        int dx = (int)sp.grid_x - gx;
+        int dy = (int)sp.grid_y - gy;
+        if (dx < -1 || dx > 1 || dy < -1 || dy > 1) continue;
+        if (sp.light_count == 0u || sp.first_light >= hdr.light_count) continue;
+        long saved = ftell(fp);
+        uint32_t avail = hdr.light_count - sp.first_light;
+        uint32_t room = (uint32_t)(MAX_CELL_LIGHTS - s->cell_light_count);
+        uint32_t take = sp.light_count;
+        if (take > avail) take = avail;
+        if (take > room) take = room;
+        long loff = (long)hdr.lights_offset + (long)sp.first_light * (long)sizeof(FnvPspPointLight);
+        if (fseek(fp, loff, SEEK_SET) == 0) {
+            size_t got = fread(&s->cell_lights[s->cell_light_count], sizeof(FnvPspPointLight), take, fp);
+            s->cell_light_count += (int)got;
+        }
+        if (saved >= 0) fseek(fp, saved, SEEK_SET);
+    }
+    fclose(fp);
+    return s->cell_light_count;
+}
+
+int assets_load_lod_entries_disk(EngineState *s, uint32_t world_form_id) {
+    if (!s) return 0;
+    s->lod_chunk_count = 0;
+    for (int k = 0; k < MAX_LOD_CHUNKS; k++) s->lod_model_slots[k] = -1;
+    if (world_form_id == 0u) return 0;
+    char p[512];
+    if (assets_resolve_file_path(s, "lod_index.plod", p, sizeof(p)) != 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return 0;
+    FnvPspPlodHeader hdr;
+    if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        hdr.magic != FNVPSP_MAGIC_PLOD || hdr.version != FNVPSP_FMT_VERSION ||
+        hdr.entry_count == 0u) {
+        fclose(fp);
+        return 0;
+    }
+    float dists[MAX_LOD_CHUNKS];
+    for (uint32_t i = 0; i < hdr.entry_count; i++) {
+        FnvPspLodEntry le;
+        if (fread(&le, 1, sizeof(le), fp) != sizeof(le)) break;
+        if (le.world_form_id < world_form_id) continue;
+        if (le.world_form_id > world_form_id) break;
+        float dx = le.center_x_m - s->player_pos.x;
+        float dz = le.center_z_m - s->player_pos.z;
+        float d2 = dx * dx + dz * dz;
+        if (s->lod_chunk_count < MAX_LOD_CHUNKS) {
+            int idx = s->lod_chunk_count++;
+            s->lod_chunks[idx] = le;
+            dists[idx] = d2;
+        } else {
+            int worst = 0;
+            for (int k = 1; k < MAX_LOD_CHUNKS; k++) {
+                if (dists[k] > dists[worst]) worst = k;
+            }
+            if (d2 < dists[worst]) {
+                s->lod_chunks[worst] = le;
+                dists[worst] = d2;
+            }
+        }
+    }
+    fclose(fp);
+
+    /* Preload up to 12 nearest LOD chunks outside sceGuStart() without permuting lod_chunks[] (negative cache = -2) */
+    int order[MAX_LOD_CHUNKS];
+    for (int i = 0; i < s->lod_chunk_count; i++) order[i] = i;
+    for (int i = 0; i < s->lod_chunk_count; i++) {
+        for (int j = i + 1; j < s->lod_chunk_count; j++) {
+            if (dists[order[j]] < dists[order[i]]) {
+                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+            }
+        }
+    }
+    int pre_lim = (s->lod_chunk_count > 12) ? 12 : s->lod_chunk_count;
+    for (int k = 0; k < pre_lim; k++) {
+        int idx = order[k];
+        int slot = assets_load_pmdl_cached(s, s->lod_chunks[idx].model_path);
+        s->lod_model_slots[idx] = (slot >= 0) ? slot : -2;
+    }
+    return s->lod_chunk_count;
+}
+
+/* ============================================================================
+ * Data-Driven Retail ESM CONT/LVLI Container Loot Resolver (world_loot.plut)
+ * ============================================================================ */
+
+static const char *plut_ammo_name(uint8_t ammo_kind) {
+    switch (ammo_kind) {
+        case 1:  return "5.56MM ROUNDS";
+        case 2:  return "20 GAUGE";
+        case 3:  return "MICROFUSION CELL";
+        case 4:  return ".308 ROUNDS";
+        case 5:  return ".45 AUTO";
+        case 6:  return "FRAG GRENADE";
+        case 7:  return "MELEE";
+        default: return "9MM ROUNDS";
+    }
+}
+
+static int plut_find_item(FILE *fp, const FnvPspPlutHeader *hdr, uint32_t fid, FnvPspLootItemDef *out) {
+    if (!hdr || hdr->item_count == 0u) return -1;
+    uint32_t lo = 0u, hi = hdr->item_count;
+    long base = (long)sizeof(FnvPspPlutHeader);
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        if (fseek(fp, base + (long)mid * (long)sizeof(FnvPspLootItemDef), SEEK_SET) != 0) return -1;
+        FnvPspLootItemDef cur;
+        if (fread(&cur, 1, sizeof(cur), fp) != sizeof(cur)) return -1;
+        if (cur.form_id == fid) { *out = cur; return 0; }
+        if (cur.form_id < fid) lo = mid + 1u;
+        else hi = mid;
+    }
+    return -1;
+}
+
+static int plut_find_cont(FILE *fp, const FnvPspPlutHeader *hdr, uint32_t fid, FnvPspLootContainer *out) {
+    if (!hdr || hdr->cont_count == 0u) return -1;
+    uint32_t lo = 0u, hi = hdr->cont_count;
+    long base = (long)sizeof(FnvPspPlutHeader) + (long)hdr->item_count * (long)sizeof(FnvPspLootItemDef);
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        if (fseek(fp, base + (long)mid * (long)sizeof(FnvPspLootContainer), SEEK_SET) != 0) return -1;
+        FnvPspLootContainer cur;
+        if (fread(&cur, 1, sizeof(cur), fp) != sizeof(cur)) return -1;
+        if (cur.form_id == fid) { *out = cur; return 0; }
+        if (cur.form_id < fid) lo = mid + 1u;
+        else hi = mid;
+    }
+    return -1;
+}
+
+static uint32_t plut_rng_next(uint32_t *st) {
+    uint32_t x = *st;
+    if (x == 0u) x = 0x811C9DC5u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x;
+}
+
+static void plut_append_summary(char *buf, size_t sz, const char *txt) {
+    if (!buf || sz < 8u || !txt || !*txt) return;
+    size_t cur = strlen(buf);
+    if (cur + 4u >= sz) return;
+    if (cur > 0u) {
+        snprintf(buf + cur, sz - cur, ", %.24s", txt);
+    } else {
+        snprintf(buf, sz, "%.28s", txt);
+    }
+}
+
+static void plut_expand_recursive(EngineState *s, FILE *fp, const FnvPspPlutHeader *hdr,
+                                  uint32_t cont_fid, int depth, uint32_t *rng,
+                                  int *added, char *out_summary, size_t out_sz) {
+    /* Review Focus #2: Hard depth cap 4 guarantees termination even on cyclic LVLI graphs! */
+    if (depth > 4 || *added >= 6) return;
+    FnvPspLootContainer c;
+    if (plut_find_cont(fp, hdr, cont_fid, &c) != 0 || c.entry_count == 0u) return;
+    if (c.first_entry >= hdr->entry_count) return;
+
+    int is_lvli = (c.flags & FNVPSP_LOOT_FLAG_IS_LVLI) ? 1 : 0;
+    if (is_lvli) {
+        uint32_t cnone = FNVPSP_LOOT_CHANCE_NONE(c.flags);
+        if (cnone > 0u && (plut_rng_next(rng) % 100u) < cnone) return;
+    }
+
+    uint32_t avail = hdr->entry_count - c.first_entry;
+    uint32_t cnt = c.entry_count;
+    if (cnt > avail) cnt = avail;
+    if (cnt > 1024u) cnt = 1024u;
+
+    long ebase = (long)sizeof(FnvPspPlutHeader) +
+                 (long)hdr->item_count * (long)sizeof(FnvPspLootItemDef) +
+                 (long)hdr->cont_count * (long)sizeof(FnvPspLootContainer);
+
+    int plvl = (s->player_stats.level > 0) ? s->player_stats.level : 1;
+    int pick_one = (is_lvli && (c.flags & FNVPSP_LOOT_FLAG_CALC_EACH_ITEM) == 0u);
+
+    /* Stream-scan ALL entries in 32-entry chunks (zero 32-entry silent truncation on large retail LVLIs!) */
+    FnvPspLootEntry selected_one;
+    int has_selected_one = 0;
+    if (pick_one) {
+        uint32_t elig_seen = 0u;
+        uint32_t any_seen = 0u;
+        FnvPspLootEntry fallback_one;
+        memset(&selected_one, 0, sizeof(selected_one));
+        memset(&fallback_one, 0, sizeof(fallback_one));
+        for (uint32_t off = 0u; off < cnt; off += 32u) {
+            uint32_t n = (cnt - off > 32u) ? 32u : (cnt - off);
+            FnvPspLootEntry chunk[32];
+            if (fseek(fp, ebase + (long)(c.first_entry + off) * (long)sizeof(FnvPspLootEntry), SEEK_SET) != 0) break;
+            if (fread(chunk, sizeof(FnvPspLootEntry), n, fp) != n) break;
+            for (uint32_t j = 0u; j < n; j++) {
+                any_seen++;
+                if ((plut_rng_next(rng) % any_seen) == 0u) fallback_one = chunk[j];
+                if ((int)chunk[j].min_level <= plvl) {
+                    elig_seen++;
+                    if ((plut_rng_next(rng) % elig_seen) == 0u) {
+                        selected_one = chunk[j];
+                        has_selected_one = 1;
+                    }
+                }
+            }
+        }
+        if (!has_selected_one && any_seen > 0u) {
+            selected_one = fallback_one;
+            has_selected_one = 1;
+        }
+    }
+
+    uint32_t loop_total = pick_one ? (has_selected_one ? 1u : 0u) : cnt;
+    for (uint32_t off = 0u; off < loop_total && *added < 6; off += 32u) {
+        uint32_t n = (loop_total - off > 32u) ? 32u : (loop_total - off);
+        FnvPspLootEntry chunk[32];
+        if (pick_one) {
+            chunk[0] = selected_one;
+            n = 1u;
+        } else {
+            if (fseek(fp, ebase + (long)(c.first_entry + off) * (long)sizeof(FnvPspLootEntry), SEEK_SET) != 0) break;
+            if (fread(chunk, sizeof(FnvPspLootEntry), n, fp) != n) break;
+        }
+        for (uint32_t j = 0u; j < n && *added < 6; j++) {
+            const FnvPspLootEntry *en = &chunk[j];
+            if (is_lvli && !pick_one && (int)en->min_level > plvl) continue;
+            FnvPspLootContainer subc;
+            if (plut_find_cont(fp, hdr, en->item_form_id, &subc) == 0) {
+                plut_expand_recursive(s, fp, hdr, en->item_form_id, depth + 1, rng, added, out_summary, out_sz);
+                continue;
+            }
+            FnvPspLootItemDef def;
+            if (plut_find_item(fp, hdr, en->item_form_id, &def) != 0) continue;
+            int qty = (en->count > 0u) ? (int)en->count : 1;
+
+            if (def.item_kind == FNV_ITEM_AMMO && fnv_has_perk(&s->player_stats, FNV_PERK_SCROUNGER)) {
+                qty = (qty * 3 + 1) / 2;
+            }
+            if (def.item_kind == FNV_ITEM_WEAPON && def.mine_id == 0xFFu) {
+                float iv = (def.fire_ms >= 80u) ? ((float)def.fire_ms / 1000.0f) : 0.32f;
+                float rng_m = (def.range_m >= 2.0f) ? def.range_m : 32.0f;
+                engine_unlock_weapon_ex(s, def.form_id, def.name, plut_ammo_name(def.ammo_kind),
+                                        def.stat_power > 0 ? def.stat_power : 14,
+                                        def.ap_cost > 0 ? (int)def.ap_cost : 20,
+                                        def.clip_size > 0 ? (int)def.clip_size : 10,
+                                        rng_m, iv, (int)def.crit_bonus,
+                                        (FnvWeaponClass)(def.weapon_class <= 4u ? def.weapon_class : 0u));
+                plut_append_summary(out_summary, out_sz, def.name);
+                (*added)++;
+            } else if (def.mine_id < MINE_KIND_COUNT) {
+                FnvInventoryItem it;
+                memset(&it, 0, sizeof(it));
+                it.form_id = def.form_id;
+                snprintf(it.name, sizeof(it.name), "%s", mine_name((FnvMineKind)def.mine_id));
+                it.kind = FNV_ITEM_AMMO;
+                it.quantity = qty;
+                it.weight = 0.5f;
+                it.value = def.value > 0 ? def.value : 25;
+                fnv_inv_add(&s->inventory, &it);
+                plut_append_summary(out_summary, out_sz, it.name);
+                (*added)++;
+            } else {
+                FnvInventoryItem it;
+                memset(&it, 0, sizeof(it));
+                it.form_id = def.form_id;
+                snprintf(it.name, sizeof(it.name), "%.27s", def.name);
+                it.kind = (FnvItemKind)(def.item_kind <= FNV_ITEM_MOD ? def.item_kind : FNV_ITEM_MISC);
+                it.quantity = qty;
+                it.weight = (float)def.weight_q8 / 256.0f;
+                it.value = def.value;
+                if (def.item_kind == FNV_ITEM_ARMOR) {
+                    uint8_t aid = (def.weapon_class < FNV_ARMOR_COUNT) ? def.weapon_class : 1u;
+                    it.effect_power = (int32_t)aid;
+                    s->player_stats.owned_armor_mask |= (1u << aid);
+                } else if (def.item_kind == FNV_ITEM_AID && def.chem_id < CHEM_COUNT) {
+                    it.effect_power = (int32_t)def.chem_id;
+                } else {
+                    it.effect_power = def.stat_power;
+                }
+                fnv_inv_add(&s->inventory, &it);
+                plut_append_summary(out_summary, out_sz, it.name);
+                (*added)++;
+            }
+        }
+    }
+}
+
+int loot_resolve_container_disk(EngineState *s, uint32_t cont_form_id, uint32_t persist_key,
+                                char *out_summary, size_t out_sz) {
+    if (out_summary && out_sz > 0) out_summary[0] = '\0';
+    if (!s || cont_form_id == 0u) return -1;
+    char p[512];
+    if (assets_resolve_file_path(s, "world_loot.plut", p, sizeof(p)) != 0) return -1;
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return -1;
+    FnvPspPlutHeader hdr;
+    if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        hdr.magic != FNVPSP_MAGIC_PLUT || hdr.version != FNVPSP_FMT_VERSION ||
+        hdr.cont_count == 0u) {
+        fclose(fp);
+        return -1;
+    }
+    FnvPspLootContainer chk;
+    if (plut_find_cont(fp, &hdr, cont_form_id, &chk) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    uint32_t rng = (persist_key ^ (uint32_t)s->player_stats.level ^ cont_form_id) * 16777619u + 2166136261u;
+    int added = 0;
+    plut_expand_recursive(s, fp, &hdr, cont_form_id, 0, &rng, &added, out_summary, out_sz);
+    fclose(fp);
+
+    /* Fortune Finder perk grants extra caps from every searched container */
+    int bonus_caps = fnv_has_perk(&s->player_stats, FNV_PERK_FORTUNE_FINDER) ? 18 : 6;
+    s->player_stats.caps += bonus_caps;
+    return added;
 }
 
 int assets_load_ptex_file(const char *path, FnvPspTexHeader *out_hdr, uint8_t **out_data) {
@@ -665,6 +1050,7 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
         free(s->models[slot].rest_verts);
         free(s->models[slot].flat_verts);
         free(s->models[slot].skin_weights);
+        free(s->models[slot].hw_skin_verts);
         free(s->models[slot].indices);
     }
     LoadedModel *m = &s->models[slot];
@@ -1096,6 +1482,23 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
 #endif
             m->flat_verts = fv;
             m->flat_vert_count = mh.index_count;
+        }
+    }
+
+    /* v0.23.0: Pack 16-byte aligned PSP GE 8-bone hardware skinning vertices ONCE on load! */
+    if (m->skin_weights && mh.vertex_count > 0u && mh.vertex_count <= 4096u) {
+        size_t hwb = (size_t)mh.vertex_count * sizeof(FnvPspHwSkinVertex);
+#ifdef TARGET_PSP
+        FnvPspHwSkinVertex *hwv = (FnvPspHwSkinVertex *)memalign(16, (hwb + 15u) & ~15u);
+#else
+        FnvPspHwSkinVertex *hwv = (FnvPspHwSkinVertex *)malloc(hwb);
+#endif
+        if (hwv) {
+            anim_pack_ge_skin_verts(v, m->skin_weights, hwv, mh.vertex_count);
+#ifdef TARGET_PSP
+            sceKernelDcacheWritebackRange(hwv, (int)((hwb + 63u) & ~63u));
+#endif
+            m->hw_skin_verts = hwv;
         }
     }
 

@@ -14,7 +14,7 @@ extern "C" {
  */
 
 #define FNVPSP_VERSION_MAJOR 0
-#define FNVPSP_VERSION_MINOR 22
+#define FNVPSP_VERSION_MINOR 23
 #define FNVPSP_VERSION_PATCH 0
 
 #define FNVPSP_SCREEN_W 480
@@ -33,9 +33,12 @@ extern "C" {
 #define FNVPSP_MAGIC_PMRK 0x4B524D50u /* "PMRK" - retail ESM XMRK Map Markers (~187 Mojave + DLC locations) */
 #define FNVPSP_MAGIC_PDR  0x31524450u /* "PDR1" - retail ESM XTEL enterable teleport doors */
 #define FNVPSP_MAGIC_PLND 0x444E4C50u /* "PLND" - ESM LAND 33x33 -> 9x9 Mojave heightmap tiles */
+#define FNVPSP_MAGIC_PLGT 0x54474C50u /* "PLGT" - retail ESM cell-indexed LIGH point lights */
+#define FNVPSP_MAGIC_PLUT 0x54554C50u /* "PLUT" - retail ESM CONT/LVLI/ALCH/AMMO/WEAP/ARMO loot tables */
+#define FNVPSP_MAGIC_PLOD 0x444F4C50u /* "PLOD" - retail meshes/landscape/lod distant horizon LOD index */
 #define FNVPSP_MAGIC_SAVE 0x56415346u /* "FSAV" - PSP memory-stick savegame slot */
 
-#define FNVPSP_FMT_VERSION 2u
+#define FNVPSP_FMT_VERSION 3u
 
 /* DLC bitmask flags (Base + 5 major DLCs + pre-order packs) */
 #define FNVPSP_DLC_BASE        (1u << 0) /* FalloutNV.esm */
@@ -95,6 +98,25 @@ typedef struct FnvPspVertex {
     float    y;
     float    z;
 } FnvPspVertex;
+
+/*
+ * Interleaved PSP GE 8-bone hardware skinning vertex (36 bytes, 4-byte aligned):
+ * GU_WEIGHT_8BIT | GU_WEIGHTS(8) | GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT | GU_VERTEX_32BITF
+ * CRITICAL PSP GE invariant: GU_WEIGHT_8BIT divides uint8_t by 128.0f (128 == 1.0f, NOT 255!).
+ */
+typedef struct FnvPspHwSkinVertex {
+    uint8_t  weights[8]; /* Sum of weights[0..7] MUST equal 128u */
+    float    u;
+    float    v;
+    uint32_t color;
+    int8_t   nx;
+    int8_t   ny;
+    int8_t   nz;
+    uint8_t  pad;
+    float    x;
+    float    y;
+    float    z;
+} FnvPspHwSkinVertex;
 
 #define FNVPSP_PMDL_FLAG_NORMALS     (1u << 0)
 #define FNVPSP_PMDL_FLAG_UVS         (1u << 1)
@@ -322,15 +344,34 @@ typedef struct FnvPspAssetMapEntry {
 } FnvPspAssetMapEntry;
 
 /*
- * Story dialogue & quest objective archive (dialogue.pdlg):
+ * Story dialogue & quest objective archive (dialogue.pdlg — FMT_VERSION 3):
  * Extracted from TES4/FNV DIAL, INFO (NAM1/RNAM/CTDA), and QUST (NNAM/CNAM) records.
+ * Layout: Header -> Topics -> Lines -> QuestLogs -> FnvPspCtdaCond[cond_count]
  */
+#define FNVPSP_CTDA_OP_EQ   0u
+#define FNVPSP_CTDA_OP_NE   1u
+#define FNVPSP_CTDA_OP_GT   2u
+#define FNVPSP_CTDA_OP_GE   3u
+#define FNVPSP_CTDA_OP_LT   4u
+#define FNVPSP_CTDA_OP_LE   5u
+#define FNVPSP_CTDA_FLAG_OR 0x10u
+
+typedef struct FnvPspCtdaCond {
+    uint8_t  comp_op;  /* low 4 bits: 0=EQ..5=LE, bit 4 (0x10) = OR_NEXT */
+    uint8_t  pad;
+    uint16_t func_id;  /* Raw Bethesda CTDA function opcode */
+    float    comp_val;
+    int32_t  param1;
+    int32_t  param2;
+} FnvPspCtdaCond;
+
 typedef struct FnvPspPdlgHeader {
     uint32_t magic;        /* FNVPSP_MAGIC_PDLG */
-    uint32_t version;      /* FNVPSP_FMT_VERSION */
+    uint32_t version;      /* FNVPSP_FMT_VERSION (3) */
     uint32_t topic_count;
     uint32_t line_count;
     uint32_t quest_log_count;
+    uint32_t cond_count;   /* Trailing FnvPspCtdaCond[] count (v3) */
     uint32_t reserved;
 } FnvPspPdlgHeader;
 
@@ -352,6 +393,9 @@ typedef struct FnvPspDlgLine {
     uint8_t  skill_id;        /* 0=none, 1=Speech, 2=Guns, 3=Med, 4=Barter, 5=Sci, 6=Rep, 7=Energy, 8=Exp, 9=Lock, 10=Melee, 11=Sneak, 12=Surv, 13=Unarmed */
     uint8_t  skill_req;       /* Required skill threshold (0..100) */
     uint16_t quest_stage;     /* Optional stage trigger */
+    uint32_t first_cond;      /* Start index into trailing FnvPspCtdaCond[] */
+    uint16_t cond_count;      /* Number of CTDA conditions on this INFO */
+    uint16_t cond_pad;
 } FnvPspDlgLine;
 
 typedef struct FnvPspQuestLogEntry {
@@ -533,6 +577,121 @@ typedef struct FnvPspLandCell {
     uint8_t  has_splat_tile;/* 1 if data/land_tiles/land_<world>_<gx>_<gy>.ptex baked */
     uint8_t  pad[2];
 } FnvPspLandCell;
+
+/*
+ * Retail ESM Cell-Indexed Point Lights (data/cell_lights.plgt — FMT_VERSION 3):
+ * Layout: FnvPspPlgtHeader -> FnvPspLightSpan[span_count] -> FnvPspPointLight[light_count]
+ */
+#define FNVPSP_LIGHT_FLICKER  (1u << 0)
+#define FNVPSP_LIGHT_PULSE    (1u << 1)
+#define FNVPSP_LIGHT_FIRE     (1u << 2)
+#define FNVPSP_LIGHT_NEGATIVE (1u << 3)
+
+typedef struct FnvPspPlgtHeader {
+    uint32_t magic;         /* FNVPSP_MAGIC_PLGT */
+    uint32_t version;       /* FNVPSP_FMT_VERSION (3) */
+    uint32_t span_count;
+    uint32_t light_count;
+    uint32_t span_offset;   /* Byte offset to FnvPspLightSpan[] */
+    uint32_t lights_offset; /* Byte offset to FnvPspPointLight[] */
+} FnvPspPlgtHeader;
+
+typedef struct FnvPspLightSpan {
+    uint32_t world_form_id;
+    uint32_t cell_form_id;
+    int16_t  grid_x;
+    int16_t  grid_y;
+    uint32_t first_light;
+    uint32_t light_count;
+} FnvPspLightSpan;
+
+typedef struct FnvPspPointLight {
+    uint32_t cell_form_id;
+    uint32_t world_form_id;
+    uint32_t ref_form_id;
+    float    pos[3];        /* Metric PSP Y-up (x, y, z) */
+    float    radius_m;      /* Clamped [1.5f, 36.0f] */
+    uint32_t color_abgr;    /* PSP ABGR8888 */
+    uint16_t flags;         /* FNVPSP_LIGHT_* */
+    uint16_t fade_q8;       /* Fixed-point fade * 256 (default 256 == 1.0) */
+} FnvPspPointLight;
+
+/*
+ * Retail ESM Data-Driven Container & Leveled Loot (data/world_loot.plut — FMT_VERSION 3):
+ * Layout: FnvPspPlutHeader -> FnvPspLootItemDef[item_count] (sorted by form_id)
+ *         -> FnvPspLootContainer[cont_count] (sorted by form_id)
+ *         -> FnvPspLootEntry[entry_count]
+ */
+#define FNVPSP_LOOT_FLAG_IS_LVLI        (1u << 0)
+#define FNVPSP_LOOT_FLAG_CALC_ALL_LVLS  (1u << 1)
+#define FNVPSP_LOOT_FLAG_CALC_EACH_ITEM (1u << 2)
+#define FNVPSP_LOOT_CHANCE_NONE(flags)  (((flags) >> 8) & 0xFFu)
+
+typedef struct FnvPspPlutHeader {
+    uint32_t magic;       /* FNVPSP_MAGIC_PLUT */
+    uint32_t version;     /* FNVPSP_FMT_VERSION (3) */
+    uint32_t item_count;
+    uint32_t cont_count;
+    uint32_t entry_count;
+    uint32_t reserved;
+} FnvPspPlutHeader;
+
+typedef struct FnvPspLootItemDef {
+    uint32_t form_id;
+    uint8_t  item_kind;    /* FnvItemKind */
+    uint8_t  chem_id;      /* 0xFF if non-chem, else FnvChemId (0..8) */
+    uint8_t  mine_id;      /* 0xFF if non-mine, else FnvMineKind (0..2) */
+    uint8_t  weapon_class; /* FnvWeaponClass for WEAP, or armor catalog idx 0..27 for ARMO */
+    uint8_t  ammo_kind;    /* 0=9mm, 1=5.56mm, 2=20ga, 3=MFC, 4=.308, 5=.45, 6=Exp, 7=Melee */
+    uint8_t  crit_bonus;
+    uint16_t clip_size;
+    uint16_t ap_cost;
+    uint16_t fire_ms;      /* Fire interval in ms (default 320) */
+    char     name[28];
+    int32_t  value;
+    int32_t  stat_power;   /* Base DMG (WEAP), DT (ARMO), heal/effect (ALCH) */
+    uint16_t weight_q8;    /* Weight * 256 */
+    uint16_t flags;
+    float    range_m;      /* Effective weapon reach/range in meters */
+    uint32_t ammo_form_id; /* Optional linked AMMO FormID */
+    uint32_t extra_flags;  /* Reserved / durability metadata */
+} FnvPspLootItemDef;
+
+typedef struct FnvPspLootContainer {
+    uint32_t form_id;
+    uint32_t first_entry;
+    uint32_t entry_count;
+    uint32_t flags;        /* FNVPSP_LOOT_FLAG_* | (chance_none << 8) */
+} FnvPspLootContainer;
+
+typedef struct FnvPspLootEntry {
+    uint32_t item_form_id; /* Item in FnvPspLootItemDef[] or nested LVLI in FnvPspLootContainer[] */
+    uint16_t min_level;
+    uint16_t count;
+    uint32_t flags;
+} FnvPspLootEntry;
+
+/*
+ * Retail Distant Landscape LOD Streaming Index (data/lod_index.plod — FMT_VERSION 3):
+ * Layout: FnvPspPlodHeader -> FnvPspLodEntry[entry_count] (sorted by world_form_id)
+ */
+typedef struct FnvPspPlodHeader {
+    uint32_t magic;       /* FNVPSP_MAGIC_PLOD */
+    uint32_t version;     /* FNVPSP_FMT_VERSION (3) */
+    uint32_t entry_count;
+    uint32_t reserved;
+} FnvPspPlodHeader;
+
+typedef struct FnvPspLodEntry {
+    uint32_t world_form_id;
+    float    center_x_m;
+    float    center_y_m;
+    float    center_z_m;
+    float    radius_m;
+    float    min_dist_m;     /* Default 160.0f */
+    float    max_dist_m;     /* Default 3600.0f */
+    char     model_path[96]; /* Matches LoadedModel.rel_path[96] for full Bethesda LOD paths */
+} FnvPspLodEntry;
 
 /* Controls & camera invariants for PSP-2000/3000 */
 typedef enum FnvPspControlPreset {

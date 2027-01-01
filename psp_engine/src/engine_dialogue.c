@@ -10,6 +10,7 @@
  */
 
 #define MAX_PDLG_LINES 256
+#define MAX_PDLG_CONDS 1024
 
 typedef struct PdlgSpeakerLine {
     uint32_t info_form_id;
@@ -19,10 +20,15 @@ typedef struct PdlgSpeakerLine {
     char     response[220];
     uint8_t  skill_id;
     uint8_t  skill_req;
+    uint32_t first_cond;      /* Index into g_pdlg_conds[] */
+    uint16_t cond_count;
+    uint32_t disk_first_cond; /* File index during dialogue_load_pdlg() */
 } PdlgSpeakerLine;
 
 static PdlgSpeakerLine g_pdlg_lines[MAX_PDLG_LINES];
 static int             g_pdlg_line_count = 0;
+static FnvPspCtdaCond  g_pdlg_conds[MAX_PDLG_CONDS];
+static int             g_pdlg_cond_count = 0;
 
 static int str_contains_ci_local(const char *hay, const char *needle) {
     if (!hay || !needle || !needle[0]) return 0;
@@ -169,6 +175,7 @@ void story_notes_load_pnot(EngineState *s, const char *pnot_path,
 void dialogue_init(EngineState *s) {
     memset(&s->dialogue, 0, sizeof(s->dialogue));
     g_pdlg_line_count = 0;
+    g_pdlg_cond_count = 0;
     story_notes_init(s);
 }
 
@@ -245,7 +252,7 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
         if (ln.speaker_form_id != 0u) {
             const AssetMapEntryRam *am = assets_lookup_form(s, ln.speaker_form_id);
             AssetMapEntryRam disk_am;
-            if (!am && assets_lookup_form_disk(s, ln.speaker_form_id, &disk_am)) am = &disk_am;
+            if (!am && assets_lookup_form_disk(s, ln.speaker_form_id, &disk_am) == 0) am = &disk_am;
             if (am && am->name[0]) {
                 snprintf(spk_name, sizeof(spk_name), "%.27s", am->name);
                 speaker_matched++;
@@ -264,6 +271,8 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
         snprintf(dst->response, sizeof(dst->response), "%.219s", txt);
         dst->skill_id = ln.skill_id;
         dst->skill_req = ln.skill_req;
+        dst->disk_first_cond = ln.first_cond;
+        dst->cond_count = ln.cond_count;
     }
     s->dialogue.loaded_speaker_lines = speaker_matched;
 
@@ -278,6 +287,43 @@ void dialogue_load_pdlg(EngineState *s, const char *pdlg_path,
             if (fread(&ql, sizeof(ql), 1, fp) != 1) break;
             const char *qt = ptxt_get(str_blob, str_offsets, str_count, str_blob_sz, ql.text_str_id);
             if (qt && qt[0]) quest_hydrate_log_entry(s, ql.quest_form_id, ql.is_objective, qt);
+        }
+    }
+
+    /* Format v3: load trailing retail ESM CTDA conditions for kept dialogue lines */
+    g_pdlg_cond_count = 0;
+    long cond_off = qlog_off + (long)dh.quest_log_count * (long)sizeof(FnvPspQuestLogEntry);
+    if (dh.cond_count > 0u) {
+        for (int i = 0; i < g_pdlg_line_count; i++) {
+            PdlgSpeakerLine *pl = &g_pdlg_lines[i];
+            if (pl->cond_count == 0u || pl->disk_first_cond >= dh.cond_count) {
+                pl->first_cond = 0u;
+                pl->cond_count = 0u;
+                continue;
+            }
+            uint32_t avail = dh.cond_count - pl->disk_first_cond;
+            uint16_t want = pl->cond_count;
+            if (want > avail) want = (uint16_t)avail;
+            if (g_pdlg_cond_count + (int)want > MAX_PDLG_CONDS) {
+                pl->first_cond = 0u;
+                pl->cond_count = 0u;
+                continue;
+            }
+            long entry_off = cond_off + (long)pl->disk_first_cond * (long)sizeof(FnvPspCtdaCond);
+            if (fseek(fp, entry_off, SEEK_SET) == 0 &&
+                fread(&g_pdlg_conds[g_pdlg_cond_count], sizeof(FnvPspCtdaCond), want, fp) == want) {
+                pl->first_cond = (uint32_t)g_pdlg_cond_count;
+                pl->cond_count = want;
+                g_pdlg_cond_count += (int)want;
+            } else {
+                pl->first_cond = 0u;
+                pl->cond_count = 0u;
+            }
+        }
+    } else {
+        for (int i = 0; i < g_pdlg_line_count; i++) {
+            g_pdlg_lines[i].first_cond = 0u;
+            g_pdlg_lines[i].cond_count = 0u;
         }
     }
     fclose(fp);
@@ -310,26 +356,39 @@ static void add_opt(DialogueState *d, const char *prompt, const char *resp,
     add_opt_ex(d, prompt, resp, skill_id, skill_req, closes, action, story_beat, 0, 0);
 }
 
-/* Inject speaker-matched retail `dialogue.pdlg` line directly into ANY matching NPC! */
-static void inject_retail_speaker_line(DialogueState *d, const char *actor_name) {
-    if (!d || !actor_name || d->option_count >= MAX_DLG_CHOICES) return;
-    for (int i = 0; i < g_pdlg_line_count; i++) {
+/* Inject speaker-matched retail `dialogue.pdlg` v3 lines filtered by runtime CTDA conditions! */
+static void inject_retail_speaker_line(const EngineState *s, DialogueState *d, const ActorEntity *speaker) {
+    if (!s || !d || !speaker || !speaker->name[0] || d->option_count >= MAX_DLG_CHOICES) return;
+    int injected = 0;
+    for (int i = 0; i < g_pdlg_line_count && injected < 3 && d->option_count < MAX_DLG_CHOICES - 1; i++) {
         const PdlgSpeakerLine *pl = &g_pdlg_lines[i];
-        if (!pl->speaker_name[0]) continue;
-        if (str_contains_ci_local(actor_name, pl->speaker_name) ||
-            str_contains_ci_local(pl->speaker_name, actor_name)) {
-            /* Avoid adding duplicate prompt */
-            int dup = 0;
-            for (int k = 0; k < d->option_count; k++) {
-                if (strcmp(d->options[k].prompt, pl->prompt) == 0) { dup = 1; break; }
-            }
-            if (dup) continue;
-            add_opt_ex(d, pl->prompt, pl->response, pl->skill_id, pl->skill_req, 0, 3, 0, 0, 0);
-            if (d->option_count > 0) {
-                d->options[d->option_count - 1].info_form_id = pl->info_form_id;
-            }
-            break;
+        int match = 0;
+        if (pl->speaker_form_id != 0u &&
+            (speaker->base_form_id == pl->speaker_form_id || speaker->ref_form_id == pl->speaker_form_id)) {
+            match = 1;
+        } else if (pl->speaker_name[0] &&
+                   (str_contains_ci_local(speaker->name, pl->speaker_name) ||
+                    str_contains_ci_local(pl->speaker_name, speaker->name))) {
+            match = 1;
         }
+        if (!match) continue;
+        if (pl->cond_count > 0u &&
+            (int)(pl->first_cond + pl->cond_count) <= g_pdlg_cond_count) {
+            if (!ctda_eval_conditions(s, speaker, &g_pdlg_conds[pl->first_cond], (int)pl->cond_count)) {
+                continue;
+            }
+        }
+        /* Avoid adding duplicate prompt */
+        int dup = 0;
+        for (int k = 0; k < d->option_count; k++) {
+            if (strcmp(d->options[k].prompt, pl->prompt) == 0) { dup = 1; break; }
+        }
+        if (dup) continue;
+        add_opt_ex(d, pl->prompt, pl->response, pl->skill_id, pl->skill_req, 0, 3, 0, 0, 0);
+        if (d->option_count > 0) {
+            d->options[d->option_count - 1].info_form_id = pl->info_form_id;
+        }
+        injected++;
     }
 }
 
@@ -427,7 +486,7 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
             add_opt_ex(d, "Tell me about Goodsprings & any spare medical gear.",
                        "Quiet mining town - though Powder Gangers have been eyeing Prospector Saloon lately. Anything else you need before heading out?",
                        0, 0, 0, 13, 0, 2, 0);
-            inject_retail_speaker_line(d, a->name);
+            inject_retail_speaker_line(s, d, a);
             if (d->option_count < MAX_DLG_CHOICES) {
                 add_opt(d, "Thanks Doc. I'm ready for the Mojave.", "Take care out there, Courier.", 0, 0, 1, 0, 0);
             }
@@ -1305,7 +1364,7 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
             add_opt(d, "Help a Courier out with a discount/supply?",
                     "Fair point. Take a Stimpak and a few caps on the house.", 4, 25, 0, 3, 0);
         }
-        inject_retail_speaker_line(d, a->name);
+        inject_retail_speaker_line(s, d, a);
         if (d->option_count < MAX_DLG_CHOICES) add_opt(d, "Maybe later.", "Watch yourself out in the Mojave.", 0, 0, 1, 0, 0);
         return;
     }
@@ -1334,7 +1393,7 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
                    0, 0, 0, 4, 2, 0, NOTE_CEMETERY_CLUE + 1);
         add_opt(d, "Got any supplies for the road?",
                 "Take a Stimpak and some caps, friend. Aim sharp with that 9mm!", 4, 20, 0, 3, 0);
-        inject_retail_speaker_line(d, a->name);
+        inject_retail_speaker_line(s, d, a);
         if (d->option_count < MAX_DLG_CHOICES) add_opt(d, "See you down the road, Victor.", "Happy trails, partner!", 0, 0, 1, 0, 0);
         return;
     }
@@ -1418,7 +1477,7 @@ static void populate_actor_node(EngineState *s, int actor_idx, int node_id, int 
                      "Patrolling the Mojave almost makes you wish for a nuclear winter.");
         }
     }
-    inject_retail_speaker_line(d, a->name);
+    inject_retail_speaker_line(s, d, a);
     add_opt(d, "Share any supplies for the road?",
             "Here's a Stimpak and a few caps. Stay sharp out there.", 1, 25, 0, 3, 0);
     add_opt(d, "Farewell.", "Safe travels, Courier.", 0, 0, 1, 0, 0);
@@ -1473,6 +1532,7 @@ void dialogue_select_option(EngineState *s, int choice_idx) {
         s->player_stats.hp = s->player_stats.hp_max;
         s->player_stats.rads = 0;
         fnv_heal_all_limbs(&s->player_stats);
+        chem_clear_addictions(s);
         audio_play_sfx(SFX_STIMPAK);
         quest_on_story_beat(s, STORY_TALKED_DOC);
         snprintf(d->subtitle, sizeof(d->subtitle), "%.235s", opt.response);

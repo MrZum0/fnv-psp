@@ -62,6 +62,12 @@ jobs:
           gcc $CFLAGS $INCS tests/test_v22_gfx_retail.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/t_v22_gfx && /tmp/t_v22_gfx
           gcc $CFLAGS $INCS tests/test_v22_ui_sprites.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/t_v22_ui && /tmp/t_v22_ui
           gcc $CFLAGS $INCS tests/test_v22_review_fixes.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v22_rev && /tmp/t_v22_rev
+          gcc $CFLAGS $INCS tests/test_v23_formats.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/t_v23_fmt && /tmp/t_v23_fmt
+          gcc $CFLAGS $INCS tests/test_v23_pipeline_esm.c pipeline_core/esm_tool.c pipeline_core/tex_tool.c -lz -lm -o /tmp/t_v23_esm && /tmp/t_v23_esm
+          gcc $CFLAGS $INCS tests/test_v23_hw_gfx.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/t_v23_hw && /tmp/t_v23_hw
+          gcc $CFLAGS $INCS tests/test_v23_loot_chems_mines.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_lcm && /tmp/t_v23_lcm
+          gcc $CFLAGS $INCS tests/test_v23_combat_comp_ctda.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_ccc && /tmp/t_v23_ccc
+          gcc $CFLAGS $INCS tests/test_v23_review_fixes.c $ENG_SRCS pipeline_core/esm_tool.c pipeline_core/tex_tool.c $RS_LIB -lz -lm -lpthread -ldl -o /tmp/t_v23_rev && /tmp/t_v23_rev
           gcc $CFLAGS $INCS tests/test_engine_and_pipeline.c $ENG_SRCS $RS_LIB -lm -lpthread -ldl -o /tmp/test_fnv_linux && /tmp/test_fnv_linux
           python3 tests/test_v22_exporter_and_builders.py
           python3 -m py_compile desktop_builder/fnv_psp_builder.py scripts/psp_image_export.py scripts/make_controls_guide_pdf.py

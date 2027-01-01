@@ -18,13 +18,13 @@ extern "C" {
  *  - V.A.T.S. AP & Hit-Chance, DT/DR with New Vegas 20% minimum damage floor
  */
 
-#define FNV_MAX_INVENTORY 28
-#define FNV_FACTION_COUNT 7
-#define FNV_PERK_COUNT    16
+#define FNV_MAX_INVENTORY 96
+#define FNV_FACTION_COUNT 12
+#define FNV_PERK_COUNT    48
 #define FNV_IMPLANT_COUNT 9
 #define FNV_TRAIT_COUNT   8
 #define FNV_SKILL_COUNT   13
-#define FNV_ARMOR_COUNT   12
+#define FNV_ARMOR_COUNT   28
 #define FNV_HELM_COUNT    5
 
 /* 3-Slot Weapon Modification Bitmask (v0.13.0) */
@@ -68,8 +68,33 @@ typedef enum FnvFactionId {
     FNV_FAC_LEGION        = 3,
     FNV_FAC_STRIP         = 4,
     FNV_FAC_BOOMERS       = 5,
-    FNV_FAC_KHANS         = 6
+    FNV_FAC_KHANS         = 6,
+    FNV_FAC_BROTHERHOOD   = 7,
+    FNV_FAC_FOLLOWERS     = 8,
+    FNV_FAC_FREESIDE      = 9,
+    FNV_FAC_NOVAC         = 10,
+    FNV_FAC_WHITE_GLOVE   = 11
 } FnvFactionId;
+
+typedef enum FnvChemId {
+    CHEM_JET         = 0,
+    CHEM_TURBO       = 1,
+    CHEM_PSYCHO      = 2,
+    CHEM_BUFFOUT     = 3,
+    CHEM_MEDX        = 4,
+    CHEM_MENTATS     = 5,
+    CHEM_STEALTH_BOY = 6,
+    CHEM_HYDRA       = 7,
+    CHEM_FIXER       = 8,
+    CHEM_COUNT       = 9
+} FnvChemId;
+
+typedef enum FnvMineKind {
+    MINE_FRAG       = 0,
+    MINE_PULSE      = 1,
+    MINE_BOTTLECAP  = 2,
+    MINE_KIND_COUNT = 3
+} FnvMineKind;
 
 typedef enum FnvPerkId {
     FNV_PERK_TOUGHNESS            = 0,  /* +3 DT */
@@ -84,10 +109,43 @@ typedef enum FnvPerkId {
     FNV_PERK_GRIM_REAPERS_SPRINT  = 9,  /* +20 AP restored on every V.A.T.S. kill */
     FNV_PERK_BETTER_CRITICALS     = 10, /* +50% Critical Hit damage */
     FNV_PERK_ADAMANTIUM_SKELETON  = 11, /* -50% incoming limb damage */
-    FNV_PERK_CHEMIST              = 12, /* +100% Stimpak / Hardcore chem effectiveness */
+    FNV_PERK_CHEMIST              = 12, /* +100% Stimpak / Hardcore chem duration & effectiveness */
     FNV_PERK_RAD_CHILD            = 13, /* Passive HP regeneration when irradiated (RAD >= 200) */
     FNV_PERK_SILENT_RUNNING       = 14, /* Full movement speed while sneaking & harder to spot */
-    FNV_PERK_POWER_ARMOR_TRAINING = 15  /* Unlocks full T-45d / Remnants Power Armor (+4 DT, +2 STR) */
+    FNV_PERK_POWER_ARMOR_TRAINING = 15, /* Unlocks full T-45d / T-51b / Remnants Power Armor (+4 DT) */
+    /* v0.23.0: 32 New Canonical Fallout: New Vegas Perks (total 48, 64-bit perk_mask) */
+    FNV_PERK_SNIPER               = 16, /* +25% V.A.T.S. headshot accuracy */
+    FNV_PERK_FINESSE              = 17, /* +5% Critical Chance */
+    FNV_PERK_GUNSLINGER           = 18, /* +25% V.A.T.S. accuracy with one-handed pistols/revolvers */
+    FNV_PERK_SHOTGUN_SURGEON      = 19, /* Shotguns ignore 10 DT and deal +15% damage */
+    FNV_PERK_COWBOY               = 20, /* +25% damage with revolvers, lever-actions, dynamite & knives */
+    FNV_PERK_GRUNT                = 21, /* +25% damage with military rifles, 9mm/45 pistols & frags */
+    FNV_PERK_LASER_COMMANDER      = 22, /* +15% damage & +10% crit chance with laser weapons */
+    FNV_PERK_PLASMA_SPAZ          = 23, /* -20% V.A.T.S. AP cost with plasma weapons */
+    FNV_PERK_DEMOLITION_EXPERT    = 24, /* +20% damage with explosives, grenades & landmines */
+    FNV_PERK_HIT_THE_DECK         = 25, /* +25 DT against explosive blasts */
+    FNV_PERK_SUPER_SLAM           = 26, /* Melee & unarmed hits can stagger/knock down enemies */
+    FNV_PERK_PIERCING_STRIKE      = 27, /* Melee & unarmed attacks negate 15 DT (+15% dmg) */
+    FNV_PERK_UNSTOPPABLE_FORCE    = 28, /* +20% melee & unarmed damage through blocks */
+    FNV_PERK_SLAYER               = 29, /* +30% melee & unarmed attack speed */
+    FNV_PERK_STRONG_BACK          = 30, /* +50 lb maximum carry weight */
+    FNV_PERK_PACK_RAT             = 31, /* Items weighing <= 2 lb weigh half as much */
+    FNV_PERK_LONG_HAUL            = 32, /* Fast travel allowed even while overencumbered */
+    FNV_PERK_SCROUNGER            = 33, /* Find extra ammunition inside containers */
+    FNV_PERK_FORTUNE_FINDER       = 34, /* Find extra Bottle Caps inside containers */
+    FNV_PERK_NERD_RAGE            = 35, /* +15 DT and +20% damage when HP <= 20% */
+    FNV_PERK_LIFE_GIVER           = 36, /* +30 permanent Max HP */
+    FNV_PERK_TOUGHNESS_2          = 37, /* +3 additional Damage Threshold (DT) */
+    FNV_PERK_ACTION_BOY_2         = 38, /* +15 additional Max Action Points */
+    FNV_PERK_MATH_WRATH           = 39, /* -10% V.A.T.S. Action Point cost for all weapons */
+    FNV_PERK_CONCENTRATED_FIRE    = 40, /* +5% V.A.T.S. accuracy bonus on follow-up shots */
+    FNV_PERK_CENTER_OF_MASS       = 41, /* +15% V.A.T.S. torso & limb damage */
+    FNV_PERK_MELTDOWN             = 42, /* Energy weapon kills emit a plasma corona blast */
+    FNV_PERK_LIVING_ANATOMY       = 43, /* +5% all weapon damage & reveals target DT */
+    FNV_PERK_ANIMAL_FRIEND        = 44, /* Wasteland wildlife becomes less aggressive */
+    FNV_PERK_ROBOTICS_EXPERT      = 45, /* +25% damage vs Securitrons & robots */
+    FNV_PERK_LIGHT_TOUCH          = 46, /* +5% crit chance & +2 DT in light armor (<=15 lb) */
+    FNV_PERK_TERRIFYING_PRESENCE  = 47  /* Unlocks intimidating dialogue options & CTDA checks */
 } FnvPerkId;
 
 /* New Vegas Medical Clinic (Dr. Usanagi) 9 Canonical Implants (capped by Endurance!) */
@@ -169,7 +227,7 @@ typedef struct FnvActorStats {
     uint8_t       chargen_done;       /* 1 after Doc Mitchell Vigor Tester / CharGen */
     uint32_t      owned_armor_mask;
     uint32_t      owned_helm_mask;
-    uint32_t      perk_mask;          /* bitmask of FnvPerkId (16 perks) */
+    uint64_t      perk_mask;          /* 64-bit bitmask of FnvPerkId (48 canonical perks) */
     uint32_t      trait_mask;         /* bitmask of FnvTraitId (max 2 active) */
     uint32_t      tag_skill_mask;     /* bitmask of 3 tagged skills (+15 each) */
     uint16_t      implant_mask;       /* bitmask of FnvImplantId (0..8 Dr. Usanagi Clinic Implants) */
@@ -246,6 +304,8 @@ typedef struct FnvQuestState {
 
 /* Portable game-logic functions */
 const char *fnv_bridge_backend_name(void);
+int         fnv_str_contains_ci(const char *hay, const char *needle);
+int32_t     fnv_calc_crit_chance(const FnvActorStats *attacker, const FnvWeaponDef *weapon);
 int32_t     fnv_calc_max_ap(const FnvActorStats *actor);
 int32_t     fnv_calc_max_hp(const FnvActorStats *actor);
 int32_t     fnv_calc_effective_dt(const FnvActorStats *actor);

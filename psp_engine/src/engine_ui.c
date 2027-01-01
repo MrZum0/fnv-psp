@@ -721,10 +721,42 @@ static void draw_companion_wheel_overlay(const EngineState *s, uint32_t acc, uin
     snprintf(buf, sizeof(buf), "COMPANION WHEEL: %s  (HP %d/%d)",
              companion_name(id), (int)c->hp, (int)c->hp_max);
     hud_text(38, 30, 1, acc, buf);
-    snprintf(buf, sizeof(buf), "PERK: %.28s  WPN: %.14s",
-             companion_perk_name(id), companion_weapon_name(id));
+    snprintf(buf, sizeof(buf), "PERK: %.24s  DT:%d DMG:%d",
+             companion_perk_name(id), (int)c->dt, (int)c->base_dmg);
     hud_text(38, 41, 1, 0xFFE2DCD0u, buf);
     hud_rect(36, 52, 408, 1, dim);
+
+    if (w->trade_mode) {
+        /* [L] Trade Gear split-pane: Courier Inventory <-> Companion Pack */
+        hud_text(40, 58, 1, w->trade_side == 0 ? 0xFFFFFFFFu : dim, "COURIER PACK (GIVE ->)");
+        hud_text(252, 58, 1, w->trade_side == 1 ? 0xFFFFFFFFu : dim, "COMPANION GEAR (<- TAKE)");
+        hud_rect(244, 56, 1, 144, dim);
+
+        int c_start = (w->trade_side == 0 && w->trade_cursor >= 7) ? (w->trade_cursor - 6) : 0;
+        for (int row = 0; row < 8 && (c_start + row) < s->inventory.count; row++) {
+            int idx = c_start + row;
+            int y = 72 + row * 15;
+            int sel = (w->trade_side == 0 && w->trade_cursor == idx);
+            if (sel) hud_rect(38, y - 2, 200, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+            snprintf(buf, sizeof(buf), "%c %.18s x%d", sel ? '>' : ' ',
+                     s->inventory.items[idx].name, (int)s->inventory.items[idx].quantity);
+            hud_text(40, y, 1, sel ? 0xFFFFFFFFu : acc, buf);
+        }
+        int g_start = (w->trade_side == 1 && w->trade_cursor >= 7) ? (w->trade_cursor - 6) : 0;
+        for (int row = 0; row < 8 && (g_start + row) < c->gear_count; row++) {
+            int idx = g_start + row;
+            int y = 72 + row * 15;
+            int sel = (w->trade_side == 1 && w->trade_cursor == idx);
+            if (sel) hud_rect(250, y - 2, 194, 12, (acc & 0x00FFFFFFu) | 0x45000000u);
+            snprintf(buf, sizeof(buf), "%c %.18s x%d", sel ? '>' : ' ',
+                     c->gear[idx].name, (int)c->gear[idx].quantity);
+            hud_text(252, y, 1, sel ? 0xFFFFFFFFu : 0xFFE2DCD0u, buf);
+        }
+        if (c->gear_count == 0) hud_text(252, 74, 1, dim, "(EMPTY - GIVE ARMOR/WEAPONS)");
+        hud_text(38, 208, 1, 0xFFFFFFFFu, w->status_msg);
+        hud_text(38, 224, 1, acc, "[L/R] SIDE  [UP/DN] ITEM  [ACT/R] TRANSFER  [L] WHEEL");
+        return;
+    }
 
     const char *labels[8] = {
         c->waiting ? "FOLLOW ME" : "WAIT HERE",
@@ -762,7 +794,7 @@ static void draw_companion_wheel_overlay(const EngineState *s, uint32_t acc, uin
     }
 
     hud_text(38, 208, 1, 0xFFFFFFFFu, w->status_msg);
-    hud_text(38, 224, 1, acc, "[UP/DN/L/R] SLICE  [ACT/R] EXEC  [TRI] PARTNER  [RLD] EXIT");
+    hud_text(38, 224, 1, acc, "[UP/DN] SLICE  [ACT] EXEC  [L] TRADE  [TRI] PARTNER  [RLD] EXIT");
 }
 
 static const char *card_rank_str(uint8_t r) {
@@ -916,10 +948,13 @@ static void draw_levelup_overlay(const EngineState *s, uint32_t acc, uint32_t di
         }
         hud_text(50, 214, 1, acc, "[UP/DN] SKILL (13)   [R/ACT] ASSIGN   [L] LATER");
     } else {
-        snprintf(buf, sizeof(buf), "CHOOSE A PERK (%u PICK)", (unsigned)s->player_stats.pending_perk_picks);
+        snprintf(buf, sizeof(buf), "CHOOSE A PERK (%u PICK) [%d/%d]",
+                 (unsigned)s->player_stats.pending_perk_picks, s->levelup.cursor + 1, FNV_PERK_COUNT);
         hud_text(50, 72, 1, 0xFFFFFFFFu, buf);
-        for (int i = 0; i < FNV_PERK_COUNT; i++) {
-            int y = 88 + i * 13;
+        int start_p = (s->levelup.cursor >= 7) ? (s->levelup.cursor - 6) : 0;
+        for (int row = 0; row < 8 && (start_p + row) < FNV_PERK_COUNT; row++) {
+            int i = start_p + row;
+            int y = 88 + row * 13;
             int sel = (i == s->levelup.cursor);
             int owned = fnv_has_perk(&s->player_stats, (FnvPerkId)i);
             if (sel) hud_rect(46, y - 2, 388, 11, (acc & 0x00FFFFFFu) | 0x45000000u);
@@ -928,7 +963,7 @@ static void draw_levelup_overlay(const EngineState *s, uint32_t acc, uint32_t di
             hud_text(52, y, 1, owned ? 0xFF888888u : (sel ? 0xFFFFFFFFu : acc), buf);
         }
         hud_text(50, 200, 1, 0xFFFFFFFFu, fnv_perk_desc((FnvPerkId)s->levelup.cursor));
-        hud_text(50, 214, 1, acc, "[UP/DN] PERK   [R/ACT] SELECT");
+        hud_text(50, 214, 1, acc, "[UP/DN] PERK (48)   [R/ACT] SELECT");
     }
 }
 
@@ -1092,8 +1127,8 @@ void engine_ui_draw_hud(const EngineState *s) {
         audio_get_status(ast, sizeof(ast));
         unsigned edram_used_kb  = (unsigned)(engine_gfx_get_vram_used_bytes() / 1024u);
         unsigned edram_total_kb = (unsigned)(engine_gfx_get_vram_total_bytes() / 1024u);
-        hud_rect(236, 32, 234, 96, 0xD40A0805u);
-        hud_frame(236, 32, 234, 96, acc);
+        hud_rect(236, 32, 234, 108, 0xD40A0805u);
+        hud_frame(236, 32, 234, 108, acc);
         snprintf(buf, sizeof(buf), "%s %s", s->cfg_clock_222 ? "222MHz" : "333MHz", me_get_mode_label());
         hud_text(242, 37, 1, acc, buf);
         unsigned cur_d = (unsigned)((s->perf_frame_us_cur + 50u) / 100u);
@@ -1107,19 +1142,39 @@ void engine_ui_draw_hud(const EngineState *s) {
                  (unsigned)s->perf_props_visible, (unsigned)s->perf_props_total,
                  (unsigned)s->perf_culled_props, (int)s->stream_plan.primary_hub + 1);
         hud_text(242, 59, 1, 0xFFD8E4D8u, buf);
+        snprintf(buf, sizeof(buf), "HW-SKIN:%u LIGH:%d LOD:%d VFPU4-7",
+                 (unsigned)s->perf_hw_skinned_draws, s->cell_light_count, s->lod_chunk_count);
+        hud_text(242, 70, 1, 0xFF88FFCCu, buf);
         snprintf(buf, sizeof(buf), "EDRAM:%u/%uKB  DBL-BUF", edram_used_kb, edram_total_kb);
-        hud_text(242, 70, 1, (edram_total_kb >= 4000u) ? 0xFF55FF88u : 0xFFE2D8C8u, buf);
+        hud_text(242, 81, 1, (edram_total_kb >= 4000u) ? 0xFF55FF88u : 0xFFE2D8C8u, buf);
         snprintf(buf, sizeof(buf), "%.38s", ast);
-        hud_text(242, 81, 1, acc, buf);
+        hud_text(242, 92, 1, acc, buf);
         snprintf(buf, sizeof(buf), "MRK:%u DRS:%u ME-JOBS:%u",
                  (unsigned)s->retail_marker_count, (unsigned)s->retail_door_count,
                  (unsigned)me_get_jobs_completed());
-        hud_text(242, 92, 1, 0xFFD8D8D8u, buf);
-        hud_text(242, 104, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
+        hud_text(242, 103, 1, 0xFFD8D8D8u, buf);
+        hud_text(242, 115, 1, dim, "[L+R+SELECT] HIDE PERF MONITOR");
     }
 
-    /* Right-aligned Faction Disguise Badge (NEVER clips past x=480!) + Non-overlapping Top-Left Chip */
+    /* Right-aligned Faction Disguise Badge (NEVER clips past x=480!) + Active Chem Timer Strip */
     if (!modal_open) {
+        if (!s->perf_monitor) {
+            char cstrip[96] = "";
+            for (int ci = 0; ci < CHEM_COUNT; ci++) {
+                if (s->active_chems[ci].active && s->active_chems[ci].remaining_sec > 0.0f) {
+                    char tag[24];
+                    snprintf(tag, sizeof(tag), "%s:%dS ", chem_name((FnvChemId)ci),
+                             (int)(s->active_chems[ci].remaining_sec + 0.5f));
+                    if (strlen(cstrip) + strlen(tag) < sizeof(cstrip) - 1u) strcat(cstrip, tag);
+                }
+            }
+            if (s->chem_addiction_mask && s->fixer_timer <= 0.0f && strlen(cstrip) + 12u < sizeof(cstrip)) {
+                strcat(cstrip, "[ADDICTED]");
+            }
+            if (cstrip[0]) {
+                hud_text_shadow(12, 42, 1, 0xFF66EEFFu, cstrip);
+            }
+        }
         int dis_fac = crime_active_disguise_faction(s);
         if (dis_fac >= 0 && !s->perf_monitor) {
             snprintf(buf, sizeof(buf), "[DISGUISED: %.15s]", fnv_faction_name((FnvFactionId)dis_fac));
@@ -1300,9 +1355,11 @@ void engine_ui_draw_hud(const EngineState *s) {
         }
 
         hud_rect(22, 175, 436, 1, dim);
-        for (int i = 0; i < d->option_count; i++) {
+        int d_start = (d->selected >= 5) ? (d->selected - 4) : 0;
+        for (int row = 0; row < 5 && (d_start + row) < d->option_count; row++) {
+            int i = d_start + row;
             const DlgOptionRam *opt = &d->options[i];
-            int oy = 181 + i * 16;
+            int oy = 181 + row * 16;
             int sel = (i == d->selected);
             if (sel) hud_rect(22, oy - 3, 436, 13, (acc & 0x00FFFFFFu) | 0x45000000u);
             if (opt->skill_id > 0 && opt->skill_req > 0) {
@@ -1422,11 +1479,11 @@ void engine_ui_draw_hud(const EngineState *s) {
                 }
                 hud_text(44, 138, 1, acc, "ACTIVE PERKS:");
                 int px = 44, py = 152, shown = 0;
-                for (int pi = 0; pi < FNV_PERK_COUNT; pi++) {
+                for (int pi = 0; pi < FNV_PERK_COUNT && shown < 9; pi++) {
                     if (fnv_has_perk(&s->player_stats, (FnvPerkId)pi)) {
                         hud_text(px, py, 1, 0xFFFFFFFFu, fnv_perk_name((FnvPerkId)pi));
-                        px += 116; shown++;
-                        if (shown == 3) { px = 44; py += 12; }
+                        px += 126; shown++;
+                        if ((shown % 3) == 0) { px = 44; py += 11; }
                     }
                 }
                 if (shown == 0) hud_text(44, 152, 1, dim, "NONE YET (LEVEL UP TO SELECT PERKS)");
@@ -1442,20 +1499,25 @@ void engine_ui_draw_hud(const EngineState *s) {
                      (int)(s->inventory.carry_weight + 0.5f),
                      (int)(s->inventory.max_carry_weight + 0.5f));
             hud_text(44, 54, 1, acc, buf);
-            snprintf(buf, sizeof(buf), "ARM: %.18s (DT+%d)  HLM: %.14s",
-                     ar->name, (int)ar->dt, hl->name);
+            snprintf(buf, sizeof(buf), "ARM:%.14s(DT+%d) HLM:%.10s [%d/96]",
+                     ar->name, (int)ar->dt, hl->name, (int)s->inventory.count);
             hud_text(44, 67, 1, 0xFFFFFFFFu, buf);
             hud_rect(42, 78, 396, 1, dim);
-            int max_show = s->inventory.count < 7 ? s->inventory.count : 7;
-            for (int ii = 0; ii < max_show; ii++) {
+            int cur_i = (s->pipboy_cursor >= 0 && s->pipboy_cursor < s->inventory.count) ? s->pipboy_cursor : 0;
+            int start_i = (cur_i >= 6) ? (cur_i - 5) : 0;
+            for (int row = 0; row < 7 && (start_i + row) < s->inventory.count; row++) {
+                int ii = start_i + row;
+                int y = 84 + row * 13;
+                int sel = (ii == cur_i);
+                if (sel) hud_rect(42, y - 2, 396, 11, (acc & 0x00FFFFFFu) | 0x45000000u);
                 int w10 = (int)(s->inventory.items[ii].weight * (float)s->inventory.items[ii].quantity * 10.0f + 0.5f);
                 if (w10 < 0) w10 = 0;
-                snprintf(buf, sizeof(buf), "%-22.22s X%2d  (%d.%d LB)",
-                         s->inventory.items[ii].name, (int)s->inventory.items[ii].quantity,
+                snprintf(buf, sizeof(buf), "%c %-22.22s X%2d  (%d.%d LB)",
+                         sel ? '>' : ' ', s->inventory.items[ii].name, (int)s->inventory.items[ii].quantity,
                          w10 / 10, w10 % 10);
-                hud_text(44, 84 + ii * 13, 1, 0xFFE8E2D8u, buf);
+                hud_text(44, y, 1, sel ? 0xFFFFFFFFu : 0xFFE8E2D8u, buf);
             }
-            hud_text(42, 180, 1, acc, "[UP]STIM [DN]WPN [TRI]MOD [L]ARM [CR]HLM [RLD]REP");
+            hud_text(42, 180, 1, acc, "[UP/DN]SEL [ACT]USE/EQP [L]ARM [TRI]MOD [RLD]REP");
         } else if (s->pipboy_tab == 2) {
             if (s->pipboy_data_subtab == 0) {
                 /* Authentic Fallout: New Vegas Split-Pane Multi-Objective Quest Log! */

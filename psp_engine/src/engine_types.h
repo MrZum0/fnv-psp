@@ -15,14 +15,14 @@
 #define MAX_TRACERS       16
 #define MAX_GRENADES      4
 #define MAX_VATS_QUEUE    6
-#define MAX_LOADED_QUESTS 32
-#define MAX_WEAPONS       16
+#define MAX_LOADED_QUESTS 64
+#define MAX_WEAPONS       48
 #define MAX_LOADED_MODELS 192
 #define MAX_CELL_REFS     512
 #define MAX_ASSET_MAP     512
 #define MAX_FAST_CELLS      192
 #define MAX_RETAIL_DOORS    128
-#define MAX_DLG_CHOICES     5
+#define MAX_DLG_CHOICES     8
 #define MAX_STORY_NOTES     32
 #define MAX_VENDOR_STOCK    14
 #define MAX_ZONES           10
@@ -35,6 +35,10 @@
 #define MAX_PERSIST_PROPS   256
 #define MAX_PERSIST_UNLOCKS 128
 #define MAX_CELL_STACK      8
+#define MAX_CELL_LIGHTS     32
+#define MAX_LOD_CHUNKS      32
+#define MAX_MINES           16
+#define MAX_COMP_ITEMS      12
 
 #define FNV_GB_UNIT_SCALE   (1.0f / 70.0f)
 #define FNV_GB_CELL_M       (4096.0f / 70.0f) /* 58.514286m per Gamebryo exterior cell */
@@ -258,14 +262,43 @@ typedef struct CompanionMember {
     float   attack_cd;
     int     model_idx;
     ActorPose pose;
+    /* v0.23.0 Companion Inventory & Auto-Equip Sharing */
+    FnvInventoryItem gear[MAX_COMP_ITEMS];
+    int              gear_count;
+    int              equipped_armor_dt;
+    int              equipped_weap_dmg;
+    char             equipped_weap_name[28];
 } CompanionMember;
 
 typedef struct CompanionWheelState {
     int active;
     int comp_id;     /* CompanionId (0..7) */
     int slice;       /* 0..7 radial command slice */
+    int trade_mode;  /* 1 = [L] Trade Gear sub-panel open */
+    int trade_cursor;
+    int trade_side;  /* 0 = Courier -> Companion, 1 = Companion -> Courier */
     char status_msg[52];
 } CompanionWheelState;
+
+typedef struct ActiveChemEffect {
+    uint8_t chem_id;
+    uint8_t active;
+    uint16_t pad;
+    float   remaining_sec;
+    float   duration_sec;
+} ActiveChemEffect;
+
+typedef struct PlacedMine {
+    int     active;
+    uint8_t kind;        /* FnvMineKind (0=Frag, 1=Pulse, 2=Bottlecap) */
+    uint8_t armed;       /* 1 once arm_timer reaches 0 */
+    uint8_t hostile_own; /* 0 = Courier-placed, 1 = enemy-placed */
+    uint8_t pad;
+    Vec3    pos;
+    float   arm_timer;
+    float   blast_timer;
+    int     base_dmg;
+} PlacedMine;
 
 /* Playable Casino Games (Blackjack, Roulette, Slots) + 3-Lane Caravan Card Game! */
 typedef enum CasinoGameKind {
@@ -413,7 +446,8 @@ typedef struct WorldProp {
     int      model_idx;     /* -1 = sculpted procedural/textured, >=0 = loaded .pmdl */
     int      looted;
     uint32_t ref_form_id;   /* Original FalloutNV.esm REFR FormID (0 for procedural props) */
-    uint32_t persist_key;   /* Deterministic FNV-1a or FormID key for RAM & Save v11 persistence */
+    uint32_t base_form_id;  /* Original FalloutNV.esm base STAT/CONT/DOOR FormID */
+    uint32_t persist_key;   /* Deterministic FNV-1a or FormID key for RAM & Save v12 persistence */
     uint32_t dest_cell_id;  /* for kind == 6 doors */
     uint32_t dest_world_id; /* XTEL destination worldspace FormID (0 for interiors) */
     Vec3     dest_pos;      /* XTEL arrival coordinates (metric) */
@@ -447,6 +481,7 @@ typedef struct ActorEntity {
     int8_t        faction_id;    /* -1=neutral/creature, else FnvFactionId for disguise system */
     float         planted_bomb_timer; /* >0 = Shady Sands Shuffle reverse-pickpocketed live explosive! */
     uint32_t      ref_form_id;        /* Original FalloutNV.esm ACHR/ACRE FormID (0 for procedural actors) */
+    uint32_t      base_form_id;       /* Original FalloutNV.esm NPC_/CREA FormID */
     uint32_t      persist_key;        /* Deterministic FNV-1a or FormID key for persistent deaths */
     int           model_idx;          /* -1 = procedural rig, >=0 = loaded character .pmdl */
     int           head_model_idx;     /* >=0 = RACE head .pmdl */
@@ -507,6 +542,7 @@ typedef struct LoadedModel {
     FnvPspVertex     *flat_verts;   /* Non-indexed flat GU_TRIANGLES stream (PSP Survival Guide: zero GU_INDEX_16BIT stalls!) */
     uint32_t          flat_vert_count;
     FnvPspSkinWeight *skin_weights; /* Per-vertex 2-bone canonical weights (NiSkinData or smooth anatomical) */
+    FnvPspHwSkinVertex *hw_skin_verts; /* v0.23.0 GE GU_WEIGHT_8BIT | GU_WEIGHTS(8) 16-byte aligned buffer */
     uint16_t         *indices;
     int               tex_slot;
     uint8_t           submesh_count;
@@ -825,6 +861,20 @@ typedef struct EngineState {
     uint32_t             perf_frame_us_cur;  /* v0.16.0: Frame-time spike telemetry (mojave-ci / FNV-NX) */
     uint32_t             perf_frame_us_max;
     uint32_t             perf_culled_props;  /* Props dropped by Rust 6-plane frustum + detailGroup */
+    uint32_t             perf_hw_skinned_draws; /* v0.23.0 GE 8-bone hardware skinned draws per frame */
+    FnvPspPointLight     cell_lights[MAX_CELL_LIGHTS]; /* Active retail ESM LIGH point lights */
+    int                  cell_light_count;
+    FnvPspLodEntry       lod_chunks[MAX_LOD_CHUNKS];   /* Active retail distant landscape LODs */
+    int                  lod_model_slots[MAX_LOD_CHUNKS]; /* Preloaded model slots (-1=unloaded, -2=missing) */
+    int                  lod_chunk_count;
+    ActiveChemEffect     active_chems[CHEM_COUNT];
+    uint32_t             chem_addiction_mask; /* Bitmask of FnvChemId addictions */
+    float                fixer_timer;         /* >0 suppresses withdrawal penalties */
+    float                sim_time_scale;      /* 1.0 normal, 0.55 Jet, 0.35 Turbo */
+    PlacedMine           mines[MAX_MINES];
+    float                muzzle_flash_timer;  /* Drives dynamic GU_LIGHT3 gunfire flash */
+    float                blast_flash_timer;   /* Drives dynamic GU_LIGHT3 grenade/mine blast flash */
+    Vec3                 blast_flash_pos;
     float                cfg_fov;            /* Runtime fnv_psp.cfg FOV (55..85, default 62) */
     uint8_t              cfg_detail_dist;    /* 0=SHORT, 1=NORMAL, 2=FAR clutter/flora detailGroup */
     uint8_t              cfg_clock_222;      /* 0=333 MHz max, 1=222 MHz PSP Survival Guide test clock */
@@ -1102,7 +1152,10 @@ int  engine_use_radaway(EngineState *s);
 int  engine_use_doctors_bag(EngineState *s);
 int  engine_repair_active_weapon(EngineState *s);
 int  engine_try_interact(EngineState *s);
+int  engine_can_fast_travel(const EngineState *s);
 int  engine_travel_to_cell(EngineState *s, int travel_idx);
+int  world_is_animal_calm(const EngineState *s, const ActorEntity *e);
+int  world_actor_is_robot(const ActorEntity *e);
 void engine_load_zone(EngineState *s, ZoneId zone);
 void engine_enter_interior_id(EngineState *s, InteriorId id, const char *interior_name);
 void engine_enter_interior(EngineState *s, const char *interior_name);
@@ -1159,6 +1212,27 @@ int  rpg_levelup_pick_perk(EngineState *s, FnvPerkId perk);
 void rpg_levelup_update(EngineState *s, const InputState *in);
 void rpg_add_faction_rep(EngineState *s, FnvFactionId fac, int fame, int infamy);
 void rpg_damage_player(EngineState *s, int raw_damage, FnvBodyPart part);
+void rpg_damage_player_explosive(EngineState *s, int raw_damage);
+int  rpg_use_or_equip_inventory_item(EngineState *s, int inv_idx);
+
+/* v0.23.0 Chems, Addiction, Stealth Boy & Proximity Landmines (engine_chems.c) */
+const char *chem_name(FnvChemId chem);
+const char *mine_name(FnvMineKind kind);
+int         chem_use(EngineState *s, FnvChemId chem);
+void        chem_step(EngineState *s, float real_dt);
+void        chem_clear_addictions(EngineState *s);
+int         chem_is_active(const EngineState *s, FnvChemId chem);
+float       chem_damage_multiplier(const EngineState *s);
+float       chem_dr_bonus(const EngineState *s);
+float       chem_carry_bonus(const EngineState *s);
+int         chem_str_bonus(const EngineState *s);
+int         chem_end_bonus(const EngineState *s);
+int         chem_per_bonus(const EngineState *s);
+int         chem_ap_bonus(const EngineState *s);
+int         chem_dt_bonus(const EngineState *s);
+int         mine_place(EngineState *s, FnvMineKind kind);
+void        mine_update(EngineState *s, float dt);
+int         mine_try_disarm(EngineState *s);
 
 /* Save / Load Game (4 Slots + Automatic Auto-Save, engine_save.c) */
 int  save_slot_exists(const char *save_path);
@@ -1213,11 +1287,21 @@ const char *media_get_active_video_path(void);
 const char *media_get_active_audio_path(void);
 
 /* Portable Retail-First 3D Renderer Resolvers (engine_gfx.c) */
+typedef struct GfxActiveLight {
+    Vec3     pos;
+    float    radius_m;
+    uint32_t color_abgr;
+    uint8_t  kind; /* 0=none, 1=Pip-Boy flashlight, 2=muzzle/blast flash, 3=retail ESM LIGH */
+    uint8_t  pad[3];
+} GfxActiveLight;
+
 int gfx_resolve_prop_submesh_tex(const EngineState *s, const WorldProp *p,
                                  const LoadedModel *m, int submesh_idx);
 int gfx_resolve_char_submesh_tex(const EngineState *s, const ActorEntity *a,
                                  int is_courier, const LoadedModel *m, int submesh_idx);
 int gfx_should_draw_interior_room_shell(const EngineState *s);
+int gfx_select_active_lights(const EngineState *s, GfxActiveLight out_lights[3]);
+int gfx_should_draw_lod_chunk(const EngineState *s, const FnvPspLodEntry *e);
 
 /* Retail Interface UI Sprites & Portable HUD Helpers (engine_assets.c / engine_ui.c) */
 void     assets_load_ui_sprites(EngineState *s);
@@ -1243,6 +1327,11 @@ int  assets_find_cell_span_disk(const EngineState *s, uint32_t cell_form_id, Fnv
 int  assets_find_exterior_cell_span(const EngineState *s, uint32_t world_form_id, int gx, int gy, FnvPspCellSpan *out_span);
 int  assets_read_cell_span_refs(const EngineState *s, const FnvPspCellSpan *span, FnvPspCellRef *out_refs, int max_refs);
 int  assets_resolve_land_tile_path(const EngineState *s, uint32_t world_form_id, int gx, int gy, char *out_path, size_t out_sz);
+int  assets_load_cell_lights_disk(EngineState *s, uint32_t world_form_id, uint32_t cell_form_id);
+int  assets_load_exterior_lights_disk(EngineState *s, uint32_t world_form_id, int gx, int gy);
+int  assets_load_lod_entries_disk(EngineState *s, uint32_t world_form_id);
+int  loot_resolve_container_disk(EngineState *s, uint32_t cont_form_id, uint32_t persist_key,
+                                 char *out_summary, size_t out_sz);
 int  assets_load_ptex_cached(EngineState *s, const char *rel_path);
 int  assets_load_pmdl_cached(EngineState *s, const char *rel_path);
 void assets_generate_anatomical_weights(LoadedModel *m);
@@ -1274,6 +1363,9 @@ void        companion_update_ai(EngineState *s, float dt);
 void        companion_teleport_near_player(EngineState *s);
 int         companion_has_perk(const EngineState *s, int comp_id);
 void        companion_advance_loyalty(EngineState *s, int id);
+int         companion_trade_give(EngineState *s, int comp_id, int inv_idx);
+int         companion_trade_take(EngineState *s, int comp_id, int gear_idx);
+void        companion_recalc_gear(EngineState *s, int comp_id);
 
 /* v0.14.0 Playable Casino Games (Blackjack/Roulette/Slots) & 3-Lane Caravan (engine_casino.c) */
 void        casino_open(EngineState *s, CasinoGameKind kind, int casino_id, const char *venue);
@@ -1341,6 +1433,8 @@ void anim_build_humanoid_bones(const LoadedModel *m, const ActorPose *pose, int 
 void anim_vfpu_skin_mesh(const FnvPspVertex *src, const FnvPspSkinWeight *weights,
                          FnvPspVertex *dst, uint32_t count,
                          const float bone_mats[FNVPSP_SKIN_BONES][16]);
+void anim_pack_ge_skin_verts(const FnvPspVertex *src, const FnvPspSkinWeight *weights,
+                             FnvPspHwSkinVertex *dst, uint32_t count);
 
 /* Quest State Machine */
 void quest_init_defaults(EngineState *s);
@@ -1353,7 +1447,9 @@ void quest_hydrate_log_entry(EngineState *s, uint32_t form_id, uint16_t is_obj, 
 int  quest_target_hub(const EngineState *s);
 int  quest_target_zone(const EngineState *s);
 
-/* Math helpers & v0.21.0 1:1 World/Hardware Hooks */
+int  world_eval_stealth_state(const EngineState *s, float move_mag);
+int  ctda_eval_conditions(const EngineState *s, const ActorEntity *speaker,
+                          const FnvPspCtdaCond *conds, int count);
 float engine_dist3(Vec3 a, Vec3 b);
 float engine_wrap_angle(float a);
 void  engine_enter_retail_interior(EngineState *s, uint32_t cell_form_id, const char *interior_name);

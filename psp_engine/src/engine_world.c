@@ -1,4 +1,5 @@
 #include "engine_types.h"
+#include "psp_vfpu_math.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -680,6 +681,7 @@ static void add_actor(EngineState *s, float ax, float az,
     e->stats.dt = dt;
     e->stats.dr = dr;
     e->stats.level = level;
+    fnv_limbs_init(&e->stats);
     e->model_idx = -1;
     e->head_model_idx = -1;
     e->hair_model_idx = -1;
@@ -1731,6 +1733,7 @@ static int spawn_retail_cell_ref(EngineState *s, const FnvPspCellRef *r, int is_
         e->active = 1;
         e->is_hostile = (r->kind == FNVPSP_REF_KIND_CREA) ? 1 : 0;
         e->ref_form_id = r->ref_form_id;
+        e->base_form_id = r->base_form_id;
         e->persist_key = r->ref_form_id ? r->ref_form_id : world_entity_key(g_build_loc_id, lbl, g_build_actor_ord++);
         snprintf(e->name, sizeof(e->name), "%.23s", lbl);
         e->pos.x = wx; e->pos.y = wy; e->pos.z = wz;
@@ -1740,6 +1743,7 @@ static int spawn_retail_cell_ref(EngineState *s, const FnvPspCellRef *r, int is_
         e->stats.hp_max = e->stats.hp;
         e->stats.dt = (r->kind == FNVPSP_REF_KIND_CREA) ? 2 : 4;
         e->stats.level = (has_am && am.stat_a > 0) ? am.stat_a : 3;
+        fnv_limbs_init(&e->stats);
         e->faction_id = -1;
         e->model_idx = -1;
         e->head_model_idx = -1;
@@ -1791,6 +1795,7 @@ static int spawn_retail_cell_ref(EngineState *s, const FnvPspCellRef *r, int is_
     p->rot_z =  r->rot[1];
     p->raw_scale = rsc;
     p->use_raw_scale = 1u;
+    p->base_form_id = r->base_form_id;
     p->model_idx = mslot;
     p->txst_tex_slot = -1;
     p->ref_form_id = r->ref_form_id;
@@ -1968,6 +1973,8 @@ static void load_retail_interior_contents(EngineState *s, uint32_t cell_form_id,
     s->cam_yaw = dst_yaw;
     s->player_yaw = dst_yaw;
     s->cam_inited = 0;
+    s->lod_chunk_count = 0;
+    assets_load_cell_lights_disk(s, 0u, cell_form_id);
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     assets_bind_character_models(s);
     companion_teleport_near_player(s);
@@ -2035,6 +2042,8 @@ void world_stream_exterior_ring(EngineState *s, int force) {
         world_stream_mojave_if_needed(s, force);
         return;
     }
+    assets_load_exterior_lights_disk(s, s->active_world_form_id, gx, gy);
+    assets_load_lod_entries_disk(s, s->active_world_form_id);
     assets_apply_cell_atmosphere(s, s->manifest.active_world, s->manifest.active_cell);
     assets_bind_character_models(s);
 }
@@ -2221,6 +2230,7 @@ void engine_init_defaults(EngineState *s) {
     memset(s, 0, sizeof(*s));
     s->running = 1;
     s->mode = MODE_TITLE;
+    s->sim_time_scale = 1.0f;
     s->player_grounded = 1;
     s->enemy_prompt_idx = -1;
     s->player_model_idx = -1;
@@ -2742,6 +2752,10 @@ int engine_try_interact(EngineState *s) {
             return 1;
         }
     }
+    /* 3b. Crouch-disarm nearby placed proximity landmine */
+    if (s->player_crouching && mine_try_disarm(s)) {
+        return 1;
+    }
     /* 4. Locked Safes (Lockpick minigame!), Owned Containers ([STEAL] Karma loss) & Crates */
     for (int i = 0; i < s->prop_count; i++) {
         WorldProp *p = &s->props[i];
@@ -2758,7 +2772,15 @@ int engine_try_interact(EngineState *s) {
             } else if (strstr(p->label, "GRAVE STASH")) {
                 story_notes_unlock(s, NOTE_CEMETERY_CLUE);
             }
-            quest_on_looted_crate(s);
+            char lsum[96] = "";
+            if (p->base_form_id != 0u &&
+                loot_resolve_container_disk(s, p->base_form_id, p->persist_key, lsum, sizeof(lsum)) > 0) {
+                audio_play_sfx(SFX_UI_TICK);
+                snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "LOOTED: %.42s", lsum);
+                s->vats.banner_timer = 1.6f;
+            } else {
+                quest_on_looted_crate(s);
+            }
             return 1;
         }
     }
@@ -2790,6 +2812,29 @@ int engine_try_interact(EngineState *s) {
         }
     }
     return 0;
+}
+
+int engine_can_fast_travel(const EngineState *s) {
+    if (!s) return 0;
+    if (fnv_has_perk(&s->player_stats, FNV_PERK_LONG_HAUL)) return 1;
+    float eff_max = s->inventory.max_carry_weight + chem_carry_bonus(s);
+    return (s->inventory.carry_weight <= eff_max) ? 1 : 0;
+}
+
+int world_is_animal_calm(const EngineState *s, const ActorEntity *e) {
+    if (!s || !e || !fnv_has_perk(&s->player_stats, FNV_PERK_ANIMAL_FRIEND)) return 0;
+    if (e->hit_flash_timer > 0.0f || e->stats.hp < e->stats.hp_max) return 0;
+    return (fnv_str_contains_ci(e->name, "GECKO") || fnv_str_contains_ci(e->name, "BIGHORNER") ||
+            fnv_str_contains_ci(e->name, "COYOTE") || fnv_str_contains_ci(e->name, "NIGHTSTALKER")) ? 1 : 0;
+}
+
+int world_actor_is_robot(const ActorEntity *e) {
+    if (!e || !e->name[0]) return 0;
+    return (fnv_str_contains_ci(e->name, "SECURITRON") || fnv_str_contains_ci(e->name, "VICTOR") ||
+            fnv_str_contains_ci(e->name, "ROBOT") || fnv_str_contains_ci(e->name, "SENTRY") ||
+            fnv_str_contains_ci(e->name, "PROTECTRON") || fnv_str_contains_ci(e->name, "GUTSY") ||
+            fnv_str_contains_ci(e->name, "TURRET") || fnv_str_contains_ci(e->name, "EYEBOT") ||
+            fnv_str_contains_ci(e->name, "ROBO-SCORP")) ? 1 : 0;
 }
 
 int engine_travel_to_cell(EngineState *s, int travel_idx) {
@@ -2953,7 +2998,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 ch.magic == FNVPSP_MAGIC_PIDX && ch.version != FNVPSP_FMT_VERSION) {
                 s->stale_v1_detected = 1;
                 snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
-                         "STALE V%u DATA - REBUILD WITH v0.22.0", (unsigned)ch.version);
+                         "STALE V%u DATA - REBUILD WITH v0.23.0", (unsigned)ch.version);
                 s->vats.banner_timer = 8.0f;
                 fclose(chk);
                 return -1;
@@ -3297,12 +3342,14 @@ void engine_free_assets(EngineState *s) {
         free(s->models[i].rest_verts);
         free(s->models[i].flat_verts);
         free(s->models[i].skin_weights);
+        free(s->models[i].hw_skin_verts);
         free(s->models[i].indices);
         s->models[i].verts = NULL;
         s->models[i].rest_verts = NULL;
         s->models[i].flat_verts = NULL;
         s->models[i].flat_vert_count = 0;
         s->models[i].skin_weights = NULL;
+        s->models[i].hw_skin_verts = NULL;
         s->models[i].indices = NULL;
         s->models[i].loaded = 0;
     }
@@ -3397,6 +3444,7 @@ static void fire_hipfire_shot(EngineState *s) {
     s->player_ammo--;
     s->fire_cooldown = fnv_calc_weapon_eff_interval(&s->weapon, &s->player_stats);
     s->player_recoil = 1.0f;
+    s->muzzle_flash_timer = 0.08f;
     float wear = fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 0.52f : 0.45f;
     if (companion_has_perk(s, COMP_RAUL)) wear *= 0.50f; /* Raul Tejada Regular Maintenance! */
     if (s->weapon.condition > 2.0f) {
@@ -3433,28 +3481,43 @@ static void fire_hipfire_shot(EngineState *s) {
         ActorEntity *e = &s->enemies[hit_idx];
         int is_sneak_crit = (s->player_crouching && s->stealth_state == 0) ? 1 : 0;
         uint8_t sk = s->player_stats.guns_skill;
-        if (strstr(s->weapon.name, "LASER") || strstr(s->weapon.name, "PLASMA")) sk = s->player_stats.energy_skill;
+        int is_energy = (s->weapon.weapon_class == FNV_WCLASS_ENERGY ||
+                         fnv_str_contains_ci(s->weapon.name, "LASER") ||
+                         fnv_str_contains_ci(s->weapon.name, "PLASMA")) ? 1 : 0;
+        if (is_energy) sk = s->player_stats.energy_skill;
         RsCombatInput ci;
         memset(&ci, 0, sizeof(ci));
-        ci.weapon_base_dmg = (float)s->weapon.base_damage * ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f);
+        ci.weapon_base_dmg = (float)s->weapon.base_damage *
+                             ((s->weapon.mod_mask & FNV_WMOD_BARREL) ? 1.20f : 1.0f) *
+                             chem_damage_multiplier(s);
         ci.weapon_cnd = s->weapon.condition;
         ci.attacker_skill = sk;
-        ci.attacker_luck = (uint8_t)(s->player_stats.special[6] +
-                                     (fnv_has_trait(&s->player_stats, FNV_TRAIT_BUILT_TO_DESTROY) ? 3 : 0) +
-                                     (companion_has_perk(s, COMP_BOONE) ? 5 : 0) +
-                                     (companion_has_perk(s, COMP_LILY) ? 4 : 0));
+        int crit_luck = fnv_calc_crit_chance(&s->player_stats, &s->weapon) +
+                        (companion_has_perk(s, COMP_BOONE) ? 5 : 0) +
+                        (companion_has_perk(s, COMP_LILY) ? 4 : 0);
+        ci.attacker_luck = (uint8_t)(crit_luck > 95 ? 95 : crit_luck);
         ci.ammo_subtype = s->ammo_subtype;
         ci.body_part = (uint8_t)FNV_PART_TORSO;
         ci.is_sneak_crit = (uint8_t)is_sneak_crit;
         ci.is_vats = 0;
-        ci.has_better_crits = fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED) ? 1 : 0;
+        ci.has_better_crits = (fnv_has_perk(&s->player_stats, FNV_PERK_BETTER_CRITICALS) ||
+                               fnv_has_perk(&s->player_stats, FNV_PERK_CONFIRMED)) ? 1 : 0;
         ci.has_bloody_mess = fnv_has_perk(&s->player_stats, FNV_PERK_BLOODY_MESS) ? 1 : 0;
         ci.target_dt = (float)fnv_calc_effective_dt(&e->stats);
+        if (fnv_has_perk(&s->player_stats, FNV_PERK_SHOTGUN_SURGEON) &&
+            fnv_str_contains_ci(s->weapon.name, "SHOTGUN")) {
+            ci.target_dt = (ci.target_dt > 10.0f) ? (ci.target_dt - 10.0f) : 0.0f;
+        }
         ci.target_dr = e->stats.dr;
         ci.crit_roll_0_99 = (uint8_t)((s->frame_count * 37 + hit_idx * 13) % 100);
         RsCombatResult cr;
         fnv_rs_calc_combat_damage(&ci, &cr);
         int dmg = cr.final_damage;
+        if (world_actor_is_robot(e) && fnv_has_perk(&s->player_stats, FNV_PERK_ROBOTICS_EXPERT)) {
+            dmg = (dmg * 125 + 50) / 100;
+        }
+        if (e->stats.limb_cnd[FNV_PART_HEAD] == 0) dmg = (dmg * 135 + 50) / 100;
+        fnv_apply_limb_damage(&e->stats, FNV_PART_TORSO, dmg / 2);
         if (cr.armor_blocked) s->armor_blocked_timer = 0.85f;
         e->stats.hp -= dmg;
         e->hit_flash_timer = 0.14f;
@@ -3471,6 +3534,19 @@ static void fire_hipfire_shot(EngineState *s) {
             e->dying = 1;
             e->death_timer = 0.0f;
             s->score_kills++;
+            if (is_energy && fnv_has_perk(&s->player_stats, FNV_PERK_MELTDOWN)) {
+                s->blast_flash_timer = 0.22f;
+                s->blast_flash_pos = e->pos;
+                for (int oi = 0; oi < s->enemy_count; oi++) {
+                    ActorEntity *oe = &s->enemies[oi];
+                    if (oi == hit_idx || !oe->active || oe->dying || oe->stats.hp <= 0) continue;
+                    if (engine_dist3(e->pos, oe->pos) <= 3.5f) {
+                        oe->stats.hp -= 35;
+                        oe->hit_flash_timer = 0.20f;
+                        if (oe->stats.hp <= 0) { oe->stats.hp = 0; oe->dying = 1; oe->death_timer = 0.0f; }
+                    }
+                }
+            }
             world_mem_mark_dead(s, e->persist_key, e->name);
             snprintf(s->vats.last_banner, sizeof(s->vats.last_banner), "%s ELIMINATED +75XP", e->name);
             s->vats.banner_timer = 1.2f;
@@ -3499,6 +3575,7 @@ static void enemy_fire_at_player(EngineState *s, ActorEntity *e) {
     audio_play_sfx(SFX_GUNSHOT);
     /* Higher difficulty & enemy level make Mojave gunfights genuinely tactical & dangerous! */
     int hit_mod = (s->player_stats.difficulty >= 1) ? 2 : 3;
+    if (fnv_has_crippled_arm(&e->stats)) hit_mod *= 2; /* Crippled enemy arm halves weapon accuracy! */
     int hit = (((s->frame_count + e->stats.level) % hit_mod) == 0);
     if (!hit) { to.x += 0.75f; to.y += 0.22f; }
     else {
@@ -3517,6 +3594,89 @@ static void enemy_fire_at_player(EngineState *s, ActorEntity *e) {
             break;
         }
     }
+}
+
+/*
+ * v0.23.0 True Light/Noise Stealth Evaluator:
+ * Factors solar hour, active nearby retail ESM LIGH illumination, Pip-Boy flashlight,
+ * movement noise (zeroed by Silent Running), silencer barrel mod, Sneak skill,
+ * Stealth Boy cloak (+75), and hostile distance + facing cone!
+ */
+int world_eval_stealth_state(const EngineState *s, float move_mag) {
+    if (!s) return 0;
+    float light_score = 0.0f;
+    if (s->in_interior) {
+        light_score = 22.0f;
+    } else if (s->game_hour >= 8.0f && s->game_hour <= 18.0f) {
+        light_score = 44.0f;
+    } else if ((s->game_hour >= 6.0f && s->game_hour < 8.0f) ||
+               (s->game_hour > 18.0f && s->game_hour <= 20.5f)) {
+        light_score = 22.0f;
+    } else {
+        light_score = 4.0f; /* Night darkness */
+    }
+
+    int nl = s->cell_light_count;
+    if (nl > MAX_CELL_LIGHTS) nl = MAX_CELL_LIGHTS;
+    for (int i = 0; i < nl; i++) {
+        const FnvPspPointLight *pl = &s->cell_lights[i];
+        if ((pl->flags & FNVPSP_LIGHT_NEGATIVE) != 0u || pl->radius_m < 1.0f) continue;
+        float dx = pl->pos[0] - s->player_pos.x;
+        float dy = pl->pos[1] - (s->player_pos.y + 1.0f);
+        float dz = pl->pos[2] - s->player_pos.z;
+        float d = fnv_vfpu_sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d < pl->radius_m) {
+            float fade = (pl->fade_q8 > 0u) ? ((float)pl->fade_q8 / 256.0f) : 1.0f;
+            light_score += (1.0f - d / pl->radius_m) * fade * 55.0f;
+        }
+    }
+    if (s->flashlight_on) light_score += 42.0f;
+
+    float noise_score = 0.0f;
+    if (move_mag > 0.05f) {
+        if (s->player_crouching) {
+            noise_score += fnv_has_perk(&s->player_stats, FNV_PERK_SILENT_RUNNING) ? 0.0f : (move_mag * 16.0f);
+        } else {
+            noise_score += move_mag * 36.0f;
+        }
+    }
+    if (s->muzzle_flash_timer > 0.0f && (s->weapon.mod_mask & FNV_WMOD_BARREL) == 0u) {
+        noise_score += 32.0f;
+    }
+
+    float conceal = s->player_crouching
+        ? (22.0f + (float)s->player_stats.sneak_skill * 0.58f)
+        : ((float)s->player_stats.sneak_skill * 0.15f);
+    int cloak = chem_is_active(s, CHEM_STEALTH_BOY);
+    if (cloak) conceal += 75.0f;
+
+    int best_state = 0;
+    for (int i = 0; i < s->enemy_count; i++) {
+        const ActorEntity *e = &s->enemies[i];
+        if (!e->active || e->dying || !e->is_hostile || e->stats.hp <= 0) continue;
+        float dx = s->player_pos.x - e->pos.x;
+        float dz = s->player_pos.z - e->pos.z;
+        float d = fnv_vfpu_sqrtf(dx * dx + dz * dz);
+        if (d > 34.0f) continue;
+
+        float facing_mod = 0.0f;
+        if (d > 0.1f) {
+            float es = 0.0f, ec = 1.0f;
+            fnv_vfpu_sincosf(e->yaw, &es, &ec);
+            float dot = (es * dx + (-ec) * dz) / d;
+            if (dot > 0.25f) facing_mod = 16.0f;
+            else if (dot < -0.25f) facing_mod = -14.0f;
+        }
+
+        float detect = light_score + noise_score + facing_mod + (26.0f - d) * 2.1f - conceal;
+        if ((d < 2.8f && !cloak) || detect >= 48.0f) {
+            return 2; /* DANGER */
+        }
+        if (detect >= 16.0f && best_state < 1) {
+            best_state = 1; /* CAUTION */
+        }
+    }
+    return best_state;
 }
 
 void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
@@ -3713,13 +3873,24 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             }
             if (in->swap_weapon_pressed) { s->pipboy_open = 0; companion_wheel_open_active(s); }
         } else if (s->pipboy_tab == 1) {
-            if (in->stimpak_pressed || in->part_prev) engine_use_stimpak(s);
-            if (in->part_next) engine_swap_weapon(s);
+            if (in->stimpak_pressed) engine_use_stimpak(s);
+            if (in->part_next && s->inventory.count > 0) {
+                s->pipboy_cursor = (s->pipboy_cursor + 1) % s->inventory.count;
+                audio_play_sfx(SFX_UI_TICK);
+            }
+            if (in->part_prev && s->inventory.count > 0) {
+                s->pipboy_cursor = (s->pipboy_cursor + s->inventory.count - 1) % s->inventory.count;
+                audio_play_sfx(SFX_UI_TICK);
+            }
             if (in->swap_weapon_pressed) engine_attach_next_weapon_mod(s);
             if (in->vats_pressed) engine_cycle_armor(s);
             if (in->crouch_toggled) engine_cycle_helm(s);
             if (in->reload_pressed) engine_repair_active_weapon(s);
-            if (in->interact_pressed || in->fire_pressed) engine_consume_food_water(s);
+            if (in->interact_pressed || in->fire_pressed) {
+                if (!rpg_use_or_equip_inventory_item(s, s->pipboy_cursor)) {
+                    engine_consume_food_water(s);
+                }
+            }
         } else if (s->pipboy_tab == 2) {
             if (in->vats_pressed || in->swap_weapon_pressed) {
                 s->pipboy_data_subtab = 1 - s->pipboy_data_subtab;
@@ -3740,7 +3911,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         } else if (s->pipboy_tab == 3) {
             if (in->part_next && s->travel_cell_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + 1) % s->travel_cell_count; audio_play_sfx(SFX_UI_TICK); }
             if (in->part_prev && s->travel_cell_count > 0) { s->pipboy_cursor = (s->pipboy_cursor + s->travel_cell_count - 1) % s->travel_cell_count; audio_play_sfx(SFX_UI_TICK); }
-            if (in->interact_pressed || in->fire_pressed) engine_travel_to_cell(s, s->pipboy_cursor);
+            if (in->interact_pressed || in->fire_pressed) {
+                if (!engine_can_fast_travel(s)) {
+                    snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
+                             "OVERENCUMBERED (NEED LONG HAUL PERK)");
+                    s->vats.banner_timer = 1.6f;
+                } else {
+                    engine_travel_to_cell(s, s->pipboy_cursor);
+                }
+            }
         } else if (s->pipboy_tab == 4) {
             if (in->part_next || in->fire_pressed || in->interact_pressed) {
                 s->radio_station = (s->radio_station + 1) % 6;
@@ -3859,7 +4038,11 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     }
 
     engine_vats_update(s, dt);
-    engine_update_grenades(s, dt);
+    /* v0.23.0: Tick chems at REAL unscaled dt; scale combat projectiles/mines/AI by sim_time_scale! */
+    chem_step(s, dt);
+    float combat_dt = dt * ((s->sim_time_scale >= 0.1f && s->sim_time_scale <= 2.0f) ? s->sim_time_scale : 1.0f);
+    engine_update_grenades(s, combat_dt);
+    mine_update(s, combat_dt);
     companion_update_ai(s, dt);
 
     int interacted = 0;
@@ -3883,11 +4066,13 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     float speed = (s->player_crouching && !fnv_has_perk(&s->player_stats, FNV_PERK_SILENT_RUNNING)) ? 3.5f : 7.2f;
     if (s->player_swimming) speed *= 0.62f;
     if (fnv_has_crippled_leg(&s->player_stats)) speed *= 0.62f;
-    float fwd_x = sinf(s->cam_yaw), fwd_z = -cosf(s->cam_yaw);
-    float rgt_x = cosf(s->cam_yaw), rgt_z = sinf(s->cam_yaw);
+    float cy_s = 0.0f, cy_c = 1.0f;
+    fnv_vfpu_sincosf(s->cam_yaw, &cy_s, &cy_c);
+    float fwd_x = cy_s, fwd_z = -cy_c;
+    float rgt_x = cy_c, rgt_z = cy_s;
     float mx = rgt_x * in->move_x + fwd_x * in->move_y;
     float mz = rgt_z * in->move_x + fwd_z * in->move_y;
-    float mag = sqrtf(mx * mx + mz * mz);
+    float mag = fnv_vfpu_sqrtf(mx * mx + mz * mz);
     if (mag > 0.05f) {
         if (mag > 1.0f) { mx /= mag; mz /= mag; }
         s->player_pos.x += mx * speed * dt;
@@ -3943,6 +4128,8 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
     }
 
     if (s->fire_cooldown > 0.0f) s->fire_cooldown -= dt;
+    if (s->muzzle_flash_timer > 0.0f) { s->muzzle_flash_timer -= dt; if (s->muzzle_flash_timer < 0.0f) s->muzzle_flash_timer = 0.0f; }
+    if (s->blast_flash_timer > 0.0f) { s->blast_flash_timer -= dt; if (s->blast_flash_timer < 0.0f) s->blast_flash_timer = 0.0f; }
     if (s->player_recoil > 0.0f) s->player_recoil -= dt * 5.0f;
     if (s->player_recoil < 0.0f) s->player_recoil = 0.0f;
     if (s->hit_marker_timer > 0.0f) s->hit_marker_timer -= dt;
@@ -4005,6 +4192,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             break;
         }
     }
+    if (!s->interact_prompt[0] && s->player_crouching) {
+        for (int mi = 0; mi < MAX_MINES; mi++) {
+            if (s->mines[mi].active && engine_dist3(s->player_pos, s->mines[mi].pos) <= 2.6f) {
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "DISARM %s",
+                         mine_name((FnvMineKind)s->mines[mi].kind));
+                break;
+            }
+        }
+    }
     if (!s->interact_prompt[0]) {
         for (int i = 0; i < s->prop_count; i++) {
             const WorldProp *p = &s->props[i];
@@ -4019,6 +4215,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             else if (p->station_kind == 11) snprintf(s->interact_prompt, sizeof(s->interact_prompt), "READ: SURVIVALIST LOG");
             else snprintf(s->interact_prompt, sizeof(s->interact_prompt), "CRAFT: %.20s", p->label);
             break;
+        }
+    }
+    if (!s->interact_prompt[0] && s->player_crouching) {
+        for (int mi = 0; mi < MAX_MINES; mi++) {
+            if (s->mines[mi].active && engine_dist3(s->player_pos, s->mines[mi].pos) <= 2.6f) {
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "DISARM %s",
+                         mine_name((FnvMineKind)s->mines[mi].kind));
+                break;
+            }
         }
     }
     if (!s->interact_prompt[0]) {
@@ -4052,6 +4257,15 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             }
         }
     }
+    if (!s->interact_prompt[0] && s->player_crouching) {
+        for (int mi = 0; mi < MAX_MINES; mi++) {
+            if (s->mines[mi].active && engine_dist3(s->player_pos, s->mines[mi].pos) <= 2.6f) {
+                snprintf(s->interact_prompt, sizeof(s->interact_prompt), "DISARM %s",
+                         mine_name((FnvMineKind)s->mines[mi].kind));
+                break;
+            }
+        }
+    }
     if (!s->interact_prompt[0]) {
         for (int i = 0; i < s->prop_count; i++) {
             const WorldProp *p = &s->props[i];
@@ -4069,20 +4283,16 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
         }
     }
 
-    /* Update reticle target & FNV stealth detection state ([HIDDEN]/[CAUTION]/[DANGER]) */
+    /* Update reticle target & v0.23.0 True Light/Noise Stealth Evaluator ([HIDDEN]/[CAUTION]/[DANGER]) */
     s->aim_target_idx = -1;
-    s->stealth_state = 0;
+    s->stealth_state = world_eval_stealth_state(s, mag);
     {
         float best_dot = 0.94f;
         for (int i = 0; i < s->enemy_count; i++) {
             const ActorEntity *e = &s->enemies[i];
             if (!e->active || e->dying) continue;
             float dx = e->pos.x - s->player_pos.x, dz = e->pos.z - s->player_pos.z;
-            float dist = sqrtf(dx * dx + dz * dz);
-            if (e->is_hostile) {
-                if (dist < 16.0f && s->stealth_state < 2) s->stealth_state = 2;
-                else if (dist < 28.0f && s->stealth_state < 1) s->stealth_state = 1;
-            }
+            float dist = fnv_vfpu_sqrtf(dx * dx + dz * dz);
             if (dist > 0.5f && dist < 34.0f) {
                 float dot = (dx * fwd_x + dz * fwd_z) / dist;
                 if (dot > best_dot) {
@@ -4110,12 +4320,13 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             continue;
         }
 
-        e->patrol_angle += dt * (e->is_hostile ? 1.1f : 0.35f);
+        e->patrol_angle += combat_dt * (e->is_hostile ? 1.1f : 0.35f);
         int disguise_fac = crime_active_disguise_faction(s);
         int disguised_calm = (e->is_hostile && disguise_fac >= 0 && (int)e->faction_id == disguise_fac &&
                               engine_dist3(e->pos, s->player_pos) > 4.2f && e->hit_flash_timer <= 0.0f &&
                               e->stats.hp == e->stats.hp_max);
-        if (e->is_hostile && !disguised_calm) {
+        int animal_calm = world_is_animal_calm(s, e);
+        if (e->is_hostile && !disguised_calm && !animal_calm) {
             float d_player = engine_dist3(e->pos, s->player_pos);
             int is_melee = (strstr(e->name, "GECKO") || strstr(e->name, "SCORP") ||
                             strstr(e->name, "DEATHCLAW") || strstr(e->name, "GHOUL") ||
@@ -4124,15 +4335,16 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
             float dzp = s->player_pos.z - e->pos.z;
             if (d_player < 28.0f && d_player > 0.2f) {
                 float inv = 1.0f / d_player;
+                float leg_mult = fnv_has_crippled_leg(&e->stats) ? 0.50f : 1.0f;
                 if (is_melee) {
                     /* Aggressive Mojave creatures actively sprint & lunge at Courier 6! */
-                    float chase_spd = strstr(e->name, "DEATHCLAW") ? 6.2f : 4.4f;
+                    float chase_spd = (strstr(e->name, "DEATHCLAW") ? 6.2f : 4.4f) * leg_mult;
                     if (d_player > 1.7f) {
-                        e->pos.x += dxp * inv * chase_spd * dt;
-                        e->pos.z += dzp * inv * chase_spd * dt;
+                        e->pos.x += dxp * inv * chase_spd * combat_dt;
+                        e->pos.z += dzp * inv * chase_spd * combat_dt;
                     }
                     if (d_player < 2.3f && !s->vats.executing) {
-                        e->attack_cooldown -= dt;
+                        e->attack_cooldown -= combat_dt;
                         if (e->attack_cooldown <= 0.0f) {
                             e->attack_cooldown = 1.15f;
                             audio_play_sfx(SFX_HIT);
@@ -4143,11 +4355,11 @@ void engine_step_simulation(EngineState *s, const InputState *in, float dt) {
                 } else {
                     /* Armed raiders/convicts/khans flank-strafe & close to optimal firing range! */
                     float strafe = sinf(e->patrol_angle * 1.4f);
-                    float adv = (d_player > 13.0f) ? 2.4f : ((d_player < 6.0f) ? -1.4f : 0.0f);
-                    e->pos.x += (dxp * inv * adv - dzp * inv * strafe * 1.9f) * dt;
-                    e->pos.z += (dzp * inv * adv + dxp * inv * strafe * 1.9f) * dt;
+                    float adv = ((d_player > 13.0f) ? 2.4f : ((d_player < 6.0f) ? -1.4f : 0.0f)) * leg_mult;
+                    e->pos.x += (dxp * inv * adv - dzp * inv * strafe * 1.9f * leg_mult) * combat_dt;
+                    e->pos.z += (dzp * inv * adv + dxp * inv * strafe * 1.9f * leg_mult) * combat_dt;
                     if (d_player < 25.0f && !s->vats.executing) {
-                        e->attack_cooldown -= dt;
+                        e->attack_cooldown -= combat_dt;
                         if (e->attack_cooldown <= 0.0f) {
                             float base_cd = (s->player_stats.difficulty >= 1) ? 1.45f : 1.85f;
                             e->attack_cooldown = base_cd + (float)(i % 3) * 0.35f;

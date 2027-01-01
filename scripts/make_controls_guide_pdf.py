@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates docs/FNV_PSP_Controls_Guide.pdf — a 4-page illustrated US Letter
-vector PDF player & controls guide for Fallout: New Vegas PSP (v0.22.0).
+vector PDF player & controls guide for Fallout: New Vegas PSP (v0.23.0).
 Pure Python 3 standard library (zero external dependencies).
 """
 
@@ -210,7 +210,7 @@ def draw_page_chrome(cv: Canvas, page_num: int, total_pages: int, subtitle: str)
     cv.rect(0, PAGE_H - 79, PAGE_W, 3, fill=C_AMBER_L)
     cv.text(44, PAGE_H - 36, "FALLOUT: NEW VEGAS  --  SONY PSP EDITION", size=16.5, font="F2", color=C_AMBER_L)
     cv.text(44, PAGE_H - 56, subtitle, size=10.0, font="F1", color=(0.86, 0.87, 0.89))
-    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.22.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
+    cv.pill(PAGE_W - 118, PAGE_H - 54, 74, 20, "v0.23.0 WIP", bg=C_AMBER, fg=C_WHITE, size=8.5)
 
     # Bottom footer
     cv.line(44, 40, PAGE_W - 44, 40, stroke=C_BORDER, lw=0.8)
@@ -500,24 +500,24 @@ def build_page_3() -> Canvas:
             cy_next = cv.wrapped_text(x + 92, cy + 1.5, desc, 34, size=7.9, leading=10.6, color=C_TEXT)
             cy = min(cy - 19, cy_next - 5.5)
 
-    # Top-Left: V.A.T.S.
-    draw_box(lx, 456, col_w, 236, "V.A.T.S. TARGETING SYSTEM", C_GREEN, C_GREEN_P, [
+    # Top-Left: V.A.T.S. & Enemy Limb Crippling
+    draw_box(lx, 456, col_w, 236, "V.A.T.S., LIMB CRIPPLING & STEALTH", C_GREEN, C_GREEN_P, [
         ("L-TRIGGER",   "Open or cancel V.A.T.S. time-freeze (auto-locks nearest hostile)."),
-        ("D-PAD L / R", "Cycle between active hostile targets in the current cell."),
-        ("D-PAD U / D", "Cycle 6 body parts: Torso, Head, L/R Arm, L/R Leg."),
-        ("R-TRIGGER",   "Queue a shot (up to 6). Auto-executes when AP fills or tap again."),
-        ("COVER LOS",   "Green brackets = Clear shot. Red (COVER!) = Blocked by obstacles."),
-        ("CRIT & AP",   "Luck + Weapon Crit % boost V.A.T.S. crits; Action Boy adds +15 AP."),
+        ("D-PAD L / R", "Cycle active hostiles; [U/D] picks Head, Torso, L/R Arm, L/R Leg."),
+        ("R-TRIGGER",   "Queue shots (up to 6). Green brackets = Clear; Red = Cover blocked."),
+        ("CRIPPLE",     "Leg 0 = 0.5x speed; Arm 0 = 0.5x accuracy; Head 0 = 1.35x dmg!"),
+        ("STEALTH",     "Scored by time of day, nearby LIGH lamps, flashlight & Stealth Boy."),
+        ("COMP WHEEL",  "Talk to Companion -> Wheel: press [L] for Trade Gear (auto-equips!)."),
     ])
 
-    # Top-Right: Dialogue, Skill Checks & Barter
-    draw_box(rx, 456, col_w, 236, "DIALOGUE, SKILL CHECKS & BARTER", C_AMBER, C_AMBER_P, [
-        ("INTERACT",    "Talk to NPCs (Victor, Doc Mitchell, Benny, Jessup), doors & crates."),
-        ("D-PAD U / D", "Scroll dialogue responses or vendor items in Barter trade."),
-        ("R / INTERACT","Choose response, run [SPEECH/GUNS/SCIENCE] check, or buy item."),
-        ("L / SELECT",  "Exit Dialogue or Barter screen cleanly."),
-        ("BARTER GEAR", "Cliff Briscoe (Novac) sells That Gun; Vendortron sells Repeater."),
-        ("DOC CARE",    "Doc Mitchell heals 100% HP, cures crippled limbs & clears RADs."),
+    # Top-Right: Dialogue, CTDA Skill Checks & Barter
+    draw_box(rx, 456, col_w, 236, "DIALOGUE, CTDA CHECKS & BARTER", C_AMBER, C_AMBER_P, [
+        ("INTERACT",    "Talk to NPCs, loot CONT/LVLI containers, enter doors, disarm mines."),
+        ("D-PAD U / D", "Scroll up to 8 CTDA-filtered dialogue options or Barter vendor stock."),
+        ("R / INTERACT","Choose line, run 13-skill check, buy gear, or place/disarm landmine."),
+        ("L / SELECT",  "Exit Dialogue or Barter; [L] inside Companion Wheel toggles Trade."),
+        ("CHEMS/FIX",   "8 Chems (Jet/Turbo slow-mo, Stealth Boy, Psycho) + Fixer & Doc cure."),
+        ("DOC CARE",    "Doc Mitchell heals 100% HP, cures crippled limbs, rads & addictions."),
     ])
 
     # Middle-Full: 5-Tab Pip-Boy 3000 Reference
@@ -531,8 +531,8 @@ def build_page_3() -> Canvas:
 
     tabs = [
         ("1. STATS",  C_GREEN, "3 Subtabs ([D-Pad Up/Down]): (a) CND / 6 Limbs / Weather / Hardcore H2O/FOD/SLP/HoT ([Up]=Stimpak, [Act]=Wait, [L]=Light), (b) S.P.E.C.I.A.L. & 13 Skills, (c) Factions & Perks."),
-        ("2. ITEMS",  C_AMBER, "Inspect Carry Weight, Weapon CND, Mods & Armor. [Up]=Stimpak, [Down]=Swap Weapon, [Tri]=Mod, [L]=Armor, [Crouch]=Helm, [Reload]=Repair, [R]=Food/Water."),
-        ("3. DATA",   C_BLUE,  "View Star Caps, Caravan Wins & all 32 quests (Act I-III Hoover Dam, 14 Side/Vaults, all 5 DLCs & GRA). [Up/Down] scroll & [R/Act] track active quest."),
+        ("2. ITEMS",  C_AMBER, "Up to 96 Items, 48 Weapons & 28 Armors! [U/D] scroll, [R] Use Chem/Mine/Food/Equip, [Tri] Mod, [L] Armor, [Reload] Repair. Crouch near mines to Disarm!"),
+        ("3. DATA",   C_BLUE,  "View Star Caps, Caravan Wins, Notes Codex & up to 64 Quests (Act I-III, Vaults, all 5 DLCs & GRA). [Up/Down] scroll & [R/Act] track active quest."),
         ("4. MAP",    C_AMBER, "Interactive 2D 2.4km Mojave tactical map (32 hubs, I-15/US-95 routes, [Q] target) + Sierra Madre, Zion, Big MT & Divide Fast Travel. [Up/Down] pick, [R] Travel."),
         ("5. RADIO",  C_DARK,  "6 Stations: Dynamic Base+5 DLC Score, Radio New Vegas (+Mr. New Vegas DJ), Mojave Music, Black Mountain (+Tabitha DJ), Mysterious Broadcast (OWB) & Sierra Madre (DM)! [Triangle] skips; full Base+DLC voices via 333 MHz ME."),
     ]
@@ -543,15 +543,15 @@ def build_page_3() -> Canvas:
         ty_p -= 34
 
     # Bottom: Level-Up & Pause/Save cards
-    draw_box(lx, 56, col_w, 152, "LEVEL-UP (SKILLS & PERKS)", C_GREEN, C_WHITE, [
+    draw_box(lx, 56, col_w, 152, "LEVEL-UP (SKILLS & 48 PERKS)", C_GREEN, C_WHITE, [
         ("SELECT",      "When 'LEVEL UP READY!' appears on HUD, press SELECT to open Level-Up."),
-        ("SKILLS",      "Spend (10 + INT/2) points (+2 Educated) across 6 FNV skills."),
-        ("PERKS",       "Every 2 levels, pick 1 of 8 Perks (Toughness, Action Boy, Commando)."),
+        ("SKILLS",      "Spend (10 + INT/2) points (+2 Educated) across 13 FNV skills."),
+        ("48 PERKS",    "Every 2 levels, scroll & pick from 48 live Perks (Sniper, Chemist...)."),
     ])
-    draw_box(rx, 56, col_w, 152, "PAUSE, WEATHER, CONFIG & SAVES", C_DARK, C_WHITE, [
-        ("RUNTIME CFG", "START -> Graphics, Detail Dist, FOV (56-78), Weather & Perf (saved to fnv_psp.cfg)."),
-        ("5 DLCS+END",  "Play Dead Money, Zion, Big MT, Divide & Hoover Dam -> 6-slide Ending Slideshow!"),
-        ("SAVE V8",     "START -> Save/Load (AutoSave + Slots 1-3) on ms0:/PSP/SAVEDATA/FNVPSP000/."),
+    draw_box(rx, 56, col_w, 152, "PAUSE, HW PERF MONITOR & SAVE V12", C_DARK, C_WHITE, [
+        ("L+R+SELECT",  "3-Pipeline HW Perf: HW-SKIN draws, LIGH count, LOD chunks & VFPU4-7."),
+        ("RUNTIME CFG", "START -> Graphics, FOV, Weather, CPU 333/222 MHz (fnv_psp.cfg)."),
+        ("SAVE V12",    "START -> Save/Load (AutoSave + Slots 1-3) on ms0:/PSP/SAVEDATA/."),
     ])
 
     return cv
@@ -722,7 +722,7 @@ def write_pdf(pages, out_path: Path):
     )
     catalog_id = add_obj(f"<< /Type /Catalog /Pages {pages_placeholder_idx} 0 R >>".encode("ascii"))
     info_id = add_obj(
-        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.22.0) "
+        b"<< /Title (Fallout: New Vegas PSP - Controls & Survival Guide v0.23.0) "
         b"/Author (fnv-psp Open Source Project) "
         b"/Creator (make_controls_guide_pdf.py) >>"
     )

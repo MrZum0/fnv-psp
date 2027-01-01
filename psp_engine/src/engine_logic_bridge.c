@@ -1,6 +1,35 @@
 #include "../../fnv_decomp_bridge/fnv_decomp_bridge.h"
 #include "../../psp_rust_core/include/fnv_psp_rs.h"
+#include <ctype.h>
 #include <string.h>
+
+int fnv_str_contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+int32_t fnv_calc_crit_chance(const FnvActorStats *attacker, const FnvWeaponDef *weapon) {
+    if (!attacker) return 0;
+    int32_t c = attacker->special[6]; /* 1% per Luck */
+    if (fnv_has_trait(attacker, FNV_TRAIT_BUILT_TO_DESTROY)) c += 3;
+    if (fnv_has_perk(attacker, FNV_PERK_FINESSE)) c += 5;
+    const FnvArmorDef *ar = fnv_get_armor(attacker->equipped_armor);
+    if (fnv_has_perk(attacker, FNV_PERK_LIGHT_TOUCH) && ar && ar->weight <= 15.0f) c += 5;
+    if (weapon && fnv_has_perk(attacker, FNV_PERK_LASER_COMMANDER) &&
+        (fnv_str_contains_ci(weapon->name, "LASER") || fnv_str_contains_ci(weapon->name, "TRI-BEAM") ||
+         fnv_str_contains_ci(weapon->name, "GATLING"))) {
+        c += 10;
+    }
+    if (c < 0) c = 0;
+    if (c > 95) c = 95;
+    return c;
+}
 
 /*
  * Portable Fallout: New Vegas game-logic bridge (v0.11.0).
@@ -14,13 +43,17 @@ const char *fnv_bridge_backend_name(void) {
 
 int fnv_has_perk(const FnvActorStats *actor, FnvPerkId perk) {
     if (!actor || (int)perk < 0 || (int)perk >= FNV_PERK_COUNT) return 0;
-    return (actor->perk_mask & (1u << (uint32_t)perk)) ? 1 : 0;
+    return (actor->perk_mask & (1ULL << (unsigned)perk)) ? 1 : 0;
 }
 
 int fnv_grant_perk(FnvActorStats *actor, FnvPerkId perk) {
     if (!actor || (int)perk < 0 || (int)perk >= FNV_PERK_COUNT) return 0;
     if (fnv_has_perk(actor, perk)) return 0;
-    actor->perk_mask |= (1u << (uint32_t)perk);
+    actor->perk_mask |= (1ULL << (unsigned)perk);
+    int32_t old_hp_max = actor->hp_max;
+    actor->hp_max = fnv_calc_max_hp(actor);
+    if (actor->hp_max > old_hp_max) actor->hp += (actor->hp_max - old_hp_max);
+    if (actor->hp > actor->hp_max) actor->hp = actor->hp_max;
     actor->ap_max = fnv_calc_max_ap(actor);
     if (actor->ap > actor->ap_max) actor->ap = actor->ap_max;
     return 1;
@@ -44,6 +77,38 @@ const char *fnv_perk_name(FnvPerkId perk) {
         case FNV_PERK_RAD_CHILD:            return "RAD CHILD";
         case FNV_PERK_SILENT_RUNNING:       return "SILENT RUNNING";
         case FNV_PERK_POWER_ARMOR_TRAINING: return "POWER ARMOR TRN";
+        case FNV_PERK_SNIPER:               return "SNIPER";
+        case FNV_PERK_FINESSE:              return "FINESSE";
+        case FNV_PERK_GUNSLINGER:           return "GUNSLINGER";
+        case FNV_PERK_SHOTGUN_SURGEON:      return "SHOTGUN SURGEON";
+        case FNV_PERK_COWBOY:               return "COWBOY";
+        case FNV_PERK_GRUNT:                return "GRUNT";
+        case FNV_PERK_LASER_COMMANDER:      return "LASER COMMANDER";
+        case FNV_PERK_PLASMA_SPAZ:          return "PLASMA SPAZ";
+        case FNV_PERK_DEMOLITION_EXPERT:    return "DEMOLITION EXP.";
+        case FNV_PERK_HIT_THE_DECK:         return "HIT THE DECK!";
+        case FNV_PERK_SUPER_SLAM:           return "SUPER SLAM!";
+        case FNV_PERK_PIERCING_STRIKE:      return "PIERCING STRIKE";
+        case FNV_PERK_UNSTOPPABLE_FORCE:    return "UNSTOPPABLE FRC";
+        case FNV_PERK_SLAYER:               return "SLAYER";
+        case FNV_PERK_STRONG_BACK:          return "STRONG BACK";
+        case FNV_PERK_PACK_RAT:             return "PACK RAT";
+        case FNV_PERK_LONG_HAUL:            return "LONG HAUL";
+        case FNV_PERK_SCROUNGER:            return "SCROUNGER";
+        case FNV_PERK_FORTUNE_FINDER:       return "FORTUNE FINDER";
+        case FNV_PERK_NERD_RAGE:            return "NERD RAGE!";
+        case FNV_PERK_LIFE_GIVER:           return "LIFE GIVER";
+        case FNV_PERK_TOUGHNESS_2:          return "TOUGHNESS RK 2";
+        case FNV_PERK_ACTION_BOY_2:         return "ACTION BOY RK 2";
+        case FNV_PERK_MATH_WRATH:           return "MATH WRATH";
+        case FNV_PERK_CONCENTRATED_FIRE:    return "CONCENTRATED FR";
+        case FNV_PERK_CENTER_OF_MASS:       return "CENTER OF MASS";
+        case FNV_PERK_MELTDOWN:             return "MELTDOWN";
+        case FNV_PERK_LIVING_ANATOMY:       return "LIVING ANATOMY";
+        case FNV_PERK_ANIMAL_FRIEND:        return "ANIMAL FRIEND";
+        case FNV_PERK_ROBOTICS_EXPERT:      return "ROBOTICS EXPERT";
+        case FNV_PERK_LIGHT_TOUCH:          return "LIGHT TOUCH";
+        case FNV_PERK_TERRIFYING_PRESENCE:  return "TERRIFYING PRES";
         default:                            return "PERK";
     }
 }
@@ -62,10 +127,42 @@ const char *fnv_perk_desc(FnvPerkId perk) {
         case FNV_PERK_GRIM_REAPERS_SPRINT:  return "+20 AP RESTORED ON EVERY V.A.T.S. KILL";
         case FNV_PERK_BETTER_CRITICALS:     return "+50% CRITICAL HIT DAMAGE";
         case FNV_PERK_ADAMANTIUM_SKELETON:  return "-50% INCOMING LIMB DAMAGE";
-        case FNV_PERK_CHEMIST:              return "2X STIMPAK & HARDCORE CHEM HEALING";
+        case FNV_PERK_CHEMIST:              return "2X CHEM DURATION & STIMPAK HEALING";
         case FNV_PERK_RAD_CHILD:            return "PASSIVE HP REGEN WHEN IRRADIATED";
         case FNV_PERK_SILENT_RUNNING:       return "FULL MOVE SPEED WHILE CROUCH-SNEAKING";
-        case FNV_PERK_POWER_ARMOR_TRAINING: return "UNLOCKS FULL T-45D POWER ARMOR (+4 DT)";
+        case FNV_PERK_POWER_ARMOR_TRAINING: return "UNLOCKS FULL T-45D/T-51B POWER ARMOR (+4 DT)";
+        case FNV_PERK_SNIPER:               return "+25% V.A.T.S. HEADSHOT ACCURACY";
+        case FNV_PERK_FINESSE:              return "+5% CRITICAL HIT CHANCE";
+        case FNV_PERK_GUNSLINGER:           return "+25% V.A.T.S. ACCURACY WITH PISTOLS";
+        case FNV_PERK_SHOTGUN_SURGEON:      return "SHOTGUNS IGNORE 10 DT & DEAL +15% DMG";
+        case FNV_PERK_COWBOY:               return "+25% DMG W/ REVOLVERS, LEVER-ACTIONS & KNIVES";
+        case FNV_PERK_GRUNT:                return "+25% DMG W/ MILITARY RIFLES, 9MM & FRAGS";
+        case FNV_PERK_LASER_COMMANDER:      return "+15% DMG & +10% CRIT WITH LASER WEAPONS";
+        case FNV_PERK_PLASMA_SPAZ:          return "-20% V.A.T.S. AP COST WITH PLASMA WEAPONS";
+        case FNV_PERK_DEMOLITION_EXPERT:    return "+20% DAMAGE WITH EXPLOSIVES & LANDMINES";
+        case FNV_PERK_HIT_THE_DECK:         return "+25 DT AGAINST EXPLOSIVE BLASTS";
+        case FNV_PERK_SUPER_SLAM:           return "MELEE & UNARMED ATTACKS KNOCK BACK FOES";
+        case FNV_PERK_PIERCING_STRIKE:      return "MELEE & UNARMED NEGATES 15 DT (+15% DMG)";
+        case FNV_PERK_UNSTOPPABLE_FORCE:    return "+20% MELEE & UNARMED DAMAGE";
+        case FNV_PERK_SLAYER:               return "+30% FASTER MELEE & UNARMED SWINGS";
+        case FNV_PERK_STRONG_BACK:          return "+50 LB MAXIMUM CARRY WEIGHT";
+        case FNV_PERK_PACK_RAT:             return "ITEMS <= 2 LB WEIGH HALF AS MUCH";
+        case FNV_PERK_LONG_HAUL:            return "FAST TRAVEL EVEN WHILE OVERENCUMBERED";
+        case FNV_PERK_SCROUNGER:            return "FIND EXTRA AMMUNITION IN CONTAINERS";
+        case FNV_PERK_FORTUNE_FINDER:       return "FIND EXTRA BOTTLE CAPS IN CONTAINERS";
+        case FNV_PERK_NERD_RAGE:            return "+15 DT & +20% DMG WHEN HP <= 20%";
+        case FNV_PERK_LIFE_GIVER:           return "+30 PERMANENT MAX HIT POINTS";
+        case FNV_PERK_TOUGHNESS_2:          return "+3 ADDITIONAL DAMAGE THRESHOLD (DT)";
+        case FNV_PERK_ACTION_BOY_2:         return "+15 ADDITIONAL MAX ACTION POINTS";
+        case FNV_PERK_MATH_WRATH:           return "-10% V.A.T.S. ACTION POINT COST";
+        case FNV_PERK_CONCENTRATED_FIRE:    return "+5% V.A.T.S. ACCURACY ON FOLLOW-UP SHOTS";
+        case FNV_PERK_CENTER_OF_MASS:       return "+15% V.A.T.S. TORSO & LIMB DAMAGE";
+        case FNV_PERK_MELTDOWN:             return "ENERGY KILLS TRIGGER CORONA PLASMA BLAST";
+        case FNV_PERK_LIVING_ANATOMY:       return "+5% ALL WEAPON DAMAGE & REVEALS TARGET DT";
+        case FNV_PERK_ANIMAL_FRIEND:        return "WASTELAND ANIMALS IGNORE THE COURIER";
+        case FNV_PERK_ROBOTICS_EXPERT:      return "+25% DAMAGE AGAINST ROBOTS & SECURITRONS";
+        case FNV_PERK_LIGHT_TOUCH:          return "+5% CRIT & +2 DT IN LIGHT ARMOR";
+        case FNV_PERK_TERRIFYING_PRESENCE:  return "UNLOCKS INTIMIDATING DIALOGUE CHECKS";
         default:                            return "";
     }
 }
@@ -131,6 +228,11 @@ const char *fnv_faction_name(FnvFactionId fac) {
         case FNV_FAC_STRIP:         return "NEW VEGAS STRIP";
         case FNV_FAC_BOOMERS:       return "BOOMERS";
         case FNV_FAC_KHANS:         return "GREAT KHANS";
+        case FNV_FAC_BROTHERHOOD:   return "BROTHERHOOD";
+        case FNV_FAC_FOLLOWERS:     return "FOLLOWERS";
+        case FNV_FAC_FREESIDE:      return "FREESIDE";
+        case FNV_FAC_NOVAC:         return "NOVAC";
+        case FNV_FAC_WHITE_GLOVE:   return "WHITE GLOVE";
         default:                    return "MOJAVE";
     }
 }
@@ -167,8 +269,9 @@ int32_t fnv_calc_max_ap(const FnvActorStats *actor) {
     if (agi < 1) agi = 1;
     if (agi > 10) agi = 10;
     int32_t ap = 65 + (3 * agi);
-    if (fnv_has_perk(actor, FNV_PERK_ACTION_BOY)) ap += 15;
-    if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE)) ap += 10;
+    if (fnv_has_perk(actor, FNV_PERK_ACTION_BOY))   ap += 15;
+    if (fnv_has_perk(actor, FNV_PERK_ACTION_BOY_2)) ap += 15;
+    if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE))   ap += 10;
     return ap;
 }
 
@@ -217,7 +320,10 @@ const char *fnv_karma_title(int32_t karma) {
 
 int fnv_armor_disguise_faction(uint8_t armor_id) {
     if (armor_id == 2) return (int)FNV_FAC_POWDERGANGERS;
-    if (armor_id == 3 || armor_id == 6) return (int)FNV_FAC_NCR;
+    if (armor_id == 3 || armor_id == 6 || armor_id == 14) return (int)FNV_FAC_NCR;
+    if (armor_id == 15) return (int)FNV_FAC_LEGION;
+    if (armor_id == 16) return (int)FNV_FAC_KHANS;
+    if (armor_id == 18) return (int)FNV_FAC_BROTHERHOOD;
     return -1;
 }
 
@@ -250,6 +356,10 @@ float fnv_calc_weapon_eff_interval(const FnvWeaponDef *weapon, const FnvActorSta
     if (attacker) {
         if (fnv_has_trait(attacker, FNV_TRAIT_FAST_SHOT))    iv *= 0.80f;
         if (fnv_has_trait(attacker, FNV_TRAIT_TRIGGER_DISC)) iv *= 1.20f;
+        if ((weapon->weapon_class == FNV_WCLASS_MELEE || weapon->weapon_class == FNV_WCLASS_UNARMED) &&
+            fnv_has_perk(attacker, FNV_PERK_SLAYER)) {
+            iv *= 0.70f;
+        }
     }
     return iv < 0.10f ? 0.10f : iv;
 }
@@ -259,22 +369,41 @@ int32_t fnv_calc_max_hp(const FnvActorStats *actor) {
     if (end < 1) end = 1;
     if (end > 10) end = 10;
     int32_t lvl = actor->level > 0 ? actor->level : 1;
-    return 100 + (20 * end) + ((lvl - 1) * 5);
+    int32_t hp = 100 + (20 * end) + ((lvl - 1) * 5);
+    if (fnv_has_perk(actor, FNV_PERK_LIFE_GIVER)) hp += 30;
+    return hp;
 }
 
 static const FnvArmorDef kFnvArmors[FNV_ARMOR_COUNT] = {
-    { 0, "VAULT 21 JUMPSUIT",  2,  2.0f,  45, 0xFF8C4E22u, 0xFF6E3A18u, 0xFFE6ECF8u, "+2 SPEECH" },
-    { 1, "LEATHER ARMOR",      6, 15.0f, 160, 0xFF344C6Eu, 0xFF283A52u, 0xFFD8C2A8u, "LIGHT MOJAVE" },
-    { 2, "POWDER GUARD ARMOR", 6, 14.0f, 140, 0xFF564A42u, 0xFF3A342Eu, 0xFFC8C2BCu, "NCRCF SURPLUS" },
-    { 3, "NCR TROOPER ARMOR", 10, 20.0f, 260, 0xFF506C78u, 0xFF3E525Cu, 0xFFD4DAC0u, "REPUBLIC ISSUE" },
-    { 4, "METAL ARMOR",       12, 30.0f, 340, 0xFF7C848Cu, 0xFF525A62u, 0xFFCCD4DCu, "HEAVY PLATES" },
-    { 5, "COMBAT ARMOR MK II",17, 25.0f, 580, 0xFF425E48u, 0xFF324636u, 0xFFB8D0BCu, "GUN RUNNERS" },
-    { 6, "NCR RANGER ARMOR",  20, 30.0f, 950, 0xFF2E3C4Eu, 0xFF222830u, 0xFFBAA896u, "ICONIC DUSTER" },
-    { 7, "T-45D POWER ARMOR", 22, 45.0f,1400, 0xFF727C84u, 0xFF5A626Au, 0xFFD8DEE4u, "+2 STR / BOS" },
-    { 8, "ASSASSIN SUIT (DM)",14, 15.0f, 880, 0xFF22242Au, 0xFF1A1C22u, 0xFF9EA2ACu, "+10 SNEAK (DM)" },
-    { 9, "JOSHUA GRAHAM ARMOR",15, 8.0f, 920, 0xFF322824u, 0xFF2A2C34u, 0xFFC2C6CEu, "+3 CRIT SLCPD" },
-    {10, "STEALTH SUIT MK II",16, 25.0f,1150, 0xFF3E2E24u, 0xFF2C221Cu, 0xFFACC0D8u, "BIG MT AUTO-MED" },
-    {11, "ULYSSES' DUSTER",   15,  3.0f,1050, 0xFF2E343Cu, 0xFF22262Cu, 0xFFB4BAC2u, "+5 CRIT OLD WLD" }
+    { 0, "VAULT 21 JUMPSUIT",   2,  2.0f,   45, 0xFF8C4E22u, 0xFF6E3A18u, 0xFFE6ECF8u, "+2 SPEECH" },
+    { 1, "LEATHER ARMOR",       6, 15.0f,  160, 0xFF344C6Eu, 0xFF283A52u, 0xFFD8C2A8u, "LIGHT MOJAVE" },
+    { 2, "POWDER GUARD ARMOR",  6, 14.0f,  140, 0xFF564A42u, 0xFF3A342Eu, 0xFFC8C2BCu, "NCRCF SURPLUS" },
+    { 3, "NCR TROOPER ARMOR",  10, 20.0f,  260, 0xFF506C78u, 0xFF3E525Cu, 0xFFD4DAC0u, "REPUBLIC ISSUE" },
+    { 4, "METAL ARMOR",        12, 30.0f,  340, 0xFF7C848Cu, 0xFF525A62u, 0xFFCCD4DCu, "HEAVY PLATES" },
+    { 5, "COMBAT ARMOR MK II", 17, 25.0f,  580, 0xFF425E48u, 0xFF324636u, 0xFFB8D0BCu, "GUN RUNNERS" },
+    { 6, "NCR RANGER ARMOR",   20, 30.0f,  950, 0xFF2E3C4Eu, 0xFF222830u, 0xFFBAA896u, "ICONIC DUSTER" },
+    { 7, "T-45D POWER ARMOR",  22, 45.0f, 1400, 0xFF727C84u, 0xFF5A626Au, 0xFFD8DEE4u, "+2 STR / BOS" },
+    { 8, "ASSASSIN SUIT (DM)", 14, 15.0f,  880, 0xFF22242Au, 0xFF1A1C22u, 0xFF9EA2ACu, "+10 SNEAK (DM)" },
+    { 9, "JOSHUA GRAHAM ARMOR",15,  8.0f,  920, 0xFF322824u, 0xFF2A2C34u, 0xFFC2C6CEu, "+3 CRIT SLCPD" },
+    {10, "STEALTH SUIT MK II", 16, 25.0f, 1150, 0xFF3E2E24u, 0xFF2C221Cu, 0xFFACC0D8u, "BIG MT AUTO-MED" },
+    {11, "ULYSSES' DUSTER",    15,  3.0f, 1050, 0xFF2E343Cu, 0xFF22262Cu, 0xFFB4BAC2u, "+5 CRIT OLD WLD" },
+    /* v0.23.0: 16 Iconic Mojave & 5-DLC Armors (total 28) */
+    {12, "VAULT 34 SECURITY",  16, 15.0f,  520, 0xFF784C28u, 0xFF4C321Cu, 0xFFD4DCE8u, "VAULT ARMORY" },
+    {13, "T-51B POWER ARMOR",  25, 40.0f, 2200, 0xFF687A6Cu, 0xFF4A584Eu, 0xFFD4E0D8u, "+1 STR / +25 RAD" },
+    {14, "NCR RANGER PATROL",  15, 22.0f,  680, 0xFF465E68u, 0xFF32444Cu, 0xFFD0D6C4u, "RECON PATROL" },
+    {15, "LEGION CENTURION",   18, 30.0f,  840, 0xFF28287Au, 0xFF1E1E54u, 0xFFD8B8B0u, "CAESAR ELITE" },
+    {16, "GREAT KHAN ARMOR",    8, 12.0f,  220, 0xFF3E4A5Cu, 0xFF2C3440u, 0xFFC8BCA8u, "RED ROCK" },
+    {17, "VAN GRAFF COMBAT",   16, 25.0f,  620, 0xFF2C2E34u, 0xFF1E2024u, 0xFFB0B8C4u, "SILVER RUSH" },
+    {18, "BROTHERHOOD T-45D",  22, 45.0f, 1450, 0xFF6C7680u, 0xFF525A62u, 0xFFD0D8E2u, "HIDDEN VALLEY" },
+    {19, "SIERRA MADRE SEC.",  16, 15.0f,  780, 0xFF302438u, 0xFF201826u, 0xFFC8B0CCu, "VILLA GUARD" },
+    {20, "WHITE LEGS OUTFIT",   7,  8.0f,  190, 0xFF485A6Eu, 0xFF364250u, 0xFFD6C8B4u, "ZION TRIBAL" },
+    {21, "MARKED MEN ARMOR",   14, 24.0f,  660, 0xFF30384Au, 0xFF222834u, 0xFFC4B6A8u, "DIVIDE SCRAP" },
+    {22, "RIOT GEAR (LR)",     20, 23.0f, 1250, 0xFF323A44u, 0xFF242A32u, 0xFFC4CCD6u, "+10 GUNS (LR)" },
+    {23, "ELITE RIOT GEAR",    22, 23.0f, 1850, 0xFF2A323Cu, 0xFF1E242Cu, 0xFFCCD4E0u, "+5 CRIT / +1 CHA" },
+    {24, "MERC GRUNT OUTFIT",   5,  8.0f,  135, 0xFF405044u, 0xFF2E3A32u, 0xFFC8D0C4u, "+2 GUNS / MELEE" },
+    {25, "WASTELAND DOCTOR",    3,  2.0f,   95, 0xFF6A7076u, 0xFF4A5056u, 0xFFE0E6ECu, "+5 MEDICINE" },
+    {26, "BENNY'S SUIT",        3,  2.0f,  350, 0xFF8C8C92u, 0xFF66666Cu, 0xFFE8E8EEu, "+5 SPEECH / BAR" },
+    {27, "VERA'S OUTFIT",       4,  2.0f,  420, 0xFF442E6Cu, 0xFF30204Eu, 0xFFE0C8E8u, "+1 CHA / +5 BAR" }
 };
 
 static const FnvHelmDef kFnvHelms[FNV_HELM_COUNT] = {
@@ -335,15 +464,25 @@ uint8_t *fnv_skill_ptr(FnvActorStats *actor, int skill_idx) {
 
 int32_t fnv_calc_effective_dt(const FnvActorStats *actor) {
     int32_t dt = actor->dt;
+    const FnvArmorDef *ar = fnv_get_armor(actor->equipped_armor);
     if (actor->owned_armor_mask != 0) {
-        dt += fnv_get_armor(actor->equipped_armor)->dt;
+        dt += ar->dt;
     }
     if (actor->equipped_helm > 0) {
         dt += fnv_get_helm(actor->equipped_helm)->dt;
     }
-    if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS)) dt += 3;
+    if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS))   dt += 3;
+    if (fnv_has_perk(actor, FNV_PERK_TOUGHNESS_2)) dt += 3;
     if (actor->implant_mask & (1u << FNV_IMPLANT_SUBDERMAL)) dt += 4;
-    if (actor->equipped_armor == 7 && fnv_has_perk(actor, FNV_PERK_POWER_ARMOR_TRAINING)) dt += 4;
+    if ((actor->equipped_armor == 7 || actor->equipped_armor == 13 || actor->equipped_armor == 18) &&
+        fnv_has_perk(actor, FNV_PERK_POWER_ARMOR_TRAINING)) {
+        dt += 4;
+    }
+    if (fnv_has_perk(actor, FNV_PERK_LIGHT_TOUCH) && ar->weight <= 15.0f) dt += 2;
+    if (fnv_has_perk(actor, FNV_PERK_NERD_RAGE) && actor->hp_max > 0 &&
+        actor->hp * 5 <= actor->hp_max) {
+        dt += 15;
+    }
     if (fnv_has_trait(actor, FNV_TRAIT_KAMIKAZE)) dt -= 2;
     return dt < 0 ? 0 : dt;
 }
@@ -352,7 +491,9 @@ float fnv_calc_carry_weight(const FnvActorStats *actor) {
     int32_t str = actor->special[0];
     if (str < 1) str = 1;
     if (str > 10) str = 10;
-    return 150.0f + (float)(10 * str);
+    float cw = 150.0f + (float)(10 * str);
+    if (fnv_has_perk(actor, FNV_PERK_STRONG_BACK)) cw += 50.0f;
+    return cw;
 }
 
 int32_t fnv_calc_xp_for_next_level(int32_t level) {
@@ -411,15 +552,53 @@ int32_t fnv_calc_weapon_eff_damage(const FnvWeaponDef *weapon, const FnvActorSta
     if (cnd > 100.0f) cnd = 100.0f;
     float cnd_mul = (cnd >= 75.0f) ? 1.0f : (0.5f + 0.5f * (cnd / 75.0f));
     uint8_t sk = attacker->guns_skill;
-    if (weapon->weapon_class == FNV_WCLASS_ENERGY || strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_MELEE || strstr(weapon->name, "MACHETE") || strstr(weapon->name, "KNIFE")) sk = attacker->melee_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || strstr(weapon->name, "GRENADE") || strstr(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
+    if (weapon->weapon_class == FNV_WCLASS_ENERGY || fnv_str_contains_ci(weapon->name, "LASER") || fnv_str_contains_ci(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_MELEE || fnv_str_contains_ci(weapon->name, "MACHETE") || fnv_str_contains_ci(weapon->name, "KNIFE")) sk = attacker->melee_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || fnv_str_contains_ci(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || fnv_str_contains_ci(weapon->name, "GRENADE") || fnv_str_contains_ci(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
     float skill_mul = 0.65f + 0.35f * ((float)sk / 100.0f);
     float dmg = (float)weapon->base_damage * cnd_mul * skill_mul;
     if (weapon->mod_mask & FNV_WMOD_BARREL) dmg *= 1.20f;
-    if (fnv_has_perk(attacker, FNV_PERK_BLOODY_MESS)) dmg *= 1.05f;
-    if (fnv_has_perk(attacker, FNV_PERK_CONFIRMED))   dmg *= 1.10f;
+    if (fnv_has_perk(attacker, FNV_PERK_BLOODY_MESS))     dmg *= 1.05f;
+    if (fnv_has_perk(attacker, FNV_PERK_CONFIRMED))       dmg *= 1.10f;
+    if (fnv_has_perk(attacker, FNV_PERK_LIVING_ANATOMY))  dmg *= 1.05f;
+    if (fnv_has_perk(attacker, FNV_PERK_NERD_RAGE) && attacker->hp_max > 0 &&
+        attacker->hp * 5 <= attacker->hp_max) {
+        dmg *= 1.20f;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_COWBOY) &&
+        (fnv_str_contains_ci(weapon->name, "REVOLVER") || fnv_str_contains_ci(weapon->name, "MAGNUM") ||
+         fnv_str_contains_ci(weapon->name, "COWBOY") || fnv_str_contains_ci(weapon->name, "BRUSH") ||
+         fnv_str_contains_ci(weapon->name, "TRAIL") || fnv_str_contains_ci(weapon->name, "DYNAMITE") ||
+         fnv_str_contains_ci(weapon->name, "KNIFE") || fnv_str_contains_ci(weapon->name, "HATCHET"))) {
+        dmg *= 1.25f;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_GRUNT) &&
+        (fnv_str_contains_ci(weapon->name, "9MM") || fnv_str_contains_ci(weapon->name, ".45") ||
+         fnv_str_contains_ci(weapon->name, "SERVICE") || fnv_str_contains_ci(weapon->name, "CARBINE") ||
+         fnv_str_contains_ci(weapon->name, "MARKSMAN") || fnv_str_contains_ci(weapon->name, "FRAG") ||
+         fnv_str_contains_ci(weapon->name, "COMBAT KNIFE"))) {
+        dmg *= 1.25f;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_LASER_COMMANDER) &&
+        (fnv_str_contains_ci(weapon->name, "LASER") || fnv_str_contains_ci(weapon->name, "TRI-BEAM") ||
+         fnv_str_contains_ci(weapon->name, "GATLING"))) {
+        dmg *= 1.15f;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_SHOTGUN_SURGEON) &&
+        fnv_str_contains_ci(weapon->name, "SHOTGUN")) {
+        dmg *= 1.15f;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_DEMOLITION_EXPERT) &&
+        (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE ||
+         fnv_str_contains_ci(weapon->name, "GRENADE") || fnv_str_contains_ci(weapon->name, "MINE") ||
+         fnv_str_contains_ci(weapon->name, "MISSILE") || fnv_str_contains_ci(weapon->name, "FAT MAN"))) {
+        dmg *= 1.20f;
+    }
+    if (weapon->weapon_class == FNV_WCLASS_MELEE || weapon->weapon_class == FNV_WCLASS_UNARMED) {
+        if (fnv_has_perk(attacker, FNV_PERK_PIERCING_STRIKE))   dmg *= 1.15f;
+        if (fnv_has_perk(attacker, FNV_PERK_UNSTOPPABLE_FORCE)) dmg *= 1.20f;
+    }
     int32_t res = (int32_t)(dmg + 0.5f);
     return res < 1 ? 1 : res;
 }
@@ -445,6 +624,12 @@ int32_t fnv_calc_barter_sell_price(int32_t base_value, const FnvActorStats *sell
 int32_t fnv_calc_vats_ap_cost(const FnvWeaponDef *weapon, const FnvActorStats *attacker) {
     int32_t cost = weapon->ap_cost;
     if (attacker->special[5] >= 8 && cost > 12) cost -= 2;
+    if (fnv_has_perk(attacker, FNV_PERK_PLASMA_SPAZ) && fnv_str_contains_ci(weapon->name, "PLASMA")) {
+        cost = (cost * 80 + 50) / 100;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_MATH_WRATH)) {
+        cost = (cost * 90 + 50) / 100;
+    }
     if (cost < 8) cost = 8;
     return cost;
 }
@@ -454,10 +639,10 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
                                  float distance,
                                  FnvBodyPart part) {
     uint8_t sk = attacker->guns_skill;
-    if (weapon->weapon_class == FNV_WCLASS_ENERGY || strstr(weapon->name, "LASER") || strstr(weapon->name, "PLASMA")) sk = attacker->energy_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_MELEE || strstr(weapon->name, "KNIFE") || strstr(weapon->name, "MACHETE")) sk = attacker->melee_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || strstr(weapon->name, "FIST")) sk = attacker->unarmed_skill;
-    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || strstr(weapon->name, "GRENADE") || strstr(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
+    if (weapon->weapon_class == FNV_WCLASS_ENERGY || fnv_str_contains_ci(weapon->name, "LASER") || fnv_str_contains_ci(weapon->name, "PLASMA")) sk = attacker->energy_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_MELEE || fnv_str_contains_ci(weapon->name, "KNIFE") || fnv_str_contains_ci(weapon->name, "MACHETE")) sk = attacker->melee_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_UNARMED || fnv_str_contains_ci(weapon->name, "FIST")) sk = attacker->unarmed_skill;
+    else if (weapon->weapon_class == FNV_WCLASS_EXPLOSIVE || fnv_str_contains_ci(weapon->name, "GRENADE") || fnv_str_contains_ci(weapon->name, "DYNAMITE")) sk = attacker->explosives_skill;
 
     int eff_per = (int)attacker->special[1];
     if (fnv_has_trait(attacker, FNV_TRAIT_FOUR_EYES)) {
@@ -476,6 +661,13 @@ int32_t fnv_calc_vats_hit_chance(const FnvActorStats *attacker,
         fnv_has_perk(attacker, FNV_PERK_COMMANDO) ? 1 : 0);
     if (fnv_has_trait(attacker, FNV_TRAIT_TRIGGER_DISC)) chance += 12;
     if (fnv_has_trait(attacker, FNV_TRAIT_FAST_SHOT))    chance -= 12;
+    if (part == FNV_PART_HEAD && fnv_has_perk(attacker, FNV_PERK_SNIPER)) chance += 20;
+    if (fnv_has_perk(attacker, FNV_PERK_GUNSLINGER) &&
+        (fnv_str_contains_ci(weapon->name, "PISTOL") || fnv_str_contains_ci(weapon->name, "REVOLVER") ||
+         fnv_str_contains_ci(weapon->name, "MAGNUM") || fnv_str_contains_ci(weapon->name, "SMG"))) {
+        chance += 15;
+    }
+    if (fnv_has_perk(attacker, FNV_PERK_CONCENTRATED_FIRE)) chance += 5;
     if (weapon->mod_mask & FNV_WMOD_SCOPE)               chance += 8;
     if (fnv_has_crippled_arm(attacker)) chance -= 14;
     if (attacker->limb_cnd[FNV_PART_HEAD] == 0) chance -= 10;
@@ -550,9 +742,12 @@ void fnv_inv_init(FnvInventory *inv, const FnvActorStats *actor) {
 
 void fnv_inv_recalc_weight(FnvInventory *inv, const FnvActorStats *actor) {
     float total = 0.0f;
+    int pack_rat = (actor && fnv_has_perk(actor, FNV_PERK_PACK_RAT)) ? 1 : 0;
     for (int i = 0; i < inv->count; i++) {
         if (inv->items[i].quantity > 0) {
-            total += inv->items[i].weight * (float)inv->items[i].quantity;
+            float uw = inv->items[i].weight;
+            if (pack_rat && uw <= 2.0f) uw *= 0.5f;
+            total += uw * (float)inv->items[i].quantity;
         }
     }
     inv->carry_weight = total;

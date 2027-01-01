@@ -495,6 +495,93 @@ static void convert_tex_tree(const char *src_dir, const char *dst_dir, const cha
     fs_list_dir(src_dir, convert_tex_cb, &ctx);
 }
 
+typedef struct LodIndexList {
+    FnvPspLodEntry *entries;
+    uint32_t        count;
+    uint32_t        cap;
+} LodIndexList;
+
+static int str_contains_ci_pipe(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+static uint32_t lod_world_id_from_path(const char *rel_pmdl, const PipelineStats *stats) {
+    if (!rel_pmdl) return 0x000DA726u;
+    /* Resolve exact parsed ESM WRLD FormID (Base + DLCs + mods) by matching WRLD EDID first! */
+    if (stats && stats->world_map_count > 0u) {
+        size_t best_len = 0u;
+        uint32_t best_fid = 0u;
+        for (uint32_t i = 0; i < stats->world_map_count; i++) {
+            const char *ed = stats->world_map[i].edid;
+            if (!ed[0]) continue;
+            size_t el = strlen(ed);
+            if (el > best_len && str_contains_ci_pipe(rel_pmdl, ed)) {
+                best_len = el;
+                best_fid = stats->world_map[i].form_id;
+            }
+        }
+        if (best_fid != 0u) return best_fid;
+    }
+    if (str_contains_ci_pipe(rel_pmdl, "nvdlc01") || str_contains_ci_pipe(rel_pmdl, "sierramadre")) return 0x01001000u;
+    if (str_contains_ci_pipe(rel_pmdl, "nvdlc02") || str_contains_ci_pipe(rel_pmdl, "zion"))        return 0x02001000u;
+    if (str_contains_ci_pipe(rel_pmdl, "nvdlc03") || str_contains_ci_pipe(rel_pmdl, "bigmt"))       return 0x03001000u;
+    if (str_contains_ci_pipe(rel_pmdl, "nvdlc04") || str_contains_ci_pipe(rel_pmdl, "divide"))      return 0x04001000u;
+    return 0x000DA726u; /* WastelandNV */
+}
+
+static void lod_list_record_if_lod(LodIndexList *lods, const char *rel_pmdl) {
+    if (!lods || !rel_pmdl) return;
+    if (strstr(rel_pmdl, "meshes/landscape/lod/") == NULL &&
+        strstr(rel_pmdl, "meshes/lod/") == NULL) {
+        return;
+    }
+    if (lods->count >= 4096u) return;
+    if (lods->count == lods->cap) {
+        uint32_t nc = lods->cap ? lods->cap * 2u : 64u;
+        FnvPspLodEntry *ne = (FnvPspLodEntry *)realloc(lods->entries, nc * sizeof(FnvPspLodEntry));
+        if (!ne) return;
+        lods->entries = ne;
+        lods->cap = nc;
+    }
+    FnvPspLodEntry le;
+    memset(&le, 0, sizeof(le));
+    le.world_form_id = lod_world_id_from_path(rel_pmdl, NULL);
+    le.min_dist_m = 160.0f;
+    le.max_dist_m = 3600.0f;
+    le.radius_m = 180.0f;
+    snprintf(le.model_path, sizeof(le.model_path), "%.95s", rel_pmdl);
+
+    const char *base = strrchr(rel_pmdl, '/');
+    base = base ? base + 1 : rel_pmdl;
+    int lvl = 4, gx = 0, gy = 0;
+    const char *lp = strstr(base, ".level");
+    if (lp && sscanf(lp, ".level%d.x%d.y%d", &lvl, &gx, &gy) == 3) {
+        if (lvl < 1) lvl = 1;
+        if (lvl > 32) lvl = 32;
+        const float cell_m = 4096.0f / 70.0f;
+        le.center_x_m = ((float)gx + 0.5f * (float)lvl) * cell_m;
+        le.center_y_m = 0.0f;
+        le.center_z_m = -((float)gy + 0.5f * (float)lvl) * cell_m;
+        le.radius_m = (float)lvl * cell_m * 0.75f;
+        if (le.radius_m < 80.0f) le.radius_m = 80.0f;
+    }
+    lods->entries[lods->count++] = le;
+}
+
+static int cmp_lod_entry(const void *a, const void *b) {
+    const FnvPspLodEntry *la = (const FnvPspLodEntry *)a;
+    const FnvPspLodEntry *lb = (const FnvPspLodEntry *)b;
+    if (la->world_form_id != lb->world_form_id) return (la->world_form_id < lb->world_form_id) ? -1 : 1;
+    return strcmp(la->model_path, lb->model_path);
+}
+
 typedef struct NifTreeCtx {
     const char            *src_dir;
     const char            *dst_dir;
@@ -504,11 +591,12 @@ typedef struct NifTreeCtx {
     PipelineStats         *stats;
     FILE                  *mdl_cat;
     uint32_t              *cat_written;
+    LodIndexList          *lods;
 } NifTreeCtx;
 
 static void convert_nif_tree(const char *src_dir, const char *dst_dir, const char *anims_out_dir,
                              const char *rel_prefix, const PipelineOptions *opts, PipelineStats *stats,
-                             FILE *mdl_cat, uint32_t *cat_written);
+                             FILE *mdl_cat, uint32_t *cat_written, LodIndexList *lods);
 
 static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t mt, void *vctx) {
     (void)sz; (void)mt;
@@ -524,7 +612,7 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
     snprintf(rel, sizeof(rel), "%.500s/%.500s", c->rel_prefix, low_name);
 
     if (is_dir) {
-        convert_nif_tree(spath, dpath, c->anims_out_dir, rel, c->opts, c->stats, c->mdl_cat, c->cat_written);
+        convert_nif_tree(spath, dpath, c->anims_out_dir, rel, c->opts, c->stats, c->mdl_cat, c->cat_written, c->lods);
         return;
     }
 
@@ -560,6 +648,7 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
             c->stats->nif_converted++;
             c->stats->nif_src_tris += ns.src_triangles;
             c->stats->nif_dst_tris += ns.dst_triangles;
+            lod_list_record_if_lod(c->lods, rel_pmdl);
             if (c->mdl_cat) {
                 /* Unfiltered retail v0.22.0 cataloging: preserve ALL retail architecture kits, walls,
                  * floors, ceilings, doors, windows, signs, hats, hair, female/male outfits & creatures!
@@ -666,9 +755,9 @@ static void convert_nif_cb(const char *name, int is_dir, uint64_t sz, uint64_t m
 
 static void convert_nif_tree(const char *src_dir, const char *dst_dir, const char *anims_out_dir,
                              const char *rel_prefix, const PipelineOptions *opts, PipelineStats *stats,
-                             FILE *mdl_cat, uint32_t *cat_written) {
+                             FILE *mdl_cat, uint32_t *cat_written, LodIndexList *lods) {
     if (fnv_is_cancelled()) return;
-    NifTreeCtx ctx = { src_dir, dst_dir, anims_out_dir, rel_prefix, opts, stats, mdl_cat, cat_written };
+    NifTreeCtx ctx = { src_dir, dst_dir, anims_out_dir, rel_prefix, opts, stats, mdl_cat, cat_written, lods };
     fs_list_dir(src_dir, convert_nif_cb, &ctx);
 }
 
@@ -843,8 +932,9 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
     snprintf(mdl_cat_path, sizeof(mdl_cat_path), "%.2000s/model_catalog.txt", data_out);
     FILE *mdl_cat = fopen(mdl_cat_path, "w");
     uint32_t mdl_cat_n[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    convert_nif_tree(src_mdl_b, mdl_out, anims_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
-    convert_nif_tree(src_mdl_a, mdl_out, anims_out, "meshes", opts, stats, mdl_cat, mdl_cat_n);
+    LodIndexList lods = { NULL, 0, 0 };
+    convert_nif_tree(src_mdl_b, mdl_out, anims_out, "meshes", opts, stats, mdl_cat, mdl_cat_n, &lods);
+    convert_nif_tree(src_mdl_a, mdl_out, anims_out, "meshes", opts, stats, mdl_cat, mdl_cat_n, &lods);
     if (mdl_cat) fclose(mdl_cat);
     char mdl_msg[128];
     snprintf(mdl_msg, sizeof(mdl_msg), "%u models (%llu->%llu tris), %u anims",
@@ -854,12 +944,42 @@ int pipeline_run_build(const PipelineOptions *opts, PipelineStats *stats) {
              stats->anim_baked);
     fnv_emit_stage("meshes", "done", mdl_msg);
 
-    /* Stage 4: ESM -> v2 world_index.pidx, strings.ptxt, indexed cell_refs.pref, TXST/NPC world_assets.pmap & 1-pass LAND tiles */
+    /* Stage 4: ESM -> v3 world_index.pidx, strings.ptxt, indexed cell_refs.pref, TXST/NPC world_assets.pmap, PLGT/PLUT & 1-pass LAND tiles */
     fnv_emit_progress(72, "Indexing world cells, TXST swaps, NPCs, interiors & baking LAND tiles...");
     fnv_emit_stage("world", "active", "Parsing TES4 ESM records & baking terrain splats");
     if (esm_found > 0) {
         esm_build_index_ex(esm_list, esm_found, stage_dir, data_out, stats);
     }
+    /* Resolve exact parsed ESM WRLD FormIDs for Base + DLC + mod distant LOD chunks before writing lod_index.plod! */
+    if (lods.count > 0u) {
+        for (uint32_t i = 0; i < lods.count; i++) {
+            lods.entries[i].world_form_id = lod_world_id_from_path(lods.entries[i].model_path, stats);
+        }
+        if (lods.count > 1u) {
+            qsort(lods.entries, lods.count, sizeof(FnvPspLodEntry), cmp_lod_entry);
+            uint32_t w = 0;
+            for (uint32_t i = 0; i < lods.count; i++) {
+                if (w > 0 && strcmp(lods.entries[w - 1].model_path, lods.entries[i].model_path) == 0) {
+                    lods.entries[w - 1] = lods.entries[i];
+                } else {
+                    lods.entries[w++] = lods.entries[i];
+                }
+            }
+            lods.count = w;
+        }
+        char lod_path[2048];
+        snprintf(lod_path, sizeof(lod_path), "%.2000s/lod_index.plod", data_out);
+        FILE *flod = fopen(lod_path, "wb");
+        if (flod) {
+            FnvPspPlodHeader lh = { FNVPSP_MAGIC_PLOD, FNVPSP_FMT_VERSION, lods.count, 0u };
+            fwrite(&lh, 1, sizeof(lh), flod);
+            fwrite(lods.entries, sizeof(FnvPspLodEntry), lods.count, flod);
+            fclose(flod);
+            stats->lod_meshes = lods.count;
+            fnv_emit_log("Indexed %u retail distant landscape LOD meshes -> lod_index.plod", lods.count);
+        }
+    }
+    free(lods.entries);
     char esm_msg[128];
     snprintf(esm_msg, sizeof(esm_msg), "%u ESMs, %u cells, %u quests, %u NPCs",
              stats->esm_parsed, stats->cells, stats->quests, stats->npcs);
@@ -1474,6 +1594,7 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     uint32_t doc_fid = base_id + 3;
     uint8_t ctda[24];
     memset(ctda, 0, sizeof(ctda));
+    ctda[0] = (uint8_t)(FNVPSP_CTDA_OP_GE << 5); /* Speech >= 25 */
     float sreq = 25.0f; memcpy(ctda + 4, &sreq, 4);
     uint16_t func_gav = 14; memcpy(ctda + 8, &func_gav, 2);
     int32_t av_speech = 45; memcpy(ctda + 12, &av_speech, 4);
@@ -1492,6 +1613,7 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     uint16_t func_gid = 72; memcpy(ctda_id + 8, &func_gid, 2);
     memcpy(ctda_id + 12, &doc_fid, 4);
     uint8_t ctda_exp[24]; memset(ctda_exp, 0, sizeof(ctda_exp));
+    ctda_exp[0] = (uint8_t)(FNVPSP_CTDA_OP_GE << 5); /* Explosives >= 25 */
     float ereq = 25.0f; memcpy(ctda_exp + 4, &ereq, 4);
     memcpy(ctda_exp + 8, &func_gav, 2);
     int32_t av_exp = 35; memcpy(ctda_exp + 12, &av_exp, 4);
@@ -1594,7 +1716,56 @@ static void make_synthetic_esm(const char *path, const char *world_name, const c
     write_sub(&buf, &len, "NAME", &stat_base, 4);
     write_sub(&buf, &len, "DATA", idata, sizeof(idata));
     write_rec(f, "REFR", base_id + 61, buf, (uint32_t)len, 0);
-    free(buf);
+    free(buf); buf = NULL; len = 0;
+
+    /* v0.23.0 Self-Test Records: LIGH point light + ALCH (Jet) + LVLI + CONT + placed LIGH REFR */
+    {
+        uint8_t ldata[24]; memset(ldata, 0, sizeof(ldata));
+        uint32_t tneg = 0xFFFFFFFFu, rad = 560u, lfl = 0x0008u;
+        float falloff = 1.0f, fov = 90.0f, fade = 1.0f;
+        memcpy(ldata + 0, &tneg, 4); memcpy(ldata + 4, &rad, 4);
+        ldata[8] = 255; ldata[9] = 180; ldata[10] = 96; ldata[11] = 0;
+        memcpy(ldata + 12, &lfl, 4); memcpy(ldata + 16, &falloff, 4); memcpy(ldata + 20, &fov, 4);
+        write_sub(&buf, &len, "EDID", "GoodspringsLamp01", 18);
+        write_sub(&buf, &len, "DATA", ldata, sizeof(ldata));
+        write_sub(&buf, &len, "FNAM", &fade, 4);
+        write_rec(f, "LIGH", base_id + 80, buf, (uint32_t)len, 0);
+        free(buf); buf = NULL; len = 0;
+
+        uint32_t lbase = base_id + 80;
+        float lp[6] = { 140.0f, -140.0f, 175.0f, 0.0f, 0.0f, 0.0f };
+        write_sub(&buf, &len, "NAME", &lbase, 4);
+        write_sub(&buf, &len, "DATA", lp, sizeof(lp));
+        write_rec(f, "REFR", base_id + 81, buf, (uint32_t)len, 0);
+        free(buf); buf = NULL; len = 0;
+
+        float jwt = 0.1f; uint8_t enit[20]; memset(enit, 0, sizeof(enit));
+        int32_t jval = 20; memcpy(enit, &jval, 4);
+        write_sub(&buf, &len, "EDID", "ChemJet", 8);
+        write_sub(&buf, &len, "FULL", "Jet", 4);
+        write_sub(&buf, &len, "DATA", &jwt, 4);
+        write_sub(&buf, &len, "ENIT", enit, sizeof(enit));
+        write_rec(f, "ALCH", base_id + 82, buf, (uint32_t)len, 0);
+        free(buf); buf = NULL; len = 0;
+
+        uint8_t cn = 0u, fl = 3u; uint8_t lvlo[12]; memset(lvlo, 0, sizeof(lvlo));
+        uint16_t llvl = 1, lcnt = 2; uint32_t litem = base_id + 82;
+        memcpy(lvlo + 0, &llvl, 2); memcpy(lvlo + 4, &litem, 4); memcpy(lvlo + 8, &lcnt, 2);
+        write_sub(&buf, &len, "EDID", "LootChemStash", 14);
+        write_sub(&buf, &len, "LVLD", &cn, 1);
+        write_sub(&buf, &len, "LVLF", &fl, 1);
+        write_sub(&buf, &len, "LVLO", lvlo, sizeof(lvlo));
+        write_rec(f, "LVLI", base_id + 83, buf, (uint32_t)len, 0);
+        free(buf); buf = NULL; len = 0;
+
+        uint8_t cnto[8]; uint32_t cfid = base_id + 83; int32_t ccnt = 1;
+        memcpy(cnto, &cfid, 4); memcpy(cnto + 4, &ccnt, 4);
+        write_sub(&buf, &len, "EDID", "DocChemCrate", 13);
+        write_sub(&buf, &len, "FULL", "Medical Footlocker", 19);
+        write_sub(&buf, &len, "CNTO", cnto, sizeof(cnto));
+        write_rec(f, "CONT", base_id + 84, buf, (uint32_t)len, 0);
+        free(buf); buf = NULL; len = 0;
+    }
     fclose(f);
 }
 
@@ -1701,11 +1872,17 @@ int pipeline_generate_selftest_fixture(const char *out_data_dir) {
     make_synthetic_character_nif(nif_path, "textures\\characters\\securitron_victor.dds", 1);
     snprintf(nif_path, sizeof(nif_path), "%s/benny_suit.nif", chars_dir);
     make_synthetic_character_nif(nif_path, "textures\\characters\\benny_suit.dds", 0);
-    char head_dir[1280];
+    char head_dir[1280], lod_dir[1280];
     snprintf(head_dir, sizeof(head_dir), "%s/head", chars_dir);
     fs_mkdir_p(head_dir);
     snprintf(nif_path, sizeof(nif_path), "%s/headhuman.nif", head_dir);
     make_synthetic_character_nif(nif_path, "textures\\characters\\courier_vault21.dds", 0);
+
+    /* v0.23.0 Self-Test: 72+ char retail WastelandNV distant landscape LOD mesh */
+    snprintf(lod_dir, sizeof(lod_dir), "%.1150s/meshes/landscape/lod/wastelandnv/blocks", out_data_dir);
+    fs_mkdir_p(lod_dir);
+    snprintf(nif_path, sizeof(nif_path), "%.1200s/wastelandnv.level4.x-16.y-16.nif", lod_dir);
+    make_synthetic_nif(nif_path);
 
     char kf_path[1280];
     snprintf(kf_path, sizeof(kf_path), "%s/forward_walk.kf", chars_dir);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FNV PSP Builder (v0.7.0) — Cross-Platform Desktop GUI for Windows, Linux & macOS.
+FNV PSP Builder (v0.23.0) — Cross-Platform Desktop GUI for Windows, Linux & macOS.
 Uses only Python 3 standard library (tkinter / ttk) so it runs natively on Linux
 and Windows and packages cleanly into a standalone Windows .exe via PyInstaller.
 
@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.22.0"
+VERSION = "0.23.0"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -399,10 +399,10 @@ class FnvPspBuilderApp:
         c2 = self._card(self.tab_ctrl, "Quick Button Reference")
         info = (
             "  R-Trigger : Fire Weapon (No ADS) / Confirm Menus\n"
-            "  L-Trigger : Enter / Toggle V.A.T.S. Tactical Targeting\n"
+            "  L-Trigger : Enter / Toggle V.A.T.S. (6-Limb Crippling!) / [L] Trade Gear in Companion Wheel\n"
             "  Analog    : Walk freely across Goodsprings -> Primm -> Novac -> Boulder City -> New Vegas Strip\n"
-            "  SELECT    : Open 5-Tab Pip-Boy 3000 (Stats / Items / Data / Live Mojave Map / Radio) & Level-Up\n"
-            "  START     : Pause Menu (Save / Load Slot 0 on ms0:/PSP/SAVEDATA/FNVPSP000/)"
+            "  SELECT    : Open 5-Tab Pip-Boy 3000 (96 Items, 8 Chems, Landmines, 48 Perks) & Level-Up\n"
+            "  START     : Pause Menu (Save v12 Slots, CPU Clock)  |  L+R+SELECT: HW-SKIN/LIGH/LOD/VFPU Perf"
         )
         ttk.Label(c2, text=info, style="Card.TLabel", font=("Courier", 9)).pack(anchor="w")
 
@@ -469,6 +469,23 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
+            "=== IMPLEMENTED IN v0.23.0 (PSP HARDWARE CEILING PHASE 1 & DEEP RETAIL ESM RPG — FMT v3 / SAVE v12) ===\n"
+            "  * Sony PSP-2000/3000 Hardware Ceiling Silicon Unlocks:\n"
+            "    - GE Hardware 8-Bone Vertex Skinning (sceGuBoneMatrix 0..7 + GU_WEIGHT_8BIT | GU_WEIGHTS(8)),\n"
+            "      zero per-vertex CPU skinning copies, exact 128 == 1.0f weight normalization.\n"
+            "    - All 4 GE Hardware Lights (GU_LIGHT0..3) driven by retail ESM LIGH point lights\n"
+            "      (cell_lights.plgt) + Pip-Boy flashlight + gunfire/blast flashes + GU_SPECULAR metal/water!\n"
+            "    - Safe-Bank Allegrex VFPU Acceleration (banks 4-7 only, 0 bank 0-3 clobbers, verified by ELF audit)\n"
+            "      and Retail Distant Landscape LOD Streaming (lod_index.plod from meshes/landscape/lod/).\n"
+            "  * Deep Retail ESM RPG, Combat & Simulation Overhaul:\n"
+            "    - Data-Driven CONT/LVLI/WEAP/ARMO/ALCH/AMMO Container Loot (world_loot.plut) w/ recursion cap 4.\n"
+            "    - Expanded Caps: 48 live mechanical Perks (uint64_t), 28 Armors, 48 Weapons, 96 Inventory items,\n"
+            "      12 Factions, 64 Quests & 8 Dialogue choices.\n"
+            "    - 8 Chems (Jet/Turbo slow-mo, Psycho, Buffout, Med-X, Mentats, Stealth Boy cloak, Hydra) +\n"
+            "      Addiction/Withdrawal + Fixer + Doctor Cure + Frag/Pulse/Bottlecap Landmines w/ crouch disarm!\n"
+            "    - Enemy 6-Limb Crippling (Leg 0.5x speed, Arm 0.5x accuracy, Head 1.35x dmg + stagger),\n"
+            "      Real Light/Noise Stealth Evaluator, Companion [L] Trade Gear auto-equip, Runtime Retail ESM\n"
+            "      CTDA Condition Evaluator (dialogue.pdlg v3, 10 opcodes w/ AND/OR precedence) & Save v12!\n\n"
             "=== IMPLEMENTED IN v0.22.0 (FULL RETAIL ASSETS, ZERO-BLACK-SCREEN FIX & HYBRID <1.8 GB UMD) ===\n"
             "  * Boot-First Zero-Black-Screen Architecture: Removed user-mode pspSdkLoadStartModule(fnv_edram.prx),\n"
             "    eliminated all VFPU bank 0-3 clobbers, renders Frame 0 before asset I/O, rejects stale v1 data,\n"
@@ -562,15 +579,18 @@ class FnvPspBuilderApp:
             "      Dialogue NPC speaker plate & RobCo Pip-Boy Model 3000 bezel (100% Save v8 compatible!).\n"
             "  * Built atop v0.11-0.17.0: Articulated Mojave Creature Rigs, seamless desert terrain, 3D Sunset\n"
             "    Title Screen, 6-plane Rust culler, 3D Weather, Act III Hoover Dam (32 quests) & 333 MHz ME Radio.\n\n"
-            "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.22.0] Retail FaceGen + .lip Lip-Sync, Multi-Cell DLC Sub-Worlds & Companion Inventory:\n"
-            "            Parse FaceGen .egm/.tri morphs & .lip sync; multi-cell Sierra Madre/Zion/Big MT/Divide;\n"
-            "            companion inventory sharing UI + DLC companions; expand toward ~120+ weapons & ~88 perks.\n"
-            "  [v0.23.0] Retail Multi-Cell Vaults, Expanded Side Quests & Hardware-Tested MIST/VME PRX:\n"
-            "            Stream Vaults 3/11/19/22/34 & Nellis/McCarran interiors; expand side-quest parity.\n"
-            "  [v1.0.0]  1:1 fnv_decomp + Clean-Room GECK Script VM Certification: Direct MIPS\n"
-            "            fnv_decomp logic + SCPT/CTDA/DIAL/INFO/QUST bytecode VM running every retail\n"
-            "            quest & DLC script straight from user ESMs at locked 30 FPS on PSP-2000/3000.\n\n"
+            "=== MASTER HARDWARE-CEILING 1:1 PORT ROADMAP (v0.23.0 -> v1.0.0) ===\n"
+            "  [v0.24.0] FaceGen Morphs, Real-Time Shadows, Env-Map Reflections & Full Vault/Catalog Parity:\n"
+            "            FaceGen .egm/.tri NPC morphs + .lip dialogue lip-sync; projected/stencil character\n"
+            "            shadows & GU_ENVIRONMENT_MAP metallic/water reflections; multi-cell Vaults\n"
+            "            (3/11/19/22/34) + multi-cell DLC sub-worlds; ~88 perks, ~120+ retail/GRA weapons &\n"
+            "            40+ mods; weighted Hardcore ammo, Well Rested beds & DLC temporary companions.\n"
+            "  [v0.25.0] Clean-Room GECK SCPT Bytecode VM, PACK Radiant AI, NAVM Pathfinding & Dual-Core ME/MIST/VME:\n"
+            "            Execute retail SCPT/SCDA bytecode, TRIG boxes, PACK AI schedules & NAVM A* pathfinding\n"
+            "            from user ESMs; ~75+ side quests; hardware-validated dual-core MIST/VME PRX.\n"
+            "  [v1.0.0]  1:1 fnv_decomp Parity & Physical PSP-2000/3000 30 FPS Certification: Direct MIPS\n"
+            "            fnv_decomp logic + full Base & 5-DLC quest/script parity certified at locked 30 FPS\n"
+            "            on real Sony PSP-2000/3000 hardware (2 MiB & optional 4 MiB eDRAM).\n\n"
             "GitHub Repo: https://github.com/MrZum0/fnv-psp   |   Full Parity Matrix: docs/ROADMAP.md"
         )
         box = scrolledtext.ScrolledText(c1, height=22, bg=BG_INPUT, fg="#E8E4DC",
@@ -754,7 +774,7 @@ class FnvPspBuilderApp:
             data_dir = src_dir
             if selftest:
                 data_dir = str(Path(out_dir) / ".selftest_fixture")
-                self.ui_queue.put(("log", f"Generating synthetic FNV v0.7.0 fixture in {data_dir}..."))
+                self.ui_queue.put(("log", f"Generating synthetic FNV v{VERSION} fixture in {data_dir}..."))
                 r = subprocess.run([str(self.pipeline_bin), "selftest-fixture", "--out", data_dir],
                                    capture_output=True, text=True)
                 if r.returncode != 0:
