@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional GitHub Release tag (e.g. v0.7.0) to pull EBOOT.PBP from and attach Windows/Linux packages to"
+        description: "Optional GitHub Release tag (e.g. v2.0.0-alpha.1) to pull EBOOT.PBP from and attach Windows/Linux packages to"
         required: false
         default: ""
   push:
@@ -45,35 +45,20 @@ jobs:
           gh release download "${{ steps.tag.outputs.name }}" -p "EBOOT.PBP" -D dist || true
           gh release download "${{ steps.tag.outputs.name }}" -p "fnv_edram.prx" -D dist || true
 
-      - name: Build, self-test & package Linux x64 builder
+      - name: Build, run full v2 test suite & package Linux x64 builder
         run: |
           chmod +x scripts/build_linux.sh
           ./scripts/build_linux.sh
-          (cd psp_rust_core && cargo test && cargo build --release)
-          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-format-truncation \
-            -D_POSIX_C_SOURCE=200809L \
-            tests/test_engine_and_pipeline.c \
-            psp_engine/src/engine_logic_bridge.c \
-            psp_engine/src/engine_me.c \
-            psp_engine/src/engine_world.c \
-            psp_engine/src/engine_vats.c \
-            psp_engine/src/engine_input.c \
-            psp_engine/src/engine_physics.c \
-            psp_engine/src/engine_anim.c \
-            psp_engine/src/engine_quest.c \
-            psp_engine/src/engine_assets.c \
-            psp_engine/src/engine_dialogue.c \
-            psp_engine/src/engine_rpg.c \
-            psp_engine/src/engine_minigames.c \
-            psp_engine/src/engine_companions.c \
-            psp_engine/src/engine_casino.c \
-            psp_engine/src/engine_save.c \
-            psp_engine/src/engine_audio.c \
-            psp_engine/src/engine_media.c \
-            psp_rust_core/target/release/libfnv_psp_rs.a \
-            -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include \
-            -lm -lpthread -ldl -o /tmp/test_fnv_linux
-          /tmp/test_fnv_linux
+          (cd psp_rust_core && cargo test --lib && cargo build --release)
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge tests/test_v2_formats.c -o /tmp/t1 && /tmp/t1
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge -Ipipeline_core tests/test_pipeline_compilers.c pipeline_core/{bsa_reader,esm_parser,nif_compiler,kf_compiler,tex_compiler}.c -lz -lm -o /tmp/t2 && /tmp/t2
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge tests/test_pipeline_e2e.c -o /tmp/t3 && /tmp/t3
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include tests/test_engine_core.c psp_engine/src/core/{boot,pak_vfs,edram_me,config,input,save}.c -lm -o /tmp/t4 && /tmp/t4
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include tests/test_engine_gfx.c psp_engine/src/gfx/{gfx_device,gfx_texpool,gfx_mesh,gfx_terrain,gfx_sky,gfx_hud,gfx_pipboy}.c psp_engine/src/core/{pak_vfs,save,edram_me}.c -lm -o /tmp/t5 && /tmp/t5
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include tests/test_engine_world_audio.c psp_engine/src/world/*.c psp_engine/src/audio/*.c psp_engine/src/gameplay/*.c psp_engine/src/core/{pak_vfs,config,save,edram_me}.c psp_rust_core/target/release/libfnv_psp_rs.a -lm -lpthread -ldl -o /tmp/t6 && /tmp/t6
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -Ifnv_decomp_bridge -Ipsp_engine/src -Ipsp_rust_core/include tests/test_engine_gameplay.c psp_engine/src/gameplay/*.c psp_engine/src/world/*.c psp_engine/src/audio/*.c psp_engine/src/core/{pak_vfs,config,input,save,edram_me}.c psp_rust_core/target/release/libfnv_psp_rs.a -lm -lpthread -ldl -o /tmp/t7 && /tmp/t7
+          python3 tests/test_exporter_hybrid.py
+          python3 tests/test_builders_contract.py
 
       - name: Upload Linux workflow artifact
         uses: actions/upload-artifact@v4

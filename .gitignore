@@ -1,6 +1,7 @@
-# macOS metadata
+# macOS metadata & scratch
 .DS_Store
 ._*
+.superpowers/
 
 # Build outputs & packaged artifacts (distributed via GitHub Releases)
 dist/

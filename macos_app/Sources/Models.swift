@@ -74,28 +74,28 @@ enum TexFormatOption: Int, CaseIterable, Identifiable {
 }
 
 enum ControlPreset: Int, CaseIterable, Identifiable {
-    case peaceWalker = 0
-    case resistance  = 1
-    case classicTPS  = 2
+    case classicDPad = 0
+    case faceCam = 1
+    case southpaw = 2
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .peaceWalker: return "Peace Walker (Face Camera)"
-        case .resistance:  return "Resistance: Retribution (Soft Lock)"
-        case .classicTPS:  return "Classic Third-Person (D-Pad Cam)"
+        case .classicDPad: return "Classic Third-Person (D-Pad Cam)"
+        case .faceCam:     return "Face-Button Camera (Peace Walker)"
+        case .southpaw:    return "Southpaw (Swapped Move/Look)"
         }
     }
 
     var summary: String {
         switch self {
-        case .peaceWalker:
-            return "Nub: Move • Face Buttons: Camera • R: Fire • L: V.A.T.S. • D-Pad: Reload/Crouch/Interact"
-        case .resistance:
-            return "Nub: Move • Soft Lock Aim • R: Fire • L: V.A.T.S. • Square: Reload • Cross: Interact"
-        case .classicTPS:
+        case .classicDPad:
             return "Nub: Move • D-Pad: Orbit Camera • R: Fire • L: V.A.T.S. • Face: Jump/Reload/Interact"
+        case .faceCam:
+            return "Nub: Move • Face Buttons: Camera • R: Fire • L: V.A.T.S. • D-Pad: Reload/Crouch/Interact"
+        case .southpaw:
+            return "Nub: Look • D-Pad: Move • R: Fire • L: V.A.T.S. • Square: Reload • Cross: Interact"
         }
     }
 }

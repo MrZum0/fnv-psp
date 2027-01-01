@@ -173,7 +173,7 @@ struct PspScreenPreview: View {
                         faceBtn("○", acc: acc)
                     }
                     faceBtn("✕", acc: acc)
-                    Text(preset == .peaceWalker ? "CAM" : "ACT")
+                    Text(preset == .faceCam ? "CAM" : "ACT")
                         .font(.system(size: 8, weight: .bold, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .padding(.top, 6)

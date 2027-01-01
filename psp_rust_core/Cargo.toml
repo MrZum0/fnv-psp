@@ -1,9 +1,9 @@
 [package]
 name = "fnv_psp_rs"
-version = "0.21.1"
+version = "2.0.0-alpha.1"
 edition = "2021"
 license = "MIT"
-description = "no_std Rust acceleration core for Fallout: New Vegas PSP (mipsel-sony-psp + host), inspired by slaterain/nv-rs, AndrewAltimit/rust-psp, and hobbo91/ReSA-PSP-DX."
+description = "Clean-slate v2 no_std Rust MIPS2 core for Fallout: New Vegas PSP (culling, cell streaming, terrain, concave capsule-triangle collision, FNV combat math, 2-bone LBS skinning)."
 
 [lib]
 name = "fnv_psp_rs"

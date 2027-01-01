@@ -14,10 +14,10 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    Text("FNV PSP Builder v0.21.1")
+                    Text("FNV PSP Builder v2.0.0-alpha.1")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(runner.hudTheme.color)
-                    Text("Apple Silicon • PSP-2000/3000 (4 MB eDRAM)")
+                    Text("Clean-Slate v2 • Apple Silicon • PSP-2000/3000")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(runner.bundledEbootURL != nil ? "EBOOT + PRX + ISO/CSO/ZSO + PDF ✓" : "EBOOT.PBP missing")
@@ -228,6 +228,15 @@ struct ContentView: View {
                 Toggle("Mitchell-Netravali resampling + unsharp detail boost (keeps small textures crisp)", isOn: $runner.enableSharpen)
                 Toggle("Skip unused non-diffuse maps (_n normal, _g glow, _m mask — saves ~45% space)", isOn: $runner.skipNonDiffuse)
                 Toggle("Apply 16-byte × 8-row PSP GE hardware texture swizzling", isOn: $runner.swizzleTextures)
+                Picker("Mojave Atmospheric Fog Distance", selection: $runner.fogPreset) {
+                    Text("Subtle (38m–105m)").tag(0)
+                    Text("Balanced (28m–84m — Rec.)").tag(1)
+                    Text("Dense (20m–62m, Max FPS)").tag(2)
+                }
+                Toggle("Opt-in 4 MiB eDRAM PRX (Default OFF — CFW Safe)", isOn: $runner.edramPrxOptIn)
+                Text("4 MiB eDRAM auto-activates on PPSSPP. On real PSP-2000/3000 CFW, add `game, ms0:/PSP/GAME/FNVPSP/fnv_edram.prx, on` to `ms0:/seplugins/PLUGINS.TXT` (ARK-4) or `game.txt` (PRO/ME).")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             SectionCard("Mesh Decimation & Audio Budgets") {
@@ -326,7 +335,7 @@ struct ContentView: View {
                     Toggle("Verify ISO/CSO/ZSO sectors after export", isOn: $runner.verifyDiscImages)
                         .font(.caption)
                 }
-                Text("Disc images write into <Output>/ISO/<name>.{iso,cso,zso} with DISC_ID FNVP00001 and MEMSIZE=1 preserved. Saves remain on ms0:/PSP/SAVEDATA/FNVPSP000/.")
+                Text("Disc images write into <Output>/ISO/<name>.{iso,cso,zso} with DISC_ID FNVP00001 and MEMSIZE=1 preserved (auto-splitting >1.75 GiB packs to ms0:/ sidecar). Saves live on ms0:/PSP/SAVEDATA/FNVPSP2/.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -456,36 +465,26 @@ struct ContentView: View {
     // MARK: - 5. Roadmap & 1:1 Original-Game Parity Audit
     private var roadmapView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SectionCard("Current Implementation Status (v0.21.1)",
-                        subtitle: "Goal: True 1:1 Playable Fallout: New Vegas + 5 DLCs on Sony PSP-2000/3000 (30 FPS). Full parity matrix in docs/ROADMAP.md.") {
-                roadmapRow("4 MiB eDRAM Kernel Unlock, Dual-Core Media Engine (ME/MIST/VME) & PSP Survival Guide Architecture", "Working (v0.21.1)", .green,
-                           "Integrates PSP homebrew community optimizations from TheMrIron2's PSP Survival Guide & mcidclan's me-core/MIST/VME/edram-0x400000 (v0.21.1 fixes v0.21.0 black screen on PSP/PPSSPP by switching to alternating double-buffered GU_DIRECT display lists with init DCache invalidate, compiling exports.o into fnv_edram.prx syslib exports, removing unmapped NID 0x5BAA5439, and guarding PRX loading with sceIoGetstat): unlocks full 4 MiB hardware eDRAM on PSP-2000/3000 (384 texture slots w/ automatic 2 MiB fallback on PSP-1000/PPSSPP); adds 3-pipeline Media Engine bridge (engine_me.c + optional ENABLE_ME_MIST=1 via setup_mcidclan_me.sh), non-indexed flat .pmdl fast-path, Allegrex VFPU math & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant, and 333/222 MHz CPU test toggle + 3-Pipeline Perf Monitor!")
-                roadmapRow("1:1 Retail ESM XMRK Map Markers, Enterable XTEL Interiors, Swimming, Radiant AI, 16 Perks & Clinic Implants", "Working (v0.21.0)", .green,
-                           "Massive 1:1 retail Fallout: New Vegas parity leap: esm_tool.c now extracts all ~187+ retail XMRK Map Markers (world_markers.pmrk -> up to 192 fast-travel hubs!) and full 28-byte XTEL Teleport Doors (world_doors.pdr -> dynamic streaming of ANY retail ESM interior cell + return door via engine_enter_retail_interior()); adds Swimming physics & HUD O2 Breath Meter across Lake Mead, Virgin River, Colorado River & Goodsprings Source; 24-hour Radiant AI NPC schedules (day patrols vs. evening home rest); New Vegas Medical Clinic + Dr. Usanagi with all 9 canonical Endurance-capped Implants (7 S.P.E.C.I.A.L. + Sub-Dermal Armor +4 DT + Monocyte Breeder HP regen); doubles Perks from 8 to 16 (+Jury Rigging, Grim Reaper's Sprint, Better Criticals, Adamantium Skeleton, Chemist, Rad Child, Silent Running & Power Armor Training gate!) + Save v10!")
-                roadmapRow("Complete Original Base + All 5 DLC Music, 6 Radio Stations, Real DJs & ALL ~65,000+ Voice Lines", "Working (v0.20.0)", .green,
-                           "Removes all audio truncation limits so 100% of original Fallout: New Vegas + Dead Money, Honest Hearts, Old World Blues, Lonesome Road & GRA music and voice lines are extracted, optimized & streamed on PSP 333 MHz Media Engine hardware (0% main CPU drop!): 3-pass pipeline (Pass 1: 100% stereo 44.1 kHz music + 6 radio stations; Pass 2: 100% mono 44.1 kHz 48 kbps voice lines — 2x faster & 50% smaller, incl. .xwm/.ogg/.wav/.mp3; Pass 3: SFX + binary voice_index.pvox); on-disk voice_index.pvox uses only 408 bytes of RAM for ALL ~65,000+ retail voice lines with O(log N) exact Bethesda INFO FormID matching + O(1) 48-role Base/DLC/Companion/DJ VoiceType pools; 6 Pip-Boy Radio stations (+Mysterious Broadcast OWB & Sierra Madre Broadcast DM) with real Mr. New Vegas & Tabitha DJ interleaving + 9 Dynamic Context-Aware Music Scores (Title, Mojave, Interior, Combat, 4 DLCs, Ending)!")
-                roadmapRow("Deep Story Integration, Multi-Turn Branching Dialogue, Retail ESM Story Extraction & Notes Codex", "Working (v0.19.0)", .green,
-                           "Major narrative leap toward retail FNV: esm_tool.c now extracts INFO ANAM & CTDA GetIsID speaker FormIDs, all 13 FNV dialogue skills (incl. Explosives/Lockpick/Sneak/Survival/Melee/Energy/Unarmed), and retail NOTE/TERM lore into story_notes.pnot; dialogue_load_pdlg() injects up to 256 speaker-matched retail ESM lines straight into matching NPCs; full multi-turn branching dialogue trees (node_id) across the entire story cast with 10 newly added iconic story characters & terminals (Deputy Beagle in Primm, Oliver Swanick & Vulpes Inculta Cold, Cold Heart in Nipton, Jeannie May Crawford & Safe Bill of Sale detective arc for Boone's One for My Baby in Novac, Swank evidence branch + Benny fleeing to The Fort + Mark of Caesar, CAESAR + Securitron Vault Terminal Upgrade vs. Destroy at The Fort, Christine Royce & Father Elijah Vault Trap Terminal in Dead Money, Daniel + Survivalist Terminal Zion choice in Honest Hearts, Dr. Mobius Hologram plot twist in Old World Blues, and Ulysses' 4-way Divide Missile Silo decision); Pip-Boy DATA -> NOTES & HOLOTAPES codex reader (12 canonical + retail ESM notes), choice-reactive 6-slide Ending Slideshow & Save v9!")
-                roadmapRow("Complete Retail Base + All 5 DLC Visual Overhaul (hcnawbRdLoY Reference Parity)", "Working (v0.18.0)", .green,
-                           "Direct visual parity pass across Base Game + all 4 Story DLCs: Art-Deco Strip Casinos (Tops, Gomorrah, Vikki & Vance w/ neon marquees, porte-cocheres & palms), Hoover Dam fluted parapet + Winged Figures + Lake Mead, shimmering animated water planes (Goodsprings Source, Virgin River + wooden Footbridge, Lake Mead, Colorado River), Dinky open toothy sniper jaw, Doc Mitchell sunbeams/wall clock/eye chart/Radiation King Radio/Fire Hose cabinet; Dead Money Spanish Villa colonnade, fountain, bell tower, casino spire, Collar Speaker (style 24), 37 Gold Bars (style 25) & Ghost People Hazmat rigs; Honest Hearts Navajo cliffs, Zion Pines, Sorrows teepee camp & Joshua Graham bandaged SLCPD rig; Old World Blues Geodesic Think Tank Dome, Tesla Coils (style 26), Atomic Mainframes (style 27) & floating Think Tank brain-in-biogel-jar trio (Dr. Klein, Dr. 0, Dr. Dala); Lonesome Road Hopeville Silo cyan strip lights, Collapsed I-15 Overpass, ICBM Warhead (style 28) & Ulysses Old World Flag Duster; 4 DLC Armors (12 total), 5 DLC 3D weapons, red [STEAL] prompt + WG/VAL tooltip, top-right Dialogue speaker plate & Pip-Boy Model 3000 bezel.")
-                roadmapRow("Gameplay Fidelity, Creature Rigs, Seamless Mojave Terrain & HUD/Dialogue Overhaul", "Working (v0.17.0)", .green,
-                           "Forensic overhaul from live gameplay capture: eliminates cyan-box Deathclaws (new articulated Deathclaw, Gecko, Radscorpion, Super Mutant, Feral Ghoul, ED-E & Rex rigs), cone-body NPCs (mean-width chest check), arms-overhead firing clips (clamped .kf sampling), paddle weapons (wrist-seated firearms + star muzzle flash), desert carpet seams (dedicated height-welded outer desert skirt), purple-plinth desert cars (style 21 rusted Corvega), blocky cliffs/signs/poles (sculpted outcrops, twin-post signs, timber utility poles, wooden crosses & Joshua trees), Doc Mitchell interior arch/kitchen/IV details, live 3D Mojave Sunset + NCR Ranger Title screen, panoramic Intro skyline, FNV dialogue face-zoom & zero-overlap word-wrapped HUD.")
-                roadmapRow("Cross-Hardware FNV Port Architecture, Weather, Act III Hoover Dam & 5 DLCs", "Working (v0.16.0)", .green,
-                           "Integrates PS Vita/Switch/Android/iOS/macOS/Rust FNV port breakthroughs (NIF NaN sanitization, NiAlphaProperty foliage cutouts, UV/normal decimation, ESM GRUP + Gamebryo Z-up REFR fix, Rust 6-plane AABB + detailGroup culler, runtime fnv_psp.cfg & spike profiler) + 3D Weather, Act III Hoover Dam (4 faction endings + 6-slide Ending Slideshow), all 5 playable DLCs + GRA (32 quests) & Save v8.")
-                roadmapRow("Pinned 256-Slot VRAM/RAM Pool, 2.4km 32-Hub Mojave, 24h Day/Night & Wait", "Working (v0.15.0)", .green,
-                           "256-slot pinned EDRAM + Main-RAM texture pool (zero LRU corruption), full surface texturing, 2,400m x 2,400m 32-hub Mojave, 24h solar sky + Pip-Boy Flashlight, 1-24h Wait menu, RAM/Save World Memory & overhauled right-shoulder 3rd-person camera.")
-                roadmapRow("8 Companions, Casinos, Caravan, RPG Minigames, ME Audio & Cross-Platform Builders", "Working (v0.11–14.0)", .green,
-                           "All 8 companions + 8-slice Wheel, playable Blackjack/Roulette/Slots/Caravan, native 44.1 kHz stereo retail Radio on 333 MHz ME (4 stations), VFPU 2-bone LBS skinning, CharGen, Lockpicking, Hacking, Crafting, Weapon Mods, Explosives/Melee V.A.T.S., Crime/Disguises & Folder/ISO/CSO/ZSO exporter.")
+            SectionCard("Clean-Slate Rebuild Status (v2.0.0-alpha.1)",
+                        subtitle: "Complete from-scratch v2 architecture (legacy v0.1-v0.21.1 archived on branch legacy-v0). Full parity matrix in docs/ROADMAP.md.") {
+                roadmapRow("Guaranteed Frame-0 Boot Screen & CFW-Safe 2/4 MiB eDRAM", "Working (v2.0.0-alpha.1)", .green,
+                           "Opens 480x272 GU_DIRECT (2x1 MiB display lists) and draws a live Mojave Amber boot console on Frame 0 before touching storage, AV modules, or packs — structurally preventing silent black screens. Removes unsafe user-mode kernel PRX calls (auto-detects 4 MiB eDRAM on PPSSPP or CFW PLUGINS.TXT, isolates VFPU to Matrix 4 M400-M700, uses safe memcpy for EDRAM uploads).")
+                roadmapRow("Retail-Data-First ESM/BSA/NIF/TXST/LAND Compiler & Indexed .ppak/.pvpk Archives", "Working (v2.0.0-alpha.1)", .green,
+                           "Zero hardcoded proxy rooms and zero filename-substring texture/outfit guessing! Extracts FalloutNV.esm + all 5 DLCs by exact FormID -> MODL / ARMO MODS->TXST (fixing Vault 21 vs. 101!), NiSkinData normalized 2-bone skinning (fixing NPC cones & wing shards), NiAlphaProperty + NiStencilProperty foliage, 1-pass pre-baked LTEX/TXST LAND terrain (zero black seams), concave Havok/visual collision triangles, and indexed .ppak/.pvpk archives (eliminating 100k loose-file FAT32 stalls).")
+                roadmapRow("Audited no_std Rust MIPS2 Core + Concave Interior Capsule-Triangle Collision", "Working (v2.0.0-alpha.1)", .green,
+                           "8/8 Rust O32 symbols audited with 0 undefs & 0 double-precision FPU ops: 6-plane AABB frustum culling, O(1) 3x3 cell streaming, LAND bilinear terrain, 4-iteration concave capsule-vs-triangle interior doorway collision, fnv_decomp DT/DR/ammo/V.A.T.S. math, and 2-bone LBS vertex skinning.")
+                roadmapRow("All-in-One Gameplay, 6 Radio Stations, ~65k Voices & Hybrid <1.8 GB UMD Export", "Working (v2.0.0-alpha.1)", .green,
+                           "Strictly Third-Person Only (R=Fire, L=V.A.T.S., no ADS), Doc Mitchell CharGen, 13 skills, 16 Perks, Dr. Usanagi's 9 Endurance-capped Implants, all 8 Companions + Wheel, Blackjack/Roulette/Slots/Caravan/Lockpick/Hack/Craft, Swimming + O2, 24h Radiant AI, Act I-III + 5 DLCs, 6 Radio stations + 9 dynamic scores, 408 B RAM voice_index.pvox, MPEG-2 .mps + .mp3 cutscenes, FormID Save v2 + World Memory, and Hybrid <1.8 GB UMD ISO/CSO/ZSO + auto-mounted ms0:/ sidecar packs.")
             }
 
-            SectionCard("Refined 1:1 Port Roadmap — Closing Every Gap to Retail FNV (v0.22.0 → v1.0.0)",
-                        subtitle: "Disciplined path to true 1:1 retail Fallout: New Vegas + 5 DLC fidelity on PSP-2000/3000 hardware (also in docs/ROADMAP.md).") {
-                roadmapRow("v0.22.0 — Retail FaceGen + .lip Sync, Full Multi-Cell DLC Sub-Worlds, Companion Inventory & 120+ Weapons", "Next (v0.22.0)", .orange,
-                           "Parse retail FaceGen .egm/.tri NPC morphs & .lip dialogue lip-sync; full multi-cell streaming across Sierra Madre Villa/Casino, Zion Valley, Big MT Crater & The Divide; companion inventory sharing UI + DLC temporary companions; expand toward ~120+ retail/GRA weapons, 40+ mods & ~88 perks.")
-                roadmapRow("v0.23.0 — Retail Multi-Cell Vaults, Full Side-Quest Catalog (~75+) & Native MIST/VME Binary Release", "Planned (v0.23)", .orange,
-                           "Stream multi-cell Vaults 3/11/19/22/34 & Nellis/Camp McCarran interiors natively; expand side-quest parity toward full retail catalog; ship pre-compiled mcidclan MIST/VME hardware-tested coprocessor modules.")
-                roadmapRow("v1.0.0 — 1:1 fnv_decomp + Clean-Room GECK Script VM Certification", "Target (v1.0.0)", .orange,
-                           "Direct MIPS fnv_decomp logic compilation + clean-room SCPT/CTDA/DIAL/INFO/QUST GECK bytecode VM running every retail quest, dialogue condition & DLC script natively from user ESMs at locked 30 FPS on PSP-2000/3000.")
+            SectionCard("Upcoming v2 Roadmap — Closing Every Remaining Gap to Retail FNV (v2.1 → v1.0.0)",
+                        subtitle: "Full scorecard in docs/ROADMAP.md & GitHub Wiki.") {
+                roadmapRow("v2.1 — Retail FaceGen .egm/.tri Morphs, .lip Sync & Multi-Cell DLC Sub-Worlds", "Next (v2.1)", .orange,
+                           "Parse retail FaceGen .egm/.tri NPC head/hair/beard morphs & .lip dialogue lip-sync; full multi-cell streaming across Sierra Madre, Zion Valley, Big MT & The Divide; companion inventory sharing UI; expand toward ~120+ retail/GRA weapons & ~88 perks.")
+                roadmapRow("v2.2 — Full Multi-Cell Vaults, ~75+ Side Quests & Hardware-Validated MIST/VME", "Planned (v2.2)", .orange,
+                           "Stream multi-cell Vaults 3/11/19/22/34 & Nellis/McCarran interiors natively; full retail side-quest catalog; hardware-validated mcidclan MIST/VME coprocessor modules.")
+                roadmapRow("v1.0.0 — Clean-Room GECK SCPT/CTDA/DIAL/INFO VM & Hardware 30 FPS Certification", "Target (v1.0.0)", .orange,
+                           "Execute every retail GECK script, quest condition, and DLC trigger natively from user ESMs at certified locked 30 FPS on Sony PSP-2000/3000.")
             }
         }
     }

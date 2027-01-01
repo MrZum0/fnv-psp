@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.21.1"
+VERSION = "2.0.0-alpha.1"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"
@@ -152,8 +152,10 @@ class FnvPspBuilderApp:
         self.var_audio_br = tk.IntVar(value=96)
         self.var_bsa_limit = tk.IntVar(value=0)
         self.var_audio_limit = tk.IntVar(value=0)
+        self.var_edram_prx = tk.BooleanVar(value=False)
+        self.var_fog_preset = tk.IntVar(value=1)
 
-        self.var_preset = tk.StringVar(value="peace_walker")
+        self.var_preset = tk.StringVar(value="classic_dpad")
         self.var_theme = tk.StringVar(value="amber")
         self.var_aim_assist = tk.IntVar(value=65)
         self.var_cam_sens = tk.DoubleVar(value=1.10)
@@ -335,6 +337,13 @@ class FnvPspBuilderApp:
                         variable=self.var_skip_nondiff).pack(anchor="w", pady=2)
         ttk.Checkbutton(c2, text="Apply 16-byte x 8-row PSP GE hardware swizzling",
                         variable=self.var_swizzle).pack(anchor="w", pady=2)
+        rfog = ttk.Frame(c2, style="Card.TFrame")
+        rfog.pack(fill="x", pady=4)
+        ttk.Label(rfog, text="Atmospheric Fog Preset:", style="Card.TLabel").pack(side="left", padx=(0, 6))
+        for fv, fl in [(0, "Subtle (38-105m)"), (1, "Balanced (28-84m)"), (2, "Dense (20-62m)")]:
+            ttk.Radiobutton(rfog, text=fl, value=fv, variable=self.var_fog_preset).pack(side="left", padx=6)
+        ttk.Checkbutton(c2, text="Opt-in 4 MiB eDRAM PRX (Default OFF — CFW Safe; requires ARK-4 PLUGINS.TXT / PRO game.txt on real PSP)",
+                        variable=self.var_edram_prx).pack(anchor="w", pady=2)
 
         c3 = self._card(self.tab_opt, "Mesh Simplification & Ultra-Fast Batched Audio Optimizer",
                         "v0.7.0 fast-copies PSP-ready MP3s directly in C and encodes WAV/OGG/high-bitrate audio in 16-file parallel ffmpeg batches (-compression_level 7).")
@@ -365,7 +374,7 @@ class FnvPspBuilderApp:
         r1.pack(fill="x", pady=4)
         ttk.Label(r1, text="Control Preset:", style="Card.TLabel").pack(side="left")
         ttk.Combobox(r1, textvariable=self.var_preset,
-                     values=["peace_walker", "resistance", "classic_tps"], width=18, state="readonly").pack(side="left", padx=(6, 18))
+                     values=["classic_dpad", "face_cam", "southpaw"], width=18, state="readonly").pack(side="left", padx=(6, 18))
         ttk.Label(r1, text="HUD Theme:", style="Card.TLabel").pack(side="left")
         ttk.Combobox(r1, textvariable=self.var_theme,
                      values=["amber", "green", "white"], width=12, state="readonly").pack(side="left", padx=6)
@@ -388,7 +397,7 @@ class FnvPspBuilderApp:
             "  L-Trigger : Enter / Toggle V.A.T.S. Tactical Targeting\n"
             "  Analog    : Walk freely across Goodsprings -> Primm -> Novac -> Boulder City -> New Vegas Strip\n"
             "  SELECT    : Open 5-Tab Pip-Boy 3000 (Stats / Items / Data / Live Mojave Map / Radio) & Level-Up\n"
-            "  START     : Pause Menu (Save / Load Slot 0 on ms0:/PSP/SAVEDATA/FNVPSP000/)"
+            "  START     : Pause Menu (Save / Load Slot 1 on ms0:/PSP/SAVEDATA/FNVPSP2/)"
         )
         ttk.Label(c2, text=info, style="Card.TLabel", font=("Courier", 9)).pack(anchor="w")
 
@@ -452,99 +461,32 @@ class FnvPspBuilderApp:
         c1 = self._card(self.tab_about, f"Fallout: New Vegas PSP v{VERSION} — Master 1:1 Port Roadmap & Parity Audit (MIT / WIP)",
                         "Disclaimer: Active work-in-progress, fully open-source project developed with AI assistance. Zero copyrighted Bethesda/Obsidian game assets are bundled. Full Parity Matrix: docs/ROADMAP.md")
         txt = (
-            "=== IMPLEMENTED IN v0.21.1 (4 MiB eDRAM, DUAL-CORE ME/MIST/VME & 1:1 WORLD/RPG SYSTEMS) ===\n"
-            "  * v0.21.1 Hotfix: Fixed v0.21.0 black screen on PSP/PPSSPP (switched to alternating GU_DIRECT\n"
-            "    double-buffered display lists w/ init DCache invalidate, compiled exports.o into fnv_edram.prx\n"
-            "    syslib exports, removed unmapped NID 0x5BAA5439 & added sceIoGetstat guard before PRX load).\n"
-            "  * PSP Hardware Breakthroughs (TheMrIron2 PSP Survival Guide + mcidclan ME/MIST/VME/eDRAM):\n"
-            "    - 4 MiB Hardware eDRAM Unlock (`fnv_edram.prx`): Companion kernel PRX automatically copied\n"
-            "      beside EBOOT.PBP calls sceGeEdramSetSize(0x400000) on PSP-2000/3000 (doubling VRAM from\n"
-            "      2 MB to 4 MB and raising texture slots to 384, w/ automatic 2 MB fallback on PSP-1000/PPSSPP!).\n"
-            "    - Dual-Core Media Engine Bridge (`engine_me.c` + `setup_mcidclan_me.sh`): 64-byte uncached\n"
-            "      MeJobPacket supporting mcidclan's me-core/MIST/VME (ENABLE_ME_MIST=1, initialized BEFORE\n"
-            "      sceUtilityLoadModule(AV)) to offload 16x8 texture swizzling, 6-plane AABB frustum clipping\n"
-            "      & VME Q15 audio mixing across 3 parallel pipelines (Allegrex + ME/VME + GE).\n"
-            "    - PSP Survival Guide GE & CPU Speedups: Double-Buffered GE Display Lists (GU_SEND +\n"
-            "      sceGuSendList), non-indexed flat .pmdl fast-path (zero GU_INDEX_16BIT stalls), Allegrex\n"
-            "      VFPU trig/sqrt & 16-byte lv.q/sv.q memcpy, strict -Wdouble-promotion -fsingle-precision-constant,\n"
-            "      and Pause Menu CPU CLOCK 333/222 MHz test toggle + 3-Pipeline Perf Monitor!\n"
-            "  * 1:1 Retail ESM World & Gameplay Parity:\n"
-            "    - Retail XMRK Map Markers (`world_markers.pmrk` -> up to 192 fast-travel hubs!) & full\n"
-            "      28-byte XTEL Teleport Doors (`world_doors.pdr` -> dynamic streaming of ANY enterable\n"
-            "      retail ESM interior cell + return door!).\n"
-            "    - Swimming physics + HUD O2 Breath Meter; 24-hour Radiant AI NPC schedules (day/night).\n"
-            "    - New Vegas Medical Clinic + Dr. Usanagi with ALL 9 canonical Endurance-capped Implants\n"
-            "      (7 S.P.E.C.I.A.L. + Sub-Dermal Armor +4 DT + Monocyte Breeder HP regen).\n"
-            "    - Expanded to 16 live Perks (+Jury Rigging, Grim Reaper's Sprint, Better Criticals,\n"
-            "      Adamantium Skeleton, Chemist, Rad Child, Silent Running, Power Armor Training) & Save v10!\n\n"
-            "=== BUILT ATOP v0.20.0 (COMPLETE ORIGINAL BASE + ALL 5 DLC MUSIC & VOICE LINES) ===\n"
-            "  * ALL Original Fallout: New Vegas + 5 DLC Music & 6 Pip-Boy Radio Stations (Zero Caps!):\n"
-            "    - Removed all 40/48-track truncation limits so 100% of Base Game + Dead Money, Honest\n"
-            "      Hearts, Old World Blues, Lonesome Road & GRA tracks are extracted & streamed on PSP ME HW!\n"
-            "    - 6 Pip-Boy Radio Stations: Radio Off (Dynamic Score), Radio New Vegas (+ real Mr. New\n"
-            "      Vegas DJ broadcasts!), Mojave Music Radio, Black Mountain Radio (+ real Tabitha DJ\n"
-            "      broadcasts!), Mysterious Broadcast (OWB jazz/blues) & Sierra Madre Broadcast (DM)!\n"
-            "    - 9 Dynamic Context-Aware Music Scores: Title Theme, Mojave Explore, Interior/Vault,\n"
-            "      Combat, Dead Money, Honest Hearts, Old World Blues, Lonesome Road & Ending Slideshow!\n"
-            "  * ALL ~65,000+ Original Retail NPC Voice Lines (`data/voice_index.pvox` — Only 408 B RAM!):\n"
-            "    - 3-Pass Audio Pipeline: Pass 1 = 100% Stereo 44.1 kHz music/radio; Pass 2 = 100% Mono\n"
-            "      44.1 kHz 48 kbps MPEG-1 voice lines (2x faster encode & 50% smaller, incl. .xwm/.ogg/.mp3);\n"
-            "      Pass 3 = RAM-cached core SFX + dual-indexed binary `voice_index.pvox`.\n"
-            "    - O(log N) on-disk exact Bethesda INFO FormID lookup so retail ESM dialogue lines speak\n"
-            "      their exact original voice recording, plus O(1) lookup across all 48 named Base Game +\n"
-            "      DLC + Companion + Radio DJ VoiceType pools with automatic music ducking at locked 30 FPS!\n\n"
-            "=== BUILT ATOP v0.19.0 (DEEP STORY INTEGRATION, MULTI-TURN DIALOGUE & NOTES CODEX) ===\n"
-            "  * Retail ESM Story Extraction (esm_tool.c -> dialogue.pdlg + story_notes.pnot):\n"
-            "    - Extracts INFO ANAM & CTDA GetIsID speaker FormIDs so retail ESM dialogue lines bind to\n"
-            "      their real NPC speakers (up to 256 cached lines injected live per matching NPC!).\n"
-            "    - Maps ALL 13 original FNV skills in CTDA & dialogue (fixing Easy Pete to [EXPLOSIVES 25],\n"
-            "      plus Medicine, Sneak, Survival, Lockpick, Melee, Energy Weapons & Unarmed checks!).\n"
-            "    - Extracts retail NOTE & TERM records into story_notes.pnot + hydrates QUST NNAM/CNAM logs!\n"
-            "  * Multi-Turn Branching Dialogue Trees & 10 Iconic Story Characters / Terminals:\n"
-            "    - Primm: Deputy Beagle rescue & holotape trail. Nipton: Oliver Swanick ('WHO WON THE\n"
-            "      LOTTERY?!') & Vulpes Inculta (Cold, Cold Heart speech + Ranger Ghost NCR report!).\n"
-            "    - Novac: Authentic One for My Baby detective arc — Jeannie May Crawford & Jeannie May's\n"
-            "      Safe holding the Bill of Sale proving Carla was sold to the Legion -> confront Boone!\n"
-            "    - Strip & The Fort: Swank evidence branch (disarms Benny's guards), Benny fleeing to\n"
-            "      The Fort + Mark of Caesar, CAESAR in Caesar's Pavilion (Hegelian Dialectics, tumor\n"
-            "      [Medicine 40] diagnosis) & Securitron Vault Terminal (Upgrade Mk II vs. Destroy Vault!).\n"
-            "    - All 4 Story DLC Choices: Christine Royce + Father Elijah Holo Terminal (Trap Elijah vs.\n"
-            "      Fight!), Daniel + Survivalist Terminal (Evacuate Sorrows vs. Crush White Legs!), Dr.\n"
-            "      Mobius Hologram Forbidden Zone twist (Spare Mobius!) & Ulysses' 4-way Divide Silo!\n"
-            "  * Pip-Boy 3000 DATA -> NOTES & HOLOTAPES Codex (12 canonical + retail ESM notes),\n"
-            "    choice-reactive 6-Slide Ending Slideshow & Save v9 persistence!\n\n"
-            "=== BUILT ATOP v0.18.0 (COMPLETE BASE GAME + ALL 5 DLC RETAIL VISUAL PARITY OVERHAUL) ===\n"
-            "  * All 4 Story DLCs Visually Rebuilt to Match Retail Fallout: New Vegas:\n"
-            "    - Dead Money (Sierra Madre): Spanish terracotta Villa colonnade, fountain, bell tower, looming\n"
-            "      crimson Casino spire, Bomb Collar Speaker (style 24), 37 Gold Bars pedestal (style 25) &\n"
-            "      hunched Ghost People Hazmat rigs with glowing emerald goggles & Cosmic Knife Spears!\n"
-            "    - Honest Hearts (Zion Canyon): Red Navajo cliffs, shimmering Virgin River + wooden Sorrows\n"
-            "      Footbridge, lush Zion Pines, Sorrows teepee camp & Joshua Graham bandaged SLCPD SWAT rig!\n"
-            "    - Old World Blues (Big MT): Geodesic Think Tank Dome w/ Saturnite ring, crackling Tesla Coils\n"
-            "      (style 26), 1950s atomic mainframes (style 27) & hovering Think Tank brain-in-biogel-jar trio\n"
-            "      (Dr. Klein cobalt, Dr. 0 violet, Dr. Dala lime-green) with 3 articulated cyan CRT monitor arms!\n"
-            "    - Lonesome Road (The Divide): Corrugated Hopeville Silo w/ cyan floor-edge strip lights,\n"
-            "      Collapsed I-15 Overpass w/ rebar, half-buried ICBM Warhead (style 28) & Ulysses Flag Duster!\n"
-            "  * Base Game Landmarks, Water Planes, Iconic DLC Gear & Retail HUD Polish:\n"
-            "    - Art-Deco Strip Casinos (Tops/Gomorrah/Vikki & Vance + Strip Palms), Hoover Dam crest +\n"
-            "      Winged Figures + Lake Mead, Dinky open toothy sniper jaw, shimmering water planes (Source/\n"
-            "      Virgin River/Lake Mead/Colorado River), Doc Mitchell sunbeams/clock/eye chart/Radiation King\n"
-            "      Radio (style 29) & red Fire Hose cabinet (style 30).\n"
-            "    - 4 iconic DLC Armors (12 total: Assassin Suit, Joshua Graham Armor, Stealth Suit Mk II,\n"
-            "      Ulysses' Duster), 5 distinct 3D DLC weapons, red [STEAL] prompt + WG/VAL tooltip, top-right\n"
-            "      Dialogue NPC speaker plate & RobCo Pip-Boy Model 3000 bezel (100% Save v8 compatible!).\n"
-            "  * Built atop v0.11-0.17.0: Articulated Mojave Creature Rigs, seamless desert terrain, 3D Sunset\n"
-            "    Title Screen, 6-plane Rust culler, 3D Weather, Act III Hoover Dam (32 quests) & 333 MHz ME Radio.\n\n"
-            "=== REFINED 1:1 PORT ROADMAP (CLOSING EVERY GAP TO RETAIL FNV + 5 DLCS) ===\n"
-            "  [v0.22.0] Retail FaceGen + .lip Lip-Sync, Multi-Cell DLC Sub-Worlds & Companion Inventory:\n"
-            "            Parse FaceGen .egm/.tri morphs & .lip sync; multi-cell Sierra Madre/Zion/Big MT/Divide;\n"
-            "            companion inventory sharing UI + DLC companions; expand toward ~120+ weapons & ~88 perks.\n"
-            "  [v0.23.0] Retail Multi-Cell Vaults, Expanded Side Quests & Hardware-Tested MIST/VME PRX:\n"
-            "            Stream Vaults 3/11/19/22/34 & Nellis/McCarran interiors; expand side-quest parity.\n"
-            "  [v1.0.0]  1:1 fnv_decomp + Clean-Room GECK Script VM Certification: Direct MIPS\n"
-            "            fnv_decomp logic + SCPT/CTDA/DIAL/INFO/QUST bytecode VM running every retail\n"
-            "            quest & DLC script straight from user ESMs at locked 30 FPS on PSP-2000/3000.\n\n"
-            "GitHub Repo: https://github.com/MrZum0/fnv-psp   |   Full Parity Matrix: docs/ROADMAP.md"
+            "=== IMPLEMENTED IN v2.0.0-alpha.1 (CLEAN-SLATE BOOT-VERIFIED RETAIL-DATA-FIRST REBUILD) ===\n"
+            "  * Legacy v0.21.1 archived on GitHub branch `legacy-v0`; clean-slate modular v2 replaces `main`.\n"
+            "  * Zero Black Screen (Boot-First Contract):\n"
+            "    - 480x272 GU_DIRECT with alternating 1 MiB display lists opens on Frame 0 BEFORE storage,\n"
+            "      AV modules, eDRAM probing, or asset loading.\n"
+            "    - Zero user-mode pspSdkLoadStartModule kernel PRX calls in EBOOT.PBP (fixes 0x80020149).\n"
+            "    - CFW-safe 4 MiB eDRAM auto-detected via sceGeEdramGetSize() (native on PPSSPP; optional\n"
+            "      `fnv_edram.prx` via CFW `ms0:/seplugins/PLUGINS.TXT` or `game.txt`).\n"
+            "    - Strict Matrix-4 VFPU isolation, safe memcpy() texture uploads, batched single-call text.\n"
+            "  * Retail-Data-First Compiler (`pipeline_core/`) & Audited Rust MIPS2 Core (`psp_rust_core/`):\n"
+            "    - FormID-driven ESM/BSA compiler: RACE, NPC_, CREA (NIFZ), ARMO MODS/MO3S->TXST overrides\n"
+            "      (fixes Vault 21 vs Vault 101), XTEL door-ref->CELL resolution, 1-pass ATXT/VTXT LAND baker,\n"
+            "      Gamebryo v34 NIF (NiTriStrips, has_tangents, NiStencilProperty, bhkBoxShape, 2-bone LBS).\n"
+            "    - Indexed `.ppak` + per-DLC streaming `.pvpk` archives (`world_core.ppak`, `dlc_*.ppak`,\n"
+            "      `voices_*.pvpk`) with Hybrid <1.8 GB UMD ISO/CSO/ZSO + auto-mounted `ms0:/` sidecars.\n"
+            "    - Audited `no_std` Rust MIPS2 core (`0` double-FPU ops, O32 trampoline): 4-iteration concave\n"
+            "      capsule-triangle collision, 6-plane frustum culling, 3x3 cell streaming, DT/DR combat.\n"
+            "  * All-in-One Gameplay & PSP Media Engine Audio:\n"
+            "    - Strictly Third-Person Only (R=Fire, L=V.A.T.S., Analog=Move), Pip-Boy 3000 (live runtime\n"
+            "      quests/notes/map/6 radio stations), 16 Perks, Dr. Usanagi's 9 Implants, 8 Companions,\n"
+            "      7 interactive Minigames, Swimming+O2, 24h Radiant AI, Save v2 (`FNVPSP2`), ME sceMp3 thread.\n\n"
+            "=== UPCOMING v2 ROADMAP (docs/ROADMAP.md) ===\n"
+            "  [v2.1.0] Retail FaceGen (.egm/.tri) + .lip lip-sync, multi-cell DLC sub-worlds & companion gear.\n"
+            "  [v2.2.0] Multi-cell Vaults (3/11/19/22/34), hardware-certified MIST/VME PRX offload.\n"
+            "  [v1.0.0] Full fnv_decomp + Clean-Room GECK SCPT bytecode VM certification at locked 30 FPS.\n\n"
+            "GitHub Repo: https://github.com/MrZum0/fnv-psp   |   Legacy Archive: branch legacy-v0"
         )
         box = scrolledtext.ScrolledText(c1, height=22, bg=BG_INPUT, fg="#E8E4DC",
                                         font=("Courier", 9), borderwidth=0, wrap="word")
@@ -659,7 +601,7 @@ class FnvPspBuilderApp:
         if not src:
             return
         try:
-            out = subprocess.check_output([str(self.pipeline_bin), "scan", "--data", src], text=True, stderr=subprocess.STDOUT)
+            out = subprocess.check_output([str(self.pipeline_bin), "--scan", src], text=True, stderr=subprocess.STDOUT)
             data = json.loads(out)
             self.var_scan_summary.set(
                 f"Scanned: {data.get('dataDir', src)} — {data.get('bsaCount', 0)} BSA(s), "
@@ -724,55 +666,38 @@ class FnvPspBuilderApp:
     def _build_worker(self, selftest: bool, src_dir: str, out_dir: str):
         try:
             Path(out_dir).mkdir(parents=True, exist_ok=True)
-            data_dir = src_dir
+            game_dir = Path(out_dir) / "PSP" / "GAME" / "FNVPSP"
+            game_dir.mkdir(parents=True, exist_ok=True)
+            report_json = str(game_dir / "budget.json")
+
+            args = [str(self.pipeline_bin)]
             if selftest:
-                data_dir = str(Path(out_dir) / ".selftest_fixture")
-                self.ui_queue.put(("log", f"Generating synthetic FNV v0.7.0 fixture in {data_dir}..."))
-                r = subprocess.run([str(self.pipeline_bin), "selftest-fixture", "--out", data_dir],
-                                   capture_output=True, text=True)
-                if r.returncode != 0:
-                    raise RuntimeError(r.stdout + r.stderr)
-
-            fmt_map = {"5650": "0", "5551": "1", "4444": "2", "8888": "3", "t8": "5"}
-            preset_map = {"peace_walker": "0", "resistance": "1", "classic_tps": "2"}
-            theme_map = {"amber": "0", "green": "1", "white": "2"}
-
-            args = [
-                str(self.pipeline_bin),
-                "build",
-                "--data", data_dir,
-                "--out", out_dir,
-                "--psp-model", str(self.var_psp_model.get()),
+                self.ui_queue.put(("log", f"Building clean-slate v2 self-test fixture in {game_dir}..."))
+                args += ["--self-test"]
+            else:
+                args += ["--source", src_dir]
+            preset_map = {"classic_dpad": "0", "face_cam": "1", "southpaw": "2"}
+            theme_map = {"amber": "0", "green": "1", "blue": "2", "white": "3"}
+            args += [
+                "--output", str(game_dir),
+                "--tex-size", str(self.var_world_tex.get()),
                 "--max-char-tex", str(self.var_char_tex.get()),
-                "--max-world-tex", str(self.var_world_tex.get()),
-                "--max-ui-tex", str(self.var_ui_tex.get()),
-                "--tex-fmt", fmt_map.get(self.var_tex_fmt.get(), "5"),
-                "--decimation-pct", str(self.var_decimate.get()),
-                "--preset", preset_map.get(self.var_preset.get(), "0"),
-                "--theme", theme_map.get(self.var_theme.get(), "0"),
-                "--aim-assist", str(self.var_aim_assist.get()),
-                "--sens", f"{self.var_cam_sens.get():.2f}",
-                "--audio-rate", str(self.var_audio_rate.get()),
-                "--audio-bitrate", str(self.var_audio_br.get()),
-                "--bsa-limit", str(self.var_bsa_limit.get()),
-                "--audio-limit", str(self.var_audio_limit.get()),
+                "--audio-workers", str(max(2, os.cpu_count() or 4)),
+                "--edram-prx", "1" if self.var_edram_prx.get() else "0",
+                "--fog-preset", str(self.var_fog_preset.get()),
+                "--control-preset", preset_map.get(self.var_preset.get(), "0"),
+                "--hud-theme", theme_map.get(self.var_theme.get(), "0"),
+                "--aim-assist", "1" if self.var_aim_assist.get() > 0 else "0",
+                "--invert-y", "1" if self.var_invert_y.get() else "0",
+                "--include-dlc", "1" if self.var_include_dlc.get() else "0",
+                "--report-json", report_json,
             ]
-            if self.eboot_path:
-                args += ["--eboot", str(self.eboot_path)]
-            if not self.var_include_dlc.get():
-                args.append("--no-dlc")
             if not self.var_mipmaps.get():
                 args.append("--no-mipmaps")
-            if not self.var_sharpen.get():
-                args.append("--no-sharpen")
-            if not self.var_skip_nondiff.get():
-                args.append("--keep-non-diffuse")
-            if not self.var_swizzle.get():
-                args.append("--no-swizzle")
+            if self.eboot_path:
+                args += ["--eboot", str(self.eboot_path)]
             if not self.var_audio_enc.get():
-                args.append("--no-audio")
-            if self.var_invert_y.get():
-                args.append("--invert-y")
+                args.append("--skip-audio")
 
             self.ui_queue.put(("log", "Running: " + " ".join(args)))
             self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -817,9 +742,10 @@ class FnvPspBuilderApp:
                 if getattr(sys, "frozen", False):
                     sys.path.insert(0, str(self.exporter_py.parent))
                     import psp_image_export  # type: ignore
-                    psp_image_export.export_multi(game_dir, [Path(o) for o in outs], do_verify=self.var_exp_verify.get())
+                    psp_image_export.export_multi(game_dir, [Path(o) for o in outs],
+                                                  do_verify=self.var_exp_verify.get(), hybrid_limit_mb=1792)
                 else:
-                    ecmd = [sys.executable, str(self.exporter_py), str(game_dir)] + outs
+                    ecmd = [sys.executable, str(self.exporter_py), str(game_dir)] + outs + ["--hybrid-umd-limit-mb", "1792"]
                     if self.var_exp_verify.get():
                         ecmd.append("--verify")
                     self.proc = subprocess.Popen(ecmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -872,9 +798,9 @@ class FnvPspBuilderApp:
                 if getattr(sys, "frozen", False):
                     sys.path.insert(0, str(self.exporter_py.parent))
                     import psp_image_export  # type: ignore
-                    psp_image_export.export_multi(Path(src), [Path(dst)], do_verify=True)
+                    psp_image_export.export_multi(Path(src), [Path(dst)], do_verify=True, hybrid_limit_mb=1792)
                 else:
-                    r = subprocess.run([sys.executable, str(self.exporter_py), src, dst, "--verify"],
+                    r = subprocess.run([sys.executable, str(self.exporter_py), src, dst, "--verify", "--hybrid-umd-limit-mb", "1792"],
                                        capture_output=True, text=True)
                     if r.returncode != 0:
                         raise RuntimeError(r.stdout + r.stderr)

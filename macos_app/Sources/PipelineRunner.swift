@@ -28,9 +28,11 @@ final class PipelineRunner: ObservableObject {
     @Published var audioLimit: Int = 0
     @Published var enableAudioTranscode: Bool = true
     @Published var bsaLimit: Int = 0
+    @Published var edramPrxOptIn: Bool = false
+    @Published var fogPreset: Int = 1
     private var activeProcess: Process?
 
-    @Published var controlPreset: ControlPreset = .peaceWalker
+    @Published var controlPreset: ControlPreset = .classicDPad
     @Published var hudTheme: HudThemeOption = .amber
     @Published var aimAssist: Double = 65
     @Published var cameraSensitivity: Double = 1.0
@@ -304,7 +306,7 @@ final class PipelineRunner: ObservableObject {
         let proc = Process()
         let out = Pipe()
         proc.executableURL = bin
-        proc.arguments = ["scan", "--data", sourceDataDir]
+        proc.arguments = ["--scan", sourceDataDir]
         proc.standardOutput = out
         do {
             try proc.run()
@@ -320,30 +322,39 @@ final class PipelineRunner: ObservableObject {
     }
 
     func runSelfTestFixtureAndBuild() {
+        guard !isRunning else { return }
         guard let bin = pipelineBinaryURL else {
             lastError = "Embedded fnv-pipeline binary missing from .app bundle."
             return
         }
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("fnv_psp_selftest_\(Int(Date().timeIntervalSince1970))")
-        let fixData = tempRoot.appendingPathComponent("Data").path
-        let fixOut = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/FNV_PSP_SelfTest_Output").path
+        let fixOut = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/FNV_PSP_v2_SelfTest").path
+        outputDir = fixOut
+        let gameFolder = (fixOut as NSString).appendingPathComponent("PSP/GAME/FNVPSP")
+        try? FileManager.default.createDirectory(atPath: gameFolder, withIntermediateDirectories: true)
         logs.removeAll()
         stages = Self.initialStages()
-        appendLog("Generating synthetic valid FNV + 5 DLC fixture in \(fixData)...")
+        lastError = nil
+        progress = 0.0
+        progressLabel = "Building v2 Self-Test Fixture..."
+        isRunning = true
 
-        let gen = Process()
-        gen.executableURL = bin
-        gen.arguments = ["selftest-fixture", "--out", fixData]
-        do {
-            try gen.run()
-            gen.waitUntilExit()
-            sourceDataDir = fixData
-            outputDir = fixOut
-            scanSourceFolder()
-            startBuild()
-        } catch {
-            lastError = "Self-test generation failed: \(error.localizedDescription)"
-        }
+        var args = [
+            "--self-test",
+            "--output", gameFolder,
+            "--tex-size", String(maxWorldTex),
+            "--max-char-tex", String(maxCharTex),
+            "--edram-prx", edramPrxOptIn ? "1" : "0",
+            "--fog-preset", String(fogPreset),
+            "--control-preset", String(controlPreset.rawValue),
+            "--hud-theme", String(hudTheme.rawValue),
+            "--aim-assist", aimAssist > 0 ? "1" : "0",
+            "--invert-y", invertY ? "1" : "0",
+            "--include-dlc", includeDLC ? "1" : "0"
+        ]
+        if !enableMipmaps { args.append("--no-mipmaps") }
+        if let eboot = bundledEbootURL { args.append(contentsOf: ["--eboot", eboot.path]) }
+        appendLog("Running: fnv-pipeline \(args.joined(separator: " "))")
+        launchPipelineProcess(bin: bin, args: args)
     }
 
     func startBuild() {
@@ -365,41 +376,37 @@ final class PipelineRunner: ObservableObject {
         summary = nil
         stages = Self.initialStages()
         progress = 0.0
-        progressLabel = "Starting pipeline..."
+        progressLabel = "Starting v2 retail pipeline..."
         isRunning = true
 
+        let gameFolder = (outputDir as NSString).appendingPathComponent("PSP/GAME/FNVPSP")
+        try? FileManager.default.createDirectory(atPath: gameFolder, withIntermediateDirectories: true)
+        let reportJson = (gameFolder as NSString).appendingPathComponent("budget.json")
+
         var args = [
-            "build",
-            "--data", sourceDataDir,
-            "--out", outputDir,
-            "--psp-model", String(pspModel.rawValue),
-            "--max-world-tex", String(maxWorldTex),
+            "--source", sourceDataDir,
+            "--output", gameFolder,
+            "--tex-size", String(maxWorldTex),
             "--max-char-tex", String(maxCharTex),
-            "--max-ui-tex", String(maxUiTex),
-            "--tex-fmt", String(texFormat.rawValue),
-            "--decimation-pct", String(Int(decimationPct)),
-            "--preset", String(controlPreset.rawValue),
-            "--theme", String(hudTheme.rawValue),
-            "--aim-assist", String(Int(aimAssist)),
-            "--sens", String(format: "%.2f", cameraSensitivity),
-            "--audio-rate", String(audioSampleRate),
-            "--audio-bitrate", String(audioBitrate)
+            "--audio-workers", String(max(2, ProcessInfo.processInfo.activeProcessorCount)),
+            "--edram-prx", edramPrxOptIn ? "1" : "0",
+            "--fog-preset", String(fogPreset),
+            "--control-preset", String(controlPreset.rawValue),
+            "--hud-theme", String(hudTheme.rawValue),
+            "--aim-assist", aimAssist > 0 ? "1" : "0",
+            "--invert-y", invertY ? "1" : "0",
+            "--include-dlc", includeDLC ? "1" : "0",
+            "--report-json", reportJson
         ]
-        if let eboot = bundledEbootURL {
-            args.append(contentsOf: ["--eboot", eboot.path])
-        }
-        if !swizzleTextures { args.append("--no-swizzle") }
         if !enableMipmaps { args.append("--no-mipmaps") }
-        if !enableSharpen { args.append("--no-sharpen") }
-        if !skipNonDiffuse { args.append("--keep-non-diffuse") }
-        if !includeDLC { args.append("--no-dlc") }
-        if invertY { args.append("--invert-y") }
-        if !enableAudioTranscode { args.append("--no-audio") }
-        if audioLimit > 0 { args.append(contentsOf: ["--audio-limit", String(audioLimit)]) }
-        if bsaLimit > 0 { args.append(contentsOf: ["--bsa-limit", String(bsaLimit)]) }
+        if let eboot = bundledEbootURL { args.append(contentsOf: ["--eboot", eboot.path]) }
+        if !enableAudioTranscode { args.append("--skip-audio") }
 
         appendLog("Running: fnv-pipeline \(args.joined(separator: " "))")
+        launchPipelineProcess(bin: bin, args: args)
+    }
 
+    private func launchPipelineProcess(bin: URL, args: [String]) {
         let proc = Process()
         let pipe = Pipe()
         proc.executableURL = bin
@@ -507,7 +514,7 @@ final class PipelineRunner: ObservableObject {
         progressLabel = "Exporting PSP disc image(s): \(labels.joined(separator: ", "))..."
         appendLog("Exporting disc image(s) from \(gameFolder) → \(isoDir) [\(labels.joined(separator: ", "))]")
 
-        var args = [exporter.path, gameFolder] + targetPaths
+        var args = [exporter.path, gameFolder] + targetPaths + ["--hybrid-umd-limit-mb", "1792"]
         if verifyDiscImages { args.append("--verify") }
 
         let proc = Process()
