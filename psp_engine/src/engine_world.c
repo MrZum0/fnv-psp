@@ -581,7 +581,8 @@ uint8_t world_terrain_splat_layer(const EngineState *s, float x, float z, float 
 
 /* Smooth rolling desert hills/valleys + live FalloutNV.esm LAND elevation! */
 float world_terrain_height(const EngineState *s, float x, float z) {
-    if (!s || s->in_interior) return 0.0f;
+    if (!s) return 0.0f;
+    if (s->in_interior) return s->interior_floor_y;
     if (s->active_world_form_id != 0u && s->land_cells && s->land_cell_count > 0) {
         float plnd_h = 0.0f;
         if (world_sample_plnd_height_for_world(s, s->active_world_form_id, x, z, &plnd_h)) {
@@ -1568,13 +1569,24 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
     if (retail_cid != 0u) {
         Vec3 spawn = { 0.0f, 0.0f, 0.0f };
         float yaw = 0.0f;
+        int found_door = 0;
         for (int di = 0; di < s->retail_door_ram_count; di++) {
             if (s->retail_doors[di].dst_cell_form_id == retail_cid) {
                 spawn.x =  s->retail_doors[di].dst_pos[0] * FNV_GB_UNIT_SCALE;
                 spawn.y =  s->retail_doors[di].dst_pos[2] * FNV_GB_UNIT_SCALE;
                 spawn.z = -s->retail_doors[di].dst_pos[1] * FNV_GB_UNIT_SCALE;
                 yaw     = -s->retail_doors[di].dst_yaw;
+                found_door = 1;
                 break;
+            }
+        }
+        if (!found_door) {
+            RetailDoorRam disk_d;
+            if (assets_find_door_to_cell_disk(s, retail_cid, &disk_d) == 0) {
+                spawn.x =  disk_d.dst_pos[0] * FNV_GB_UNIT_SCALE;
+                spawn.y =  disk_d.dst_pos[2] * FNV_GB_UNIT_SCALE;
+                spawn.z = -disk_d.dst_pos[1] * FNV_GB_UNIT_SCALE;
+                yaw     = -disk_d.dst_yaw;
             }
         }
         load_retail_interior_contents(s, retail_cid, spawn, yaw, interior_name);
@@ -1587,6 +1599,9 @@ static void build_interior_room(EngineState *s, InteriorId id, const char *inter
     s->in_interior = 1;
     s->open_world_active = 0;
     s->retail_interior_loaded = 0;
+    s->retail_interior_missing_arch = 0;
+    s->interior_floor_y = 0.0f;
+    s->interior_shell_origin = (Vec3){ 0.0f, 0.0f, 0.0f };
     s->active_cell_form_id = 0u;
     s->current_interior = id;
     s->cam_inited = 0;
@@ -1918,6 +1933,9 @@ static void load_retail_interior_contents(EngineState *s, uint32_t cell_form_id,
     s->active_cell_form_id = cell_form_id;
     s->active_world_form_id = 0u;
     s->retail_interior_loaded = 0;
+    s->retail_interior_missing_arch = 0;
+    s->interior_floor_y = dst_pos.y;
+    s->interior_shell_origin = (Vec3){ 0.0f, 0.0f, 0.0f };
     s->prop_count = 0;
     s->enemy_count = 0;
     s->player_vy = 0.0f;
@@ -1932,7 +1950,9 @@ static void load_retail_interior_contents(EngineState *s, uint32_t cell_form_id,
     FnvPspCellSpan span;
     int spawned = 0;
     if (assets_find_cell_span_disk(s, cell_form_id, &span) == 0 && span.ref_count > 0u) {
-        int cap = (span.ref_count > MAX_PROPS) ? MAX_PROPS : (int)span.ref_count;
+        /* Read up to 4096 cell refs BEFORE priority ordering so ARCH_KIT/DOOR/FURN/NPC
+         * are NEVER truncated behind >512 clutter refs in large retail interiors! */
+        int cap = (span.ref_count > 4096u) ? 4096 : (int)span.ref_count;
         FnvPspCellRef *refs = (FnvPspCellRef *)malloc((size_t)cap * sizeof(FnvPspCellRef));
         if (refs) {
             int got = assets_read_cell_span_refs(s, &span, refs, cap);
@@ -1946,11 +1966,84 @@ static void load_retail_interior_contents(EngineState *s, uint32_t cell_form_id,
         }
     }
 
+    int loaded_pmdl_props = 0;
     if (spawned > 0) {
         s->retail_interior_loaded = 1;
+        for (int i = 0; i < s->prop_count; i++) {
+            int mi = s->props[i].model_idx;
+            if (mi >= 0 && mi < s->model_count && s->models[mi].loaded && !s->models[mi].is_sliver) {
+                loaded_pmdl_props++;
+            }
+        }
+        /* Never leave the player floating in empty brown void if 0 retail room .pmdl files exist! */
+        if (loaded_pmdl_props == 0) {
+            s->retail_interior_missing_arch = 1;
+        }
     } else {
         /* Safe fallback if fixture has no refs for this cell */
         add_prop_ex(s, 0.0f, 0.0f, 0.0f, 0.0f, 5.42f, 1.45f, 2.35f, 0.28f, 0.0f, 0xFF2E4D72u, 6, INT_NONE, "EXIT");
+    }
+
+    /* Validate spawn position against actual spawned retail geometry: if door wasn't found (0,0,0)
+     * or dst_pos sits far outside all spawned interior geometry, derive a guaranteed inside-room
+     * spawn & floor Y from interior exit door -> spawned NPC -> largest ARCH_KIT/FURN room bounds! */
+    if (spawned > 0 && (s->prop_count > 0 || s->enemy_count > 0)) {
+        int near_any = 0;
+        for (int i = 0; i < s->prop_count; i++) {
+            Aabb3 b = physics_prop_aabb(&s->props[i]);
+            float cx = 0.5f * (b.min.x + b.max.x);
+            float cz = 0.5f * (b.min.z + b.max.z);
+            float hx = 0.5f * (b.max.x - b.min.x) + 12.0f;
+            float hz = 0.5f * (b.max.z - b.min.z) + 12.0f;
+            if (fabsf(dst_pos.x - cx) <= hx && fabsf(dst_pos.z - cz) <= hz &&
+                dst_pos.y >= b.min.y - 6.0f && dst_pos.y <= b.max.y + 6.0f) {
+                near_any = 1;
+                break;
+            }
+        }
+        if (!near_any) {
+            for (int i = 0; i < s->enemy_count; i++) {
+                if (engine_dist3(dst_pos, s->enemies[i].pos) <= 12.0f) {
+                    near_any = 1;
+                    break;
+                }
+            }
+        }
+        if (!near_any) {
+            int picked = 0;
+            for (int i = 0; i < s->prop_count; i++) {
+                if (s->props[i].kind == 6) {
+                    dst_pos = s->props[i].pos;
+                    picked = 1;
+                    break;
+                }
+            }
+            if (!picked && s->enemy_count > 0) {
+                dst_pos = s->enemies[0].pos;
+                dst_pos.z += 2.0f;
+                picked = 1;
+            }
+            if (!picked) {
+                int best_i = -1;
+                float best_area = -1.0f;
+                for (int i = 0; i < s->prop_count; i++) {
+                    const WorldProp *p = &s->props[i];
+                    if (p->kind != 0 && !p->is_interior_shell && p->kind != 7) continue;
+                    float area = p->scale.x * p->scale.z;
+                    if (area > best_area) { best_area = area; best_i = i; }
+                }
+                if (best_i < 0) best_i = 0;
+                Aabb3 b = physics_prop_aabb(&s->props[best_i]);
+                dst_pos.x = 0.5f * (b.min.x + b.max.x);
+                dst_pos.y = b.min.y;
+                dst_pos.z = 0.5f * (b.min.z + b.max.z);
+            }
+        }
+    }
+
+    s->interior_floor_y = dst_pos.y;
+    if (s->retail_interior_missing_arch) {
+        s->interior_shell_origin = dst_pos;
     }
 
     /* Flagship interior hook guarantee: Doc Mitchell's House (0x00104C1C) */
@@ -1966,7 +2059,7 @@ static void load_retail_interior_contents(EngineState *s, uint32_t cell_form_id,
             add_actor(s, 0.0f, 0.0f, "DOC MITCHELL", 0, 0, 1, dst_pos.x, dst_pos.z - 2.5f, 160, 4, 0.05f, 6);
         }
         if (!has_vigor && s->prop_count < MAX_PROPS) {
-            add_prop_styled(s, 0.0f, 0.0f, dst_pos.x + 2.5f, dst_pos.y, dst_pos.z - 2.5f,
+            add_prop_styled(s, 0.0f, 0.0f, dst_pos.x + 2.5f, 0.0f, dst_pos.z - 2.5f,
                             0.95f, 2.1f, 0.75f, -0.55f, 0xFF324B3Au, 7, 2, INT_NONE, "VIGOR TESTER");
             tag_last_prop(s, 0, 0, 1);
         }
@@ -2144,13 +2237,24 @@ void engine_enter_retail_interior(EngineState *s, uint32_t cell_form_id, const c
     if (!s) return;
     Vec3 spawn = { 0.0f, 0.0f, 0.0f };
     float yaw = 0.0f;
+    int found_door = 0;
     for (int i = 0; i < s->retail_door_ram_count; i++) {
         if (s->retail_doors[i].dst_cell_form_id == cell_form_id) {
             spawn.x =  s->retail_doors[i].dst_pos[0] * FNV_GB_UNIT_SCALE;
             spawn.y =  s->retail_doors[i].dst_pos[2] * FNV_GB_UNIT_SCALE;
             spawn.z = -s->retail_doors[i].dst_pos[1] * FNV_GB_UNIT_SCALE;
             yaw     = -s->retail_doors[i].dst_yaw;
+            found_door = 1;
             break;
+        }
+    }
+    if (!found_door) {
+        RetailDoorRam disk_d;
+        if (assets_find_door_to_cell_disk(s, cell_form_id, &disk_d) == 0) {
+            spawn.x =  disk_d.dst_pos[0] * FNV_GB_UNIT_SCALE;
+            spawn.y =  disk_d.dst_pos[2] * FNV_GB_UNIT_SCALE;
+            spawn.z = -disk_d.dst_pos[1] * FNV_GB_UNIT_SCALE;
+            yaw     = -disk_d.dst_yaw;
         }
     }
     world_enter_cell_xtel(s, cell_form_id, 0u, spawn, yaw, 1, interior_name);
@@ -3044,7 +3148,7 @@ int engine_load_data_assets(EngineState *s, const char *data_dir) {
                 ch.magic == FNVPSP_MAGIC_PIDX && ch.version != FNVPSP_FMT_VERSION) {
                 s->stale_v1_detected = 1;
                 snprintf(s->vats.last_banner, sizeof(s->vats.last_banner),
-                         "STALE V%u DATA - REBUILD WITH v0.23.1", (unsigned)ch.version);
+                         "STALE V%u DATA - REBUILD WITH v0.23.2", (unsigned)ch.version);
                 s->vats.banner_timer = 8.0f;
                 fclose(chk);
                 return -1;
@@ -4501,7 +4605,7 @@ update_camera: {
                 spk->pos.y + 1.54f,
                 spk->pos.z + nz * 1.95f + nx * 0.24f
             };
-            if (s->in_interior) {
+            if (s->in_interior && !s->retail_interior_loaded) {
                 if (dlg_eye.x < -7.45f) dlg_eye.x = -7.45f;
                 if (dlg_eye.x >  7.45f) dlg_eye.x =  7.45f;
                 if (dlg_eye.z < -8.95f) dlg_eye.z = -8.95f;
@@ -4549,9 +4653,9 @@ update_camera: {
             pivot.z - cz * cp * dist
         };
 
-        /* Pull camera cleanly inside interior walls (zero clipping outside room shell!) */
+        /* Pull camera cleanly inside procedural room walls ONLY when NOT in a full-size retail ESM interior! */
         int pulled_in = 0;
-        if (s->in_interior && s->mode == MODE_PLAY) {
+        if (s->in_interior && !s->retail_interior_loaded && s->mode == MODE_PLAY) {
             float dx = desired_eye.x - pivot.x;
             float dy = desired_eye.y - pivot.y;
             float dz = desired_eye.z - pivot.z;
@@ -4584,6 +4688,7 @@ update_camera: {
                 float best_t = rlen;
                 for (int i = 0; i < s->prop_count; i++) {
                     const WorldProp *p = &s->props[i];
+                    if (p->is_interior_shell) continue;
                     if (p->kind != 0 && p->kind != 1 && p->kind != 2 && p->kind != 4) continue;
                     Aabb3 box = physics_prop_aabb(p);
                     float ht = 0.0f;

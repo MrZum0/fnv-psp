@@ -400,6 +400,9 @@ int save_read_slot(EngineState *s, const char *save_path) {
     }
 
     s->player_pos = snap.player_pos;
+    if (s->in_interior && s->retail_interior_loaded) {
+        s->interior_floor_y = s->player_pos.y;
+    }
     s->player_yaw = snap.player_yaw;
     s->cam_yaw = snap.cam_yaw;
     s->cam_pitch = snap.cam_pitch;
@@ -512,7 +515,7 @@ int cfg_save_runtime(const EngineState *s) {
     mkdir_p_parent(p);
     FILE *fp = fopen(p, "w");
     if (!fp) return -1;
-    fprintf(fp, "# Fallout: New Vegas PSP v0.23.1 Runtime Settings\n");
+    fprintf(fp, "# Fallout: New Vegas PSP v0.23.2 Runtime Settings\n");
     fprintf(fp, "fov=%.1f\n", (double)(s->cfg_fov >= 50.0f ? s->cfg_fov : 62.0f));
     fprintf(fp, "gfx_preset=%u\n", (unsigned)s->gfx_preset);
     fprintf(fp, "detail_dist=%u\n", (unsigned)s->cfg_detail_dist);

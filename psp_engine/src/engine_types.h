@@ -548,6 +548,8 @@ typedef struct LoadedModel {
     uint8_t           submesh_count;
     FnvPspSubmesh     submeshes[FNVPSP_MAX_SUBMESHES];
     int               submesh_tex[FNVPSP_MAX_SUBMESHES];
+    uint32_t          submesh_flat_first[FNVPSP_MAX_SUBMESHES];
+    uint32_t          submesh_flat_count[FNVPSP_MAX_SUBMESHES];
     float             bounds_min[3];
     float             bounds_max[3];
     float             arm_drop_rad;  /* Exact measured arm rotation (rad) from mesh vertices (0 for arms-down!) */
@@ -886,6 +888,9 @@ typedef struct EngineState {
     uint32_t             active_world_form_id;  /* Active WRLD FormID (0x000DA726 WastelandNV, DLCs, or 0 for interiors) */
     uint32_t             active_cell_form_id;   /* Active CELL FormID for retail XTEL interior/exterior tracking */
     int                  retail_interior_loaded;/* 1 when retail cell_refs.pref populated the active interior */
+    int                  retail_interior_missing_arch; /* 1 when retail cell_refs had 0 loaded .pmdl meshes -> keep room shell visible! */
+    float                interior_floor_y;      /* Active interior floor elevation in meters (0.0 for procedural rooms) */
+    Vec3                 interior_shell_origin; /* Origin of procedural/fallback interior room shell */
     int                  has_retail_cell_spans; /* 1 when v2 cell_refs.pref has indexed spans */
     uint32_t             zone_world_form_ids[MAX_ZONES]; /* Resolved WRLD FormID per ZoneId */
     uint32_t             model_lru_tick;        /* Monotonic LRU counter for assets_load_pmdl_cached() */
@@ -1314,6 +1319,7 @@ int gfx_resolve_prop_submesh_tex(const EngineState *s, const WorldProp *p,
 int gfx_resolve_char_submesh_tex(const EngineState *s, const ActorEntity *a,
                                  int is_courier, const LoadedModel *m, int submesh_idx);
 int gfx_should_draw_interior_room_shell(const EngineState *s);
+void gfx_calc_prop_cull_aabb(const WorldProp *p, RsAabbItem *out);
 int gfx_select_active_lights(const EngineState *s, GfxActiveLight out_lights[3]);
 int gfx_should_draw_lod_chunk(const EngineState *s, const FnvPspLodEntry *e);
 
@@ -1337,6 +1343,7 @@ uint32_t    engine_gfx_get_loading_frame_count(void);
 const AssetMapEntryRam *assets_lookup_form(const EngineState *s, uint32_t form_id);
 int  assets_lookup_form_disk(const EngineState *s, uint32_t form_id, AssetMapEntryRam *out);
 int  assets_lookup_door_disk(const EngineState *s, uint32_t src_ref_form_id, RetailDoorRam *out);
+int  assets_find_door_to_cell_disk(const EngineState *s, uint32_t dst_cell_form_id, RetailDoorRam *out);
 int  assets_find_cell_span_disk(const EngineState *s, uint32_t cell_form_id, FnvPspCellSpan *out_span);
 int  assets_find_exterior_cell_span(const EngineState *s, uint32_t world_form_id, int gx, int gy, FnvPspCellSpan *out_span);
 int  assets_read_cell_span_refs(const EngineState *s, const FnvPspCellSpan *span, FnvPspCellRef *out_refs, int max_refs);

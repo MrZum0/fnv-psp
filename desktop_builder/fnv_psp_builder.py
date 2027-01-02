@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FNV PSP Builder (v0.23.1) — Cross-Platform Desktop GUI for Windows, Linux & macOS.
+FNV PSP Builder (v0.23.2) — Cross-Platform Desktop GUI for Windows, Linux & macOS.
 Uses only Python 3 standard library (tkinter / ttk) so it runs natively on Linux
 and Windows and packages cleanly into a standalone Windows .exe via PyInstaller.
 
@@ -27,7 +27,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-VERSION = "0.23.1"
+VERSION = "0.23.2"
 
 BG_DARK    = "#151311"
 BG_CARD    = "#201D1A"

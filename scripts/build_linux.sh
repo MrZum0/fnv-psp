@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.23.1"
+VERSION="0.23.2"
 ARCH="$(uname -m)"
 PKG_NAME="FNV-PSP-Builder-${VERSION}-Linux-${ARCH}"
 STAGE="$ROOT/dist/${PKG_NAME}"

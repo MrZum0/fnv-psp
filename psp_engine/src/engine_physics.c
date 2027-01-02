@@ -152,8 +152,8 @@ int physics_has_los(Vec3 a, Vec3 b, const WorldProp *props, int prop_count) {
     if (dist < 0.1f) return 1;
     Vec3 dir = { diff.x / dist, diff.y / dist, diff.z / dist };
     for (int i = 0; i < prop_count; i++) {
-        /* Only solid tall structures/boulders block line of sight (not cacti/crates/decor) */
-        if (props[i].kind == 3 || props[i].kind == 5 || props[i].kind == 8) continue;
+        /* Only solid tall structures/boulders block line of sight (not cacti/crates/decor/enclosing room shells) */
+        if (props[i].kind == 3 || props[i].kind == 5 || props[i].kind == 8 || props[i].is_interior_shell) continue;
         Aabb3 box = physics_prop_aabb(&props[i]);
         float ht = 0.0f;
         if (physics_ray_hits_aabb(a, dir, dist, &box, &ht) && ht > 0.05f && ht < dist - 0.15f) {

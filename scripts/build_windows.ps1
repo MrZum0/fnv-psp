@@ -1,9 +1,9 @@
-# Build FNV PSP Builder (v0.23.1) for Windows x64
+# Build FNV PSP Builder (v0.23.2) for Windows x64
 # Supports MinGW-w64 (MSYS2) or CMake/MSVC + optional PyInstaller standalone .exe.
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "0.23.1"
+$Version = "0.23.2"
 $PkgName = "FNV-PSP-Builder-$Version-Windows-x64"
 $Stage = Join-Path $Root "dist\$PkgName"
 $ZipOut = Join-Path $Root "dist\$PkgName.zip"

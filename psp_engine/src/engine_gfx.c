@@ -104,7 +104,23 @@ int gfx_resolve_char_submesh_tex(const EngineState *s, const ActorEntity *a,
 }
 
 int gfx_should_draw_interior_room_shell(const EngineState *s) {
-    return (s && s->in_interior && !s->retail_interior_loaded) ? 1 : 0;
+    return (s && s->in_interior && (!s->retail_interior_loaded || s->retail_interior_missing_arch)) ? 1 : 0;
+}
+
+void gfx_calc_prop_cull_aabb(const WorldProp *p, RsAabbItem *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!p) return;
+    Aabb3 b = physics_prop_aabb(p);
+    float pad = 1.5f;
+    out->min_x = b.min.x - pad;
+    out->max_x = b.max.x + pad;
+    out->min_y = b.min.y - 0.75f;
+    out->max_y = b.max.y + pad;
+    out->min_z = b.min.z - pad;
+    out->max_z = b.max.z + pad;
+    out->detail_group = (p->kind == 0 || p->kind == 1 || p->kind == 6 || p->is_interior_shell) ? 0u :
+                        ((p->kind == 2 || p->kind == 3 || p->kind == 5) ? 1u : 2u);
 }
 
 static uint32_t gfx_scale_abgr(uint32_t abgr, float k) {
@@ -2428,7 +2444,10 @@ static void emit_subdiv_horiz(TexVert *v, int *vi, float x0, float x1, float z0,
  *  - Batched by material (floor, upper plaster walls, lower wood wainscot, ceiling) -> fast!
  */
 static void draw_interior_room_shell(const EngineState *s) {
-    float x0 = -8.0f, x1 = 8.0f, z0 = -9.5f, z1 = 5.6f, H = 3.75f;
+    float ox = s->retail_interior_missing_arch ? s->interior_shell_origin.x : 0.0f;
+    float oy = s->retail_interior_missing_arch ? s->interior_shell_origin.y : 0.0f;
+    float oz = s->retail_interior_missing_arch ? s->interior_shell_origin.z : 0.0f;
+    float x0 = ox - 8.0f, x1 = ox + 8.0f, z0 = oz - 9.5f, z1 = oz + 5.6f, H = 3.75f;
     uint32_t wall_c   = 0xFFBCD0E0u; /* Bright warm clinic plaster tint */
     uint32_t wain_c   = 0xFF98AEC2u; /* Warm wood wainscot tint */
     uint32_t ceil_c   = 0xFFA2B2BEu; /* Textured ceiling plaster */
@@ -2456,7 +2475,7 @@ static void draw_interior_room_shell(const EngineState *s) {
         bind_tex_slot(fl_slot >= 0 ? fl_slot : s->world_tex_slot);
         TexVert *fv = (TexVert *)sceGuGetMemory(8 * 8 * 6 * sizeof(TexVert));
         int fi = 0;
-        emit_subdiv_horiz(fv, &fi, x0, x1, z0, z1, 0.0f, 8, 8, floor_c, 0.45f);
+        emit_subdiv_horiz(fv, &fi, x0, x1, z0, z1, oy, 8, 8, floor_c, 0.45f);
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, fi, 0, fv);
     }
 
@@ -2466,11 +2485,11 @@ static void draw_interior_room_shell(const EngineState *s) {
         /* 4 upper walls (8x2 each = 64 quads) + ceiling (8x8 = 64 quads) = 128 quads */
         TexVert *wv = (TexVert *)sceGuGetMemory(128 * 6 * sizeof(TexVert));
         int wi = 0;
-        emit_subdiv_wall_z(wv, &wi, x0, x1, 0.96f, H, z0, 8, 2, wall_c, 0.42f);
-        emit_subdiv_wall_z(wv, &wi, x0, x1, 0.96f, H, z1, 8, 2, mul_color(wall_c, 0.92f), 0.42f);
-        emit_subdiv_wall_x(wv, &wi, x0, 0.96f, H, z0, z1, 8, 2, mul_color(wall_c, 0.90f), 0.42f);
-        emit_subdiv_wall_x(wv, &wi, x1, 0.96f, H, z0, z1, 8, 2, mul_color(wall_c, 0.90f), 0.42f);
-        emit_subdiv_horiz(wv, &wi, x0, x1, z0, z1, H, 8, 8, ceil_c, 0.35f);
+        emit_subdiv_wall_z(wv, &wi, x0, x1, oy + 0.96f, oy + H, z0, 8, 2, wall_c, 0.42f);
+        emit_subdiv_wall_z(wv, &wi, x0, x1, oy + 0.96f, oy + H, z1, 8, 2, mul_color(wall_c, 0.92f), 0.42f);
+        emit_subdiv_wall_x(wv, &wi, x0, oy + 0.96f, oy + H, z0, z1, 8, 2, mul_color(wall_c, 0.90f), 0.42f);
+        emit_subdiv_wall_x(wv, &wi, x1, oy + 0.96f, oy + H, z0, z1, 8, 2, mul_color(wall_c, 0.90f), 0.42f);
+        emit_subdiv_horiz(wv, &wi, x0, x1, z0, z1, oy + H, 8, 8, ceil_c, 0.35f);
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, wi, 0, wv);
     }
 
@@ -2479,33 +2498,34 @@ static void draw_interior_room_shell(const EngineState *s) {
         bind_tex_slot(s->world_tex_slot);
         TexVert *lv = (TexVert *)sceGuGetMemory(32 * 6 * sizeof(TexVert));
         int li = 0;
-        emit_subdiv_wall_z(lv, &li, x0, x1, 0.0f, 0.96f, z0 + 0.02f, 8, 1, wain_c, 0.55f);
-        emit_subdiv_wall_z(lv, &li, x0, x1, 0.0f, 0.96f, z1 - 0.02f, 8, 1, mul_color(wain_c, 0.92f), 0.55f);
-        emit_subdiv_wall_x(lv, &li, x0 + 0.02f, 0.0f, 0.96f, z0, z1, 8, 1, mul_color(wain_c, 0.88f), 0.55f);
-        emit_subdiv_wall_x(lv, &li, x1 - 0.02f, 0.0f, 0.96f, z0, z1, 8, 1, mul_color(wain_c, 0.88f), 0.55f);
+        emit_subdiv_wall_z(lv, &li, x0, x1, oy, oy + 0.96f, z0 + 0.02f, 8, 1, wain_c, 0.55f);
+        emit_subdiv_wall_z(lv, &li, x0, x1, oy, oy + 0.96f, z1 - 0.02f, 8, 1, mul_color(wain_c, 0.92f), 0.55f);
+        emit_subdiv_wall_x(lv, &li, x0 + 0.02f, oy, oy + 0.96f, z0, z1, 8, 1, mul_color(wain_c, 0.88f), 0.55f);
+        emit_subdiv_wall_x(lv, &li, x1 - 0.02f, oy, oy + 0.96f, z0, z1, 8, 1, mul_color(wain_c, 0.88f), 0.55f);
         sceGumDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, li, 0, lv);
     }
     sceGuDisable(GU_TEXTURE_2D);
 
     /* 4. Baseboards, Chair-Rail Molding, Ceiling Crown Molding & Exposed Timber Rafters */
-    draw_textured_box_uv((Vec3){ 0.0f, 0.94f, z0 + 0.04f }, (Vec3){ 16.0f, 0.08f, 0.06f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
-    draw_textured_box_uv((Vec3){ 0.0f, 0.94f, z1 - 0.04f }, (Vec3){ 16.0f, 0.08f, 0.06f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
-    draw_textured_box_uv((Vec3){ x0 + 0.04f, 0.94f, -1.95f }, (Vec3){ 0.06f, 0.08f, 15.1f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
-    draw_textured_box_uv((Vec3){ x1 - 0.04f, 0.94f, -1.95f }, (Vec3){ 0.06f, 0.08f, 15.1f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
+    draw_textured_box_uv((Vec3){ ox, oy + 0.94f, z0 + 0.04f }, (Vec3){ 16.0f, 0.08f, 0.06f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
+    draw_textured_box_uv((Vec3){ ox, oy + 0.94f, z1 - 0.04f }, (Vec3){ 16.0f, 0.08f, 0.06f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
+    draw_textured_box_uv((Vec3){ x0 + 0.04f, oy + 0.94f, oz - 1.95f }, (Vec3){ 0.06f, 0.08f, 15.1f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
+    draw_textured_box_uv((Vec3){ x1 - 0.04f, oy + 0.94f, oz - 1.95f }, (Vec3){ 0.06f, 0.08f, 15.1f }, 0.0f, beam_c, s->world_tex_slot, 4.0f);
 
     for (int b = 0; b < 4; b++) {
         float bz = z0 + 2.2f + (float)b * 3.5f;
         for (int seg = 0; seg < 4; seg++) {
             float sx_c = x0 + 2.0f + (float)seg * 4.0f;
-            draw_textured_box_uv((Vec3){ sx_c, H - 0.22f, bz }, (Vec3){ 4.02f, 0.20f, 0.22f }, 0.0f, beam_c, s->world_tex_slot, 1.0f);
+            draw_textured_box_uv((Vec3){ sx_c, oy + H - 0.22f, bz }, (Vec3){ 4.02f, 0.20f, 0.22f }, 0.0f, beam_c, s->world_tex_slot, 1.0f);
         }
     }
-    const float lamp_z[2] = { -5.2f, 0.6f };
+    const float lamp_z[2] = { oz - 5.2f, oz + 0.6f };
     for (int l = 0; l < 2; l++) {
-        draw_box_local((Vec3){ 0.0f, H - 0.72f, lamp_z[l] }, (Vec3){ 0.06f, 0.72f, 0.06f }, 0.0f, 0.0f, 0xFF38424Cu);
-        draw_textured_box_uv((Vec3){ 0.0f, H - 0.92f, lamp_z[l] }, (Vec3){ 0.68f, 0.22f, 0.68f }, 0.0f, 0xFFA4B8CCu, s->metal_tex_slot, 1.0f);
-        draw_box_local((Vec3){ 0.0f, H - 1.00f, lamp_z[l] }, (Vec3){ 0.42f, 0.14f, 0.42f }, 0.0f, 0.0f, lamp_c);
+        draw_box_local((Vec3){ ox, oy + H - 0.72f, lamp_z[l] }, (Vec3){ 0.06f, 0.72f, 0.06f }, 0.0f, 0.0f, 0xFF38424Cu);
+        draw_textured_box_uv((Vec3){ ox, oy + H - 0.92f, lamp_z[l] }, (Vec3){ 0.68f, 0.22f, 0.68f }, 0.0f, 0xFFA4B8CCu, s->metal_tex_slot, 1.0f);
+        draw_box_local((Vec3){ ox, oy + H - 1.00f, lamp_z[l] }, (Vec3){ 0.42f, 0.14f, 0.42f }, 0.0f, 0.0f, lamp_c);
     }
+    if (s->retail_interior_missing_arch) return;
 
     /* Authentic Doc Mitchell's House Cozy Clinic Details: Interior Partition Archway & Wall Frames! */
     if (s->current_interior == INT_DOC_MITCHELL) {
@@ -3820,7 +3840,7 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
     if (!m->loaded || !m->verts || !m->indices) return;
     float cull_r = p->use_raw_scale ? (m->hdr.bounds_radius * FNV_GB_UNIT_SCALE * (p->raw_scale > 0.1f ? p->raw_scale : 1.0f) + 6.0f)
                                     : (p->scale.x + p->scale.z + 3.0f);
-    if (!p->is_interior_shell && !sphere_in_frustum(s, p->pos, cull_r, s->in_interior ? 42.0f : 120.0f)) return;
+    if (!p->is_interior_shell && !sphere_in_frustum(s, p->pos, cull_r, s->in_interior ? 90.0f : 120.0f)) return;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
@@ -3884,11 +3904,12 @@ static void draw_pmdl_prop(const EngineState *s, const WorldProp *p, const Loade
             if (dbl) sceGuDisable(GU_CULL_FACE);
             else     sceGuEnable(GU_CULL_FACE);
             bind_tex_slot_ex(slot, use_alpha);
-            if (m->flat_verts && sm->first_idx + sm->idx_count <= m->flat_vert_count) {
+            if (m->flat_verts && m->submesh_flat_count[si] >= 3u &&
+                m->submesh_flat_first[si] + m->submesh_flat_count[si] <= m->flat_vert_count) {
                 sceGumDrawArray(GU_TRIANGLES,
                                 GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
                                 GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                                (int)sm->idx_count, NULL, m->flat_verts + sm->first_idx);
+                                (int)m->submesh_flat_count[si], NULL, m->flat_verts + m->submesh_flat_first[si]);
             } else {
                 sceGumDrawArray(GU_TRIANGLES,
                                 GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_NORMAL_8BIT |
@@ -4295,8 +4316,8 @@ void engine_gfx_render_frame(const EngineState *s) {
     }
 
     uint32_t fog_c = s->in_interior ? (s->fog_abgr ? s->fog_abgr : 0xFF28343Eu) : get_exterior_fog_color(s);
-    float fog_near = s->in_interior ? 11.0f : ext_fog_n;
-    float fog_far  = s->in_interior ? 28.0f : ext_fog_f;
+    float fog_near = s->in_interior ? 24.0f : ext_fog_n;
+    float fog_far  = s->in_interior ? 78.0f : ext_fog_f;
     sceGuFog(fog_near, fog_far, fog_c);
     sceGuClearColor(fog_c);
     sceGuClearDepth(0);
@@ -4306,7 +4327,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     ScePspFMatrix4 m_proj, m_view, m_vp;
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    sceGumPerspective(fov_deg, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 32.0f : 185.0f);
+    sceGumPerspective(fov_deg, (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.35f, s->in_interior ? 96.0f : 185.0f);
     sceGumStoreMatrix(&m_proj);
 
     sceGumMatrixMode(GU_VIEW);
@@ -4373,7 +4394,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     /* v0.16.0 Exact 6-Plane Homogeneous AABB Frustum + 3-Tier detailGroup Rust Batch Culler!
      * (Learned from fnv_decomp_psvita_port frustum_clip.h & world_streaming.h -> drops off-screen &
      * distant clutter/flora BEFORE submitting geometry to Sony PSP GE!) */
-    float prop_cull_d = s->in_interior ? 28.0f : ext_cull;
+    float prop_cull_d = s->in_interior ? 80.0f : ext_cull;
     float detail_mult = (s->cfg_detail_dist == 0) ? 0.65f : ((s->cfg_detail_dist == 2) ? 1.35f : 1.0f);
     RsFrustum6 fr6;
     fr6.planes[0][0] = m_vp.x.w + m_vp.x.x; fr6.planes[0][1] = m_vp.y.w + m_vp.y.x; fr6.planes[0][2] = m_vp.z.w + m_vp.z.x; fr6.planes[0][3] = m_vp.w.w + m_vp.w.x;
@@ -4384,8 +4405,8 @@ void engine_gfx_render_frame(const EngineState *s) {
     fr6.planes[5][0] = m_vp.x.w - m_vp.x.z; fr6.planes[5][1] = m_vp.y.w - m_vp.y.z; fr6.planes[5][2] = m_vp.z.w - m_vp.z.z; fr6.planes[5][3] = m_vp.w.w - m_vp.w.z;
     fr6.eye_x = s->cam_eye.x; fr6.eye_y = s->cam_eye.y; fr6.eye_z = s->cam_eye.z;
     fr6.detail_dist[0] = prop_cull_d;
-    fr6.detail_dist[1] = s->in_interior ? 28.0f : fminf(prop_cull_d, 55.0f * detail_mult);
-    fr6.detail_dist[2] = s->in_interior ? 28.0f : fminf(prop_cull_d, 28.0f * detail_mult);
+    fr6.detail_dist[1] = s->in_interior ? 80.0f : fminf(prop_cull_d, 55.0f * detail_mult);
+    fr6.detail_dist[2] = s->in_interior ? 80.0f : fminf(prop_cull_d, 28.0f * detail_mult);
 
     RsCullFrustum cf;
     cf.eye_x = s->cam_eye.x; cf.eye_z = s->cam_eye.z;
@@ -4397,15 +4418,7 @@ void engine_gfx_render_frame(const EngineState *s) {
     static RsAabbItem prop_boxes[MAX_PROPS];
     static uint8_t    prop_vis[MAX_PROPS];
     for (int i = 0; i < s->prop_count; i++) {
-        const WorldProp *p = &s->props[i];
-        float hx = (p->scale.x > p->scale.z ? p->scale.x : p->scale.z) * 0.72f + 1.2f;
-        float hy = (p->scale.y > 0.5f ? p->scale.y : 1.0f) + 1.0f;
-        prop_boxes[i].min_x = p->pos.x - hx; prop_boxes[i].max_x = p->pos.x + hx;
-        prop_boxes[i].min_y = p->pos.y - 0.5f; prop_boxes[i].max_y = p->pos.y + hy;
-        prop_boxes[i].min_z = p->pos.z - hx; prop_boxes[i].max_z = p->pos.z + hx;
-        prop_boxes[i].detail_group = (p->kind == 0 || p->kind == 1 || p->kind == 6 || p->is_interior_shell) ? 0u :
-                                     ((p->kind == 2 || p->kind == 3 || p->kind == 5) ? 1u : 2u);
-        prop_boxes[i].pad[0] = prop_boxes[i].pad[1] = prop_boxes[i].pad[2] = 0;
+        gfx_calc_prop_cull_aabb(&s->props[i], &prop_boxes[i]);
     }
     uint32_t vis_props = 0;
     if (me_get_mode() == ME_MODE_MIST_DUAL && s->prop_count > 0) {
@@ -4422,6 +4435,15 @@ void engine_gfx_render_frame(const EngineState *s) {
         memcpy(prop_vis, me_vis, (size_t)s->prop_count);
     } else {
         vis_props = fnv_rs_cull_aabbs_frustum_batch(&fr6, prop_boxes, prop_vis, (uint32_t)s->prop_count);
+    }
+    /* Never frustum/distance-cull enclosing interior room-kit shells while standing inside them! */
+    if (s->in_interior) {
+        for (int i = 0; i < s->prop_count; i++) {
+            if (s->props[i].is_interior_shell && !prop_vis[i]) {
+                prop_vis[i] = 1u;
+                vis_props++;
+            }
+        }
     }
 
     for (int i = 0; i < s->prop_count; i++) {

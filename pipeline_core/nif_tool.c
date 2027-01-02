@@ -274,9 +274,13 @@ static int nif_path_is_interior_shell(const char *nif_path) {
             strstr(low, "interiors/") != NULL || strstr(low, "dungeons/") != NULL ||
             strstr(low, "room") != NULL || strstr(low, "hallway") != NULL ||
             strstr(low, "corridor") != NULL || strstr(low, "house_int") != NULL ||
-            strstr(low, "saloon_int") != NULL || strstr(low, "vault_int") != NULL ||
-            strstr(low, "casino_int") != NULL || strstr(low, "bunker_int") != NULL ||
-            strstr(low, "shack_int") != NULL || strstr(low, "interior") != NULL);
+            strstr(low, "houseint") != NULL || strstr(low, "ranchint") != NULL ||
+            strstr(low, "saloon_int") != NULL || strstr(low, "saloonint") != NULL ||
+            strstr(low, "vault_int") != NULL || strstr(low, "vaultint") != NULL ||
+            strstr(low, "casino_int") != NULL || strstr(low, "casinoint") != NULL ||
+            strstr(low, "bunker_int") != NULL || strstr(low, "bunkerint") != NULL ||
+            strstr(low, "shack_int") != NULL || strstr(low, "shackint") != NULL ||
+            strstr(low, "interior") != NULL);
 }
 
 static int nif_name_is_excluded(const char *nm) {

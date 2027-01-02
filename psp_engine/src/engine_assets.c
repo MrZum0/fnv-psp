@@ -373,6 +373,58 @@ int assets_lookup_door_disk(const EngineState *s, uint32_t src_ref_form_id, Reta
     return 0;
 }
 
+/*
+ * Sequential chunked scan across ALL retail XTEL doors in world_doors.pdr to find
+ * an entrance door pointing into `dst_cell_form_id` (eliminates the 128-entry RAM cap
+ * that previously forced Doc Mitchell's House 0x00104C1C to spawn at (0,0,0)!).
+ */
+int assets_find_door_to_cell_disk(const EngineState *s, uint32_t dst_cell_form_id, RetailDoorRam *out) {
+    if (!s || !out || dst_cell_form_id == 0u || !s->data_dir[0]) return -1;
+    FILE *fp = assets_open_resolved_file(s, "world_doors.pdr", NULL, 0);
+    if (!fp) return -1;
+    FnvPspPdrHeader dh;
+    if (fread(&dh, 1, sizeof(dh), fp) != sizeof(dh) ||
+        dh.magic != FNVPSP_MAGIC_PDR || dh.version != FNVPSP_FMT_VERSION || dh.door_count == 0u) {
+        fclose(fp);
+        return -1;
+    }
+    FnvPspTeleportDoor chunk[64];
+    FnvPspTeleportDoor found;
+    int hit = 0;
+    uint32_t rem = dh.door_count;
+    while (rem > 0u && !hit) {
+        uint32_t take = (rem > 64u) ? 64u : rem;
+        size_t got = fread(chunk, sizeof(FnvPspTeleportDoor), take, fp);
+        if (got == 0u) break;
+        for (size_t i = 0; i < got; i++) {
+            if (chunk[i].dst_cell_form_id == dst_cell_form_id) {
+                found = chunk[i];
+                hit = 1;
+                break;
+            }
+        }
+        rem -= (uint32_t)got;
+    }
+    fclose(fp);
+    if (!hit) return -1;
+
+    memset(out, 0, sizeof(*out));
+    out->src_ref_form_id = found.src_ref_form_id;
+    out->src_cell_form_id = found.src_cell_form_id;
+    out->dst_cell_form_id = found.dst_cell_form_id;
+    out->dst_world_form_id = found.dst_world_form_id;
+    memcpy(out->src_pos, found.src_pos, sizeof(out->src_pos));
+    memcpy(out->dst_pos, found.dst_pos, sizeof(out->dst_pos));
+    out->dst_yaw = found.dst_yaw;
+    out->dst_is_interior = found.dst_is_interior ? 1u : 0u;
+    if (read_ptxt_string_cached(s, found.dst_name_str_id, out->dst_name, sizeof(out->dst_name)) != 0 ||
+        !out->dst_name[0]) {
+        snprintf(out->dst_name, sizeof(out->dst_name), "%s",
+                 out->dst_is_interior ? "Mojave Interior" : "Mojave Wasteland");
+    }
+    return 0;
+}
+
 /* O(log N) lookup in v2 cell_refs.pref FnvPspCellSpan[] directory by cell_form_id */
 int assets_find_cell_span_disk(const EngineState *s, uint32_t cell_form_id, FnvPspCellSpan *out_span) {
     if (!s || !out_span || cell_form_id == 0u || !s->data_dir[0]) return -1;
@@ -1253,7 +1305,6 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
     float ez = m->bounds_max[2] - m->bounds_min[2];
     float max_e = ex > ey ? (ex > ez ? ex : ez) : (ey > ez ? ey : ez);
     float min_xz = ex < ez ? ex : ez;
-    m->is_sliver = (!m->is_interior_shell && (max_e < 1e-4f || ey < max_e * 0.28f || min_xz < max_e * 0.08f)) ? 1 : 0;
 
     int is_head_mesh = str_contains_ci(low, "headhuman") || str_contains_ci(low, "/head/");
     int is_crea_mesh = str_contains_ci(low, "creatures") || str_contains_ci(low, "securitron") ||
@@ -1263,6 +1314,11 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
                        ((mh.flags & FNVPSP_PMDL_FLAG_CHARACTER) ||
                         str_contains_ci(low, "armor/") || str_contains_ci(low, "characters/") ||
                         str_contains_ci(low, "outfit"));
+    /* Only apply strict vertical/aspect sliver rejection to character body meshes!
+     * Flat retail interior walls, floors, ceilings, rugs, desks, tables, beds & doors MUST render! */
+    m->is_sliver = (max_e < 1e-4f ||
+                    (is_body_mesh && !m->is_interior_shell &&
+                     (ey < max_e * 0.28f || min_xz < max_e * 0.08f))) ? 1 : 0;
 
     if (!m->is_sliver && is_body_mesh && ey > 1e-4f) {
         /*
@@ -1626,20 +1682,102 @@ int assets_load_pmdl_cached(EngineState *s, const char *rel_path) {
             }
         }
     } else if (!m->is_sliver && mh.index_count >= 3u && mh.index_count <= 4096u) {
-        /* PSP Survival Guide ("Remove Work, Don't Bookkeep"): pre-expand static .pmdl meshes into a
-         * flat non-indexed GU_TRIANGLES stream so Sony PSP GE renders with ZERO GU_INDEX_16BIT stalls! */
-        size_t fb = (size_t)mh.index_count * sizeof(FnvPspVertex);
-        FnvPspVertex *fv = (FnvPspVertex *)malloc(fb);
+        /* PSP Survival Guide + 4096x4096 GE Guard-Band Protection:
+         * Pre-expand static .pmdl meshes into a flat non-indexed GU_TRIANGLES stream AND midpoint-subdivide
+         * any oversized floor/ceiling/wall triangle (edge > 220 GB units = ~3.14m) up to 2 levels so
+         * near-plane-crossing retail room quads NEVER drop out on PSP GE hardware! */
+        uint32_t out_cap = mh.index_count;
+        const float max_edge2 = 160.0f * 160.0f;
+        uint32_t est_extra = 0u;
+        for (uint32_t k = 0; k + 2u < mh.index_count; k += 3u) {
+            uint16_t ia = idx[k], ib = idx[k + 1u], ic = idx[k + 2u];
+            const FnvPspVertex *va = &v[(ia < mh.vertex_count) ? ia : 0u];
+            const FnvPspVertex *vb = &v[(ib < mh.vertex_count) ? ib : 0u];
+            const FnvPspVertex *vc = &v[(ic < mh.vertex_count) ? ic : 0u];
+            float d0 = (va->x - vb->x)*(va->x - vb->x) + (va->y - vb->y)*(va->y - vb->y) + (va->z - vb->z)*(va->z - vb->z);
+            float d1 = (vb->x - vc->x)*(vb->x - vc->x) + (vb->y - vc->y)*(vb->y - vc->y) + (vb->z - vc->z)*(vb->z - vc->z);
+            float d2 = (vc->x - va->x)*(vc->x - va->x) + (vc->y - va->y)*(vc->y - va->y) + (vc->z - va->z)*(vc->z - va->z);
+            float md = (d0 > d1 ? (d0 > d2 ? d0 : d2) : (d1 > d2 ? d1 : d2));
+            if (md > max_edge2 * 16.0f)     est_extra += 189u;
+            else if (md > max_edge2 * 4.0f) est_extra += 45u;
+            else if (md > max_edge2)        est_extra += 9u;
+        }
+        out_cap += est_extra;
+        if (out_cap > 4096u) out_cap = 4096u;
+        FnvPspVertex *fv = (FnvPspVertex *)malloc((size_t)out_cap * sizeof(FnvPspVertex));
         if (fv) {
-            for (uint32_t k = 0; k < mh.index_count; k++) {
-                uint16_t vi = idx[k];
-                fv[k] = v[(vi < mh.vertex_count) ? vi : 0u];
+            uint32_t fw = 0u;
+            uint8_t nspans = (m->submesh_count > 0u) ? m->submesh_count : 1u;
+            for (uint8_t si = 0u; si < nspans; si++) {
+                uint32_t s_first = (m->submesh_count > 0u) ? m->submeshes[si].first_idx : 0u;
+                uint32_t s_count = (m->submesh_count > 0u) ? m->submeshes[si].idx_count : mh.index_count;
+                if (s_first > mh.index_count) s_first = mh.index_count;
+                if (s_first + s_count > mh.index_count) s_count = mh.index_count - s_first;
+                uint32_t flat_start = fw;
+                for (uint32_t k = s_first; k + 2u < s_first + s_count; k += 3u) {
+                    uint16_t ia = idx[k], ib = idx[k + 1u], ic = idx[k + 2u];
+                    FnvPspVertex a = v[(ia < mh.vertex_count) ? ia : 0u];
+                    FnvPspVertex b = v[(ib < mh.vertex_count) ? ib : 0u];
+                    FnvPspVertex c = v[(ic < mh.vertex_count) ? ic : 0u];
+                    /* Bounded DFS stack (depth <= 3 -> max stack height = 10 entries, ZERO overflow!) */
+                    FnvPspVertex st[16][3];
+                    int sd[16];
+                    int sp = 0;
+                    st[sp][0] = a; st[sp][1] = b; st[sp][2] = c; sd[sp] = 0; sp++;
+                    uint32_t rem_tris = (s_first + s_count - k - 3u) / 3u;
+                    while (sp > 0) {
+                        sp--;
+                        FnvPspVertex p0 = st[sp][0], p1 = st[sp][1], p2 = st[sp][2];
+                        int dep = sd[sp];
+                        float d0 = (p0.x - p1.x)*(p0.x - p1.x) + (p0.y - p1.y)*(p0.y - p1.y) + (p0.z - p1.z)*(p0.z - p1.z);
+                        float d1 = (p1.x - p2.x)*(p1.x - p2.x) + (p1.y - p2.y)*(p1.y - p2.y) + (p1.z - p2.z)*(p1.z - p2.z);
+                        float d2 = (p2.x - p0.x)*(p2.x - p0.x) + (p2.y - p0.y)*(p2.y - p0.y) + (p2.z - p0.z)*(p2.z - p0.z);
+                        float md = (d0 > d1 ? (d0 > d2 ? d0 : d2) : (d1 > d2 ? d1 : d2));
+                        int can_split = (dep < 3 && md > max_edge2 && sp + 4 <= 16 &&
+                                         fw + (uint32_t)(sp + 4) * 3u + rem_tris * 3u <= out_cap);
+                        if (can_split) {
+                            FnvPspVertex m01 = p0, m12 = p1, m20 = p2;
+                            m01.x = 0.5f*(p0.x+p1.x); m01.y = 0.5f*(p0.y+p1.y); m01.z = 0.5f*(p0.z+p1.z);
+                            m01.u = 0.5f*(p0.u+p1.u); m01.v = 0.5f*(p0.v+p1.v);
+                            m01.nx = (int8_t)(((int)p0.nx + (int)p1.nx) >> 1);
+                            m01.ny = (int8_t)(((int)p0.ny + (int)p1.ny) >> 1);
+                            m01.nz = (int8_t)(((int)p0.nz + (int)p1.nz) >> 1);
+                            m12.x = 0.5f*(p1.x+p2.x); m12.y = 0.5f*(p1.y+p2.y); m12.z = 0.5f*(p1.z+p2.z);
+                            m12.u = 0.5f*(p1.u+p2.u); m12.v = 0.5f*(p1.v+p2.v);
+                            m12.nx = (int8_t)(((int)p1.nx + (int)p2.nx) >> 1);
+                            m12.ny = (int8_t)(((int)p1.ny + (int)p2.ny) >> 1);
+                            m12.nz = (int8_t)(((int)p1.nz + (int)p2.nz) >> 1);
+                            m20.x = 0.5f*(p2.x+p0.x); m20.y = 0.5f*(p2.y+p0.y); m20.z = 0.5f*(p2.z+p0.z);
+                            m20.u = 0.5f*(p2.u+p0.u); m20.v = 0.5f*(p2.v+p0.v);
+                            m20.nx = (int8_t)(((int)p2.nx + (int)p0.nx) >> 1);
+                            m20.ny = (int8_t)(((int)p2.ny + (int)p0.ny) >> 1);
+                            m20.nz = (int8_t)(((int)p2.nz + (int)p0.nz) >> 1);
+                            st[sp][0] = p0;  st[sp][1] = m01; st[sp][2] = m20; sd[sp++] = dep + 1;
+                            st[sp][0] = m01; st[sp][1] = p1;  st[sp][2] = m12; sd[sp++] = dep + 1;
+                            st[sp][0] = m20; st[sp][1] = m12; st[sp][2] = p2;  sd[sp++] = dep + 1;
+                            st[sp][0] = m01; st[sp][1] = m12; st[sp][2] = m20; sd[sp++] = dep + 1;
+                        } else if (fw + 3u <= out_cap) {
+                            fv[fw++] = p0;
+                            fv[fw++] = p1;
+                            fv[fw++] = p2;
+                        }
+                    }
+                }
+                if (m->submesh_count > 0u) {
+                    m->submesh_flat_first[si] = flat_start;
+                    m->submesh_flat_count[si] = fw - flat_start;
+                }
             }
+            if (fw >= 3u) {
 #ifdef TARGET_PSP
-            sceKernelDcacheWritebackRange(fv, (int)((fb + 63u) & ~63u));
+                size_t fb = (size_t)fw * sizeof(FnvPspVertex);
+                sceKernelDcacheWritebackRange(fv, (int)((fb + 63u) & ~63u));
 #endif
-            m->flat_verts = fv;
-            m->flat_vert_count = mh.index_count;
+                m->flat_verts = fv;
+                m->flat_vert_count = fw;
+            } else {
+                free(fv);
+            }
         }
     }
 
